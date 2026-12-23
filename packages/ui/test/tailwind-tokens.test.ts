@@ -349,18 +349,35 @@ describe("real Tailwind v4 compile", () => {
       expect(rule).toContain("--container-");
     }
 
-    // No compiled utility may resolve through the kit spacing ramp.
-    const utilities = css.slice(css.indexOf("@layer utilities"));
+    // No compiled utility inside `@layer utilities { ... }` may resolve through the kit spacing ramp.
+    const layerStart = css.indexOf("@layer utilities");
+    expect(layerStart).toBeGreaterThanOrEqual(0);
+    let depth = 0;
+    let layerEnd = css.length;
+    for (let i = css.indexOf("{", layerStart); i < css.length; i += 1) {
+      if (css[i] === "{") depth += 1;
+      else if (css[i] === "}") {
+        depth -= 1;
+        if (depth === 0) {
+          layerEnd = i + 1;
+          break;
+        }
+      }
+    }
+    const utilities = css.slice(layerStart, layerEnd);
     expect(utilities).not.toContain("var(--ck-space-");
     expect(utilities).not.toContain("var(--space-");
 
-    // Tailwind's own numeric spacing scale keeps working.
+    // Tailwind's own numeric spacing scale keeps working, and `w-md` keeps Tailwind's container width.
     expect(compiledRule(css, "p-4")).toContain("padding");
     expect(compiledRule(css, "p-1")).toContain("padding");
+    const wMd = compiledRule(css, "w-md");
+    expect(wMd).toContain("--container-md");
+    expect(wMd).not.toContain("--ck-space-");
+    expect(wMd).not.toContain("--space-");
 
-    // The removed tshirt keys no longer invent width utilities.
+    // The removed kit-only tshirt keys no longer invent width utilities.
     expect(hasUtilityRule(css, "max-w-xxs")).toBe(false);
     expect(hasUtilityRule(css, "max-w-xxl")).toBe(false);
-    expect(hasUtilityRule(css, "w-md")).toBe(false);
   });
 });
