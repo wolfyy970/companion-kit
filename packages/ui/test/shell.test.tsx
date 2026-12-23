@@ -79,6 +79,12 @@ describe("AppShell", () => {
     expect(shell()).not.toContain("ck-titlebar");
   });
 
+  it("tags the drag lane with Electrobun 2's drag class so the preload hit-tests it", () => {
+    const html = shell({ desktopChrome: true });
+    expect(html).toContain('class="ck-titlebar__drag electrobun-webkit-app-region-drag"');
+    expect(html).toContain('data-electrobun-drag=""');
+  });
+
   it("wires the top strip search and refresh controls when handlers are given", () => {
     const html = shell({ onOpenCommandPalette: () => undefined, onRefresh: () => undefined });
     expect(html).toContain("ck-topstrip");

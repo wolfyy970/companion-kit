@@ -54,7 +54,18 @@
   vertical-align: middle;
 }
 
-/* ---------- desktop titlebar (hiddenInset drag strip) ---------- */
+/* ---------- desktop titlebar (hiddenInset drag strip) ----------
+ * The strip itself is transparent so the rail background, the 1px rail hairline
+ * and the canvas run unbroken to y=0.
+ *  - .ck-titlebar stays pointer-events: none so it never steals clicks from the
+ *    rail collapse button, the rail brand row or the top-right header actions
+ *    that sit under it.
+ *  - .ck-titlebar__drag re-enables pointer-events: auto because Electrobun 2's
+ *    preload drag handler is a document mousedown listener: a strip that passes
+ *    events through (pointer-events: none) is never draggable.
+ *  - AppShell adds the `electrobun-webkit-app-region-drag` class to the drag lane,
+ *    which the preload matches by class in addition to the computed app-region.
+ */
 .ck-titlebar {
   position: absolute;
   top: 0;
@@ -62,12 +73,14 @@
   right: 0;
   height: var(--titlebar-height);
   z-index: 20;
+  background: transparent;
   pointer-events: none;
 }
 
 .ck-titlebar__drag {
   width: 100%;
   height: 100%;
+  pointer-events: auto;
   -webkit-app-region: drag;
   app-region: drag;
 }
@@ -569,7 +582,7 @@
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  padding: var(--space-lg) var(--space-xl);
+  padding: var(--space-lg) var(--space-xl) var(--space-xl);
   max-width: 920px;
 }
 
@@ -595,12 +608,20 @@
 
 .ck-settings__layout {
   display: flex;
+  align-items: flex-start;
   gap: var(--space-xl);
   min-height: 0;
 }
 
-.ck-settings__tabs {
+/*
+ * The vertical settings nav overrides the shared horizontal `.ck-tabs` (which is
+ * defined later in this sheet, so equal specificity would let its 1px bottom
+ * border win and paint a stray horizontal line under the nav). A doubled class
+ * keeps this rule winning no matter where `.ck-tabs` lives in the cascade.
+ */
+.ck-settings__tabs.ck-settings__tabs {
   flex-direction: column;
+  gap: 0;
   width: 220px;
   min-width: 220px;
   border-bottom: 0;
@@ -608,6 +629,7 @@
 
 .ck-settings__tabs .ck-tabs__tab {
   justify-content: flex-start;
+  width: 100%;
   border-bottom: 0;
   border-left: 2px solid transparent;
   height: 36px;
@@ -710,7 +732,7 @@
     gap: var(--space-md);
   }
 
-  .ck-settings__tabs {
+  .ck-settings__tabs.ck-settings__tabs {
     flex-direction: row;
     width: 100%;
     min-width: 0;
@@ -719,6 +741,7 @@
   }
 
   .ck-settings__tabs .ck-tabs__tab {
+    width: auto;
     border-left: 0;
     border-bottom: 2px solid transparent;
     white-space: nowrap;
@@ -1753,10 +1776,8 @@
   align-self: flex-start;
 }
 
-/* ---------- static shell palette for shadow builds ---------- */
-.ck-shell[data-desktop-chrome] .ck-titlebar {
-  background: var(--color-rail);
-}
+/* The transparent titlebar is deliberate (see the rule above): no background paint,
+ * so the rail, its hairline and the canvas all reach y=0 without a seam. */
 
 /* ---------- preview harness ---------- */
 .ck-preview {
