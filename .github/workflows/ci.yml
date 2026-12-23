@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  bun:
+    name: Build, Test & Lint (Bun)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install
+      - run: bun run build
+      - run: bun run typecheck
+      - run: bun run test
+      - run: bun run lint
+
+  node-pnpm:
+    name: Dual-Runtime Smoke Test (Node 22 + pnpm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --no-frozen-lockfile
+      - run: pnpm -r run build
+      - name: Verify compiled ESM imports under Node
+        run: |
+          node --input-type=module -e '
+            import * as ui from "./packages/ui/dist/index.js";
+            import * as conv from "./packages/ui/dist/conversation/index.js";
+            import * as prev from "./packages/ui/dist/preview/index.js";
+            import * as disc from "./packages/desktop/dist/discovery/index.js";
+            import * as host from "./packages/desktop/dist/host/index.js";
+            import * as lint from "./packages/lint/dist/index.js";
+            if (!ui.AppShell || !ui.CommandPalette) throw new Error("Missing @companion/ui exports");
+            if (!conv.TopicBoard || !conv.TopicPage) throw new Error("Missing @companion/ui/conversation exports");
+            if (!prev.PreviewHarness) throw new Error("Missing @companion/ui/preview exports");
+            if (!disc.discoverServers) throw new Error("Missing @companion/desktop/discovery exports");
+            if (!host.createKeychainStore) throw new Error("Missing @companion/desktop/host exports");
+            if (!lint.lintCompanionRepo) throw new Error("Missing @companion/lint exports");
+            console.log("Node ESM dual-runtime smoke test passed.");
+          '

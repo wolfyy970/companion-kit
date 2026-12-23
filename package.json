@@ -1,0 +1,24 @@
+{
+  "name": "companion-kit",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "bun run --filter '@companion/*' build",
+    "test": "bun run --filter '@companion/*' test",
+    "typecheck": "bun run --filter '@companion/*' typecheck",
+    "lint": "bun run packages/lint/dist/cli.js --config companion-lint.config.json ."
+  },
+  "devDependencies": {
+    "@types/bun": "^1.2.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "tsup": "^8.4.0",
+    "typescript": "^5.8.0"
+  }
+}
