@@ -1,0 +1,45 @@
+{
+  "rules": {
+    "tokens": true,
+    "icons": true,
+    "pro-boundary": true,
+    "transport-boundary": true,
+    "hygiene": true
+  },
+  "allowedTokenFiles": [
+    "tokens.css",
+    "tokens-tailwind.css",
+    "DESIGN.md"
+  ],
+  "ignoreColorFiles": [
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "ignorePaths": [
+    "packages/lint/dist/**",
+    "packages/lint/test/**",
+    "companion-lint.config.json",
+    "**/*.lock",
+    "pnpm-lock.yaml",
+    ".github/workflows/**"
+  ],
+  "uiRoots": [
+    "packages/ui/src"
+  ],
+  "proComponents": [
+    "app-shell",
+    "command-menu",
+    "kanban",
+    "setup-guide"
+  ],
+  "allowedProPaths": [
+    "packages/ui/src/shell/AppShell.tsx"
+  ],
+  "forbiddenTransportPackages": [
+    "electrobun"
+  ],
+  "forbiddenTransportGlobals": [
+    "fetch"
+  ],
+  "bannedLiterals": [],
+  "bannedWords": []
+}
