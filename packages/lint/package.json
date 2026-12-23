@@ -1,6 +1,6 @@
 {
   "name": "@companion/lint",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Deterministic design-token, icon, Pro-boundary, transport-boundary and hygiene linter for Companion Kit repos.",
   "license": "MIT",
   "type": "module",
