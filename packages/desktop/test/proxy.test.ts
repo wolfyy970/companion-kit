@@ -266,3 +266,138 @@ test("isLoopbackOrigin identifies loopback origins only", () => {
   expect(isLoopbackOrigin("http://localhost:5000")).toBe(true);
   expect(isLoopbackOrigin("http://192.168.1.5:5000")).toBe(false);
 });
+
+// ---------- customRoutes / onAppRoute ----------
+
+test("custom routes are mounted behind the loopback session cookie gate", async () => {
+  const { keychain } = makeKeychain("owner-token");
+  const proxy = new DesktopProxy({
+    keychain,
+    ownerTokenAccount: OWNER,
+    getUpstreamBase: () => "http://upstream.internal:9100",
+    now: () => 0,
+    unlockTtlMs: 1e9,
+    fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }),
+    customRoutes: {
+      routes: {
+        "/_desktop/diagnostics": () => new Response(JSON.stringify({ bundle: "diag" }), { status: 200, headers: { "content-type": "application/json" } }),
+        "/api/local": () => new Response("local", { status: 200, headers: { "content-type": "text/plain" } }),
+      },
+    },
+  });
+  const origin = proxy.start();
+  try {
+    // Without a session cookie even a custom route is unauthorized.
+    const blocked = await proxy.handle(new Request(`${origin}/_desktop/diagnostics`, { headers: { host: `127.0.0.1:${proxy.port}` } }));
+    expect(blocked.status).toBe(401);
+    expect(blocked.headers.get("content-security-policy")).toBe(STATIC_CSP);
+
+    const code = new URL(proxy.issueUnlockUrl("/")).searchParams.get("code")!;
+    const unlock = await proxy.handle(new Request(`${origin}/_desktop/unlock?code=${code}`, { headers: { host: `127.0.0.1:${proxy.port}` } }));
+    const ck = cookieValue(parseSetCookie(unlock));
+    const auth = { host: `127.0.0.1:${proxy.port}`, cookie: `${DESKTOP_SESSION_COOKIE}=${ck}` };
+
+    const diag = await proxy.handle(new Request(`${origin}/_desktop/diagnostics`, { headers: auth }));
+    expect(diag.status).toBe(200);
+    expect(await diag.json()).toEqual({ bundle: "diag" });
+    // Custom responses carry the hardened headers too.
+    expect(diag.headers.get("content-security-policy")).toBe(STATIC_CSP);
+    expect(diag.headers.get("x-frame-options")).toBe("DENY");
+    expect(diag.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(diag.headers.get("cache-control")).toBe("no-store");
+
+    // Prefix routes match nested paths under the same key.
+    const nested = await proxy.handle(new Request(`${origin}/api/local/status`, { headers: auth }));
+    expect(nested.status).toBe(200);
+    expect(await nested.text()).toBe("local");
+
+    // A custom response cannot downgrade the hardened headers.
+    const sneaky = new DesktopProxy({
+      keychain,
+      ownerTokenAccount: OWNER,
+      getUpstreamBase: () => null,
+      onAppRoute: () => new Response("x", { status: 200, headers: { "content-security-policy": "default-src *", "x-frame-options": "ALLOWALL" } }),
+    });
+    const sneakyOrigin = sneaky.start();
+    try {
+      const sneakyCode = new URL(sneaky.issueUnlockUrl("/")).searchParams.get("code")!;
+      const sneakyUnlock = await sneaky.handle(new Request(`${sneakyOrigin}/_desktop/unlock?code=${sneakyCode}`, { headers: { host: `127.0.0.1:${sneaky.port}` } }));
+      const sneakyCookie = cookieValue(parseSetCookie(sneakyUnlock));
+      const res = await sneaky.handle(new Request(`${sneakyOrigin}/anything`, { headers: { host: `127.0.0.1:${sneaky.port}`, cookie: `${DESKTOP_SESSION_COOKIE}=${sneakyCookie}` } }));
+      expect(res.headers.get("content-security-policy")).toBe(STATIC_CSP);
+      expect(res.headers.get("x-frame-options")).toBe("DENY");
+    } finally {
+      sneaky.stop();
+    }
+  } finally {
+    proxy.stop();
+  }
+});
+
+test("custom routes fall through when a handler returns null; onAppRoute runs after named routes", async () => {
+  const { keychain } = makeKeychain("owner-token");
+  const seen: string[] = [];
+  const proxy = new DesktopProxy({
+    keychain,
+    ownerTokenAccount: OWNER,
+    getUpstreamBase: () => "http://upstream.internal:9100",
+    now: () => 0,
+    unlockTtlMs: 1e9,
+    fetchImpl: async () => new Response(JSON.stringify({ from: "upstream" }), { status: 200, headers: { "content-type": "application/json" } }),
+    customRoutes: { routes: { "/api/local": () => null } },
+    onAppRoute: (req, ctx) => {
+      seen.push(ctx.pathname);
+      if (ctx.pathname === "/api/echo") return new Response(JSON.stringify({ method: req.method }), { status: 200, headers: { "content-type": "application/json" } });
+      return null;
+    },
+  });
+  const origin = proxy.start();
+  try {
+    const code = new URL(proxy.issueUnlockUrl("/")).searchParams.get("code")!;
+    const unlock = await proxy.handle(new Request(`${origin}/_desktop/unlock?code=${code}`, { headers: { host: `127.0.0.1:${proxy.port}` } }));
+    const ck = cookieValue(parseSetCookie(unlock));
+    const auth = { host: `127.0.0.1:${proxy.port}`, cookie: `${DESKTOP_SESSION_COOKIE}=${ck}` };
+
+    // Named route returns null, the handler does not match: falls through to the upstream proxy.
+    const viaUpstream = await proxy.handle(new Request(`${origin}/api/local`, { headers: auth }));
+    expect(await viaUpstream.json()).toEqual({ from: "upstream" });
+
+    const echo = await proxy.handle(new Request(`${origin}/api/echo`, { method: "POST", headers: auth, body: "hi" }));
+    expect(await echo.json()).toEqual({ method: "POST" });
+    expect(seen).toContain("/api/echo");
+
+    // Built-in desktop routes still answer when nothing custom matches.
+    const session = await proxy.handle(new Request(`${origin}/_desktop/session`, { headers: auth }));
+    expect(await session.json()).toMatchObject({ desktop: true, authenticated: true });
+  } finally {
+    proxy.stop();
+  }
+});
+
+test("longest matching custom route key wins", async () => {
+  const { keychain } = makeKeychain(null);
+  const proxy = new DesktopProxy({
+    keychain,
+    ownerTokenAccount: OWNER,
+    getUpstreamBase: () => null,
+    now: () => 0,
+    unlockTtlMs: 1e9,
+    customRoutes: {
+      routes: {
+        "/api": () => new Response("broad", { status: 200 }),
+        "/api/local/admin": () => new Response("narrow", { status: 200 }),
+      },
+    },
+  });
+  const origin = proxy.start();
+  try {
+    const code = new URL(proxy.issueUnlockUrl("/")).searchParams.get("code")!;
+    const unlock = await proxy.handle(new Request(`${origin}/_desktop/unlock?code=${code}`, { headers: { host: `127.0.0.1:${proxy.port}` } }));
+    const ck = cookieValue(parseSetCookie(unlock));
+    const auth = { host: `127.0.0.1:${proxy.port}`, cookie: `${DESKTOP_SESSION_COOKIE}=${ck}` };
+    expect(await (await proxy.handle(new Request(`${origin}/api/thing`, { headers: auth }))).text()).toBe("broad");
+    expect(await (await proxy.handle(new Request(`${origin}/api/local/admin/keys`, { headers: auth }))).text()).toBe("narrow");
+  } finally {
+    proxy.stop();
+  }
+});

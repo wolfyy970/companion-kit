@@ -232,3 +232,101 @@ export function createKeychainStore(
     },
   };
 }
+
+/**
+ * Synchronous convenience wrapper over the exact same hardened stdin engine.
+ * Exists for services that are synchronous by contract (e.g. a settings layer
+ * that reads one key before building a request). Every validation and quoting
+ * rule is identical: argv is still exactly ["-i"] and secrets travel on stdin.
+ */
+export interface SyncKeychainStore {
+  get(account: string): string | null;
+  set(account: string, secret: string): boolean;
+  delete(account: string): boolean;
+  getToken(account: string): string | null;
+  setToken(account: string, secret: string): void;
+  deleteToken(account: string): void;
+}
+
+export interface SyncKeychainStoreWithConfig extends SyncKeychainStore {
+  readonly service: string;
+  readonly legacyServices: string[];
+  /** Which service the most recent successful read came from (null if miss). */
+  lastReadService(): string | null;
+}
+
+export function createSyncKeychainStore(
+  config: { appId: string; legacyKeychainServices?: string[] },
+  options: KeychainStoreOptions = {},
+): SyncKeychainStoreWithConfig {
+  const service = validateService(resolveKeychainService(config));
+  const legacyServices = resolveLegacyKeychainServices(config).map(validateService);
+  const spawner = options.spawner ?? ((argv, stdin) => defaultSpawner(argv, stdin, options.platform));
+  let lastRead: string | null = null;
+
+  function run(stdin: string): SpawnResult {
+    // Invariant: argv is strictly the constant ["-i"] after the binary.
+    return spawner([...SECURITY_ARGS], stdin);
+  }
+
+  function readFrom(targetService: string, account: string): string | null {
+    const res = run(findPasswordLine(targetService, account));
+    if (!securitySucceeded(res)) return null;
+    const value = res.stdout.replace(/\n$/, "");
+    return value.length > 0 ? value : null;
+  }
+
+  function get(account: string): string | null {
+    validateAccount(account);
+    const primary = readFrom(service, account);
+    if (primary !== null) {
+      lastRead = service;
+      return primary;
+    }
+    for (const legacy of legacyServices) {
+      const value = readFrom(legacy, account);
+      if (value !== null) {
+        lastRead = legacy;
+        return value;
+      }
+    }
+    lastRead = null;
+    return null;
+  }
+
+  function set(account: string, secret: string): boolean {
+    let line: string;
+    try {
+      line = addPasswordLine(service, account, secret);
+    } catch {
+      return false;
+    }
+    return securitySucceeded(run(line));
+  }
+
+  function del(account: string): boolean {
+    let line: string;
+    try {
+      line = deletePasswordLine(service, account);
+    } catch {
+      return false;
+    }
+    return securitySucceeded(run(line));
+  }
+
+  return {
+    service,
+    legacyServices,
+    lastReadService: () => lastRead,
+    get,
+    set,
+    delete: del,
+    getToken: (account) => get(account),
+    setToken: (account, secret) => {
+      if (!set(account, secret)) throw new Error("Keychain write failed");
+    },
+    deleteToken: (account) => {
+      del(account);
+    },
+  };
+}

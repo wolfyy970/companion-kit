@@ -32,6 +32,7 @@ export {
   SECURITY_BIN,
   addPasswordLine,
   createKeychainStore,
+  createSyncKeychainStore,
   defaultSpawner,
   deletePasswordLine,
   findPasswordLine,
@@ -44,6 +45,8 @@ export {
   type KeychainStoreWithConfig,
   type SpawnResult,
   type SpawnSecurity,
+  type SyncKeychainStore,
+  type SyncKeychainStoreWithConfig,
 } from "./keychain.js";
 
 export {
@@ -90,7 +93,10 @@ export {
 export {
   BoundedDedupeRing,
   DesktopNotifier,
+  consumeSseStream,
   createNotificationDeliverer,
+  createSseNotificationBridge,
+  parseSseFrame,
   sanitizeNotificationText,
   scrubSecrets,
   type BackoffDecision,
@@ -98,6 +104,11 @@ export {
   type NotificationDeliver,
   type NotificationPayload,
   type SecretScrubOptions,
+  type SseBodyReader,
+  type SseNotificationBridge,
+  type SseNotificationBridgeOptions,
+  type SseNotificationEvent,
+  type SseResponseLike,
 } from "./notifications.js";
 
 export {
@@ -109,18 +120,24 @@ export {
   applySecurityHeaders,
   buildStaticHeaders,
   isLoopbackOrigin,
+  type DesktopProxyCustomRoutes,
   type DesktopProxyOptions,
+  type DesktopProxyRouteHandler,
   type FetchLike,
 } from "./proxy.js";
 
 export {
   HubSupervisor,
+  buildProcessEnv,
+  parseEnvFile,
   probePort,
+  resolveSecretFiles,
   type ExecResult,
   type HubSupervisorOptions,
   type ManagedProcess,
   type PortProbe,
   type ProcessSpawner,
+  type SidecarProcessConfig,
   type SupervisorState,
 } from "./hub-supervisor.js";
 

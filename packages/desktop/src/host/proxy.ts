@@ -85,6 +85,31 @@ function jsonResponse(payload: unknown, status = 200, extra?: Record<string, str
 
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 
+/**
+ * A desktop-only route handler. It runs only after the loopback host check, the
+ * origin check and the session cookie gate pass, and its response is passed
+ * through `applySecurityHeaders` before it reaches the WebView.
+ * Return `null` to fall through to the built-in `/_desktop/*` routes or the
+ * upstream proxy.
+ */
+export type DesktopProxyRouteHandler = (
+  req: Request,
+  context: { url: URL; pathname: string; proxy: DesktopProxy },
+) => Response | null | Promise<Response | null>;
+
+/**
+ * Extra routes the host app mounts behind the same session cookie gate as the
+ * built-in `/_desktop/*` endpoints.
+ *
+ * Either a map keyed by exact pathname or pathname prefix (the longest matching
+ * key wins) or a single handler called first for every authenticated request.
+ * A pathname key matches the exact path and any path below it.
+ */
+export interface DesktopProxyCustomRoutes {
+  routes?: Readonly<Record<string, DesktopProxyRouteHandler>>;
+  handler?: DesktopProxyRouteHandler;
+}
+
 export interface DesktopProxyOptions {
   keychain: KeychainStore;
   /** Account name in the Keychain that holds the long-lived owner token. */
@@ -99,6 +124,13 @@ export interface DesktopProxyOptions {
   staticWebDir?: string;
   /** Called when the upstream returns 401 and the token is cleared. */
   onAuthError?: () => void;
+  /**
+   * Desktop-only routes mounted behind the loopback cookie gate. Accepts either
+   * the `DesktopProxyCustomRoutes` object or a single handler function.
+   */
+  customRoutes?: DesktopProxyCustomRoutes | DesktopProxyRouteHandler;
+  /** Shorthand for `customRoutes.handler`. */
+  onAppRoute?: DesktopProxyRouteHandler;
 }
 
 /**
@@ -218,13 +250,56 @@ export class DesktopProxy {
     if (!this.hasValidSessionCookie(req)) {
       return jsonResponse({ error: "unauthorized" }, 401, STATIC_SECURITY_HEADERS);
     }
+    const custom = await this.handleCustomRoute(req, url);
+    if (custom) return this.hardenCustomResponse(custom);
     if (url.pathname.startsWith("/_desktop/")) {
       return this.handleDesktopRoute(req, url.pathname);
     }
     return this.proxyUpstream(req, url);
   }
 
+  /** Resolve the configured custom route for this request, if any. */
+  private async handleCustomRoute(req: Request, url: URL): Promise<Response | null> {
+    const configured = this.opts.customRoutes;
+    const routes = typeof configured === "function" ? undefined : configured?.routes;
+    const handler = this.opts.onAppRoute ?? (typeof configured === "function" ? configured : configured?.handler);
+
+    // Longest matching pathname key wins; a key matches the exact path or any path below it.
+    let matched: DesktopProxyRouteHandler | undefined;
+    let matchedLength = -1;
+    if (routes) {
+      for (const [prefix, fn] of Object.entries(routes)) {
+        const key = prefix.startsWith("/") ? prefix : `/${prefix}`;
+        const base = key.endsWith("/") && key.length > 1 ? key.slice(0, -1) : key;
+        const hit = url.pathname === base || url.pathname.startsWith(`${base}/`);
+        if (hit && base.length > matchedLength) {
+          matched = fn;
+          matchedLength = base.length;
+        }
+      }
+    }
+    if (matched) {
+      const res = await matched(req, { url, pathname: url.pathname, proxy: this });
+      if (res) return res;
+    }
+    if (handler) {
+      const res = await handler(req, { url, pathname: url.pathname, proxy: this });
+      if (res) return res;
+    }
+    return null;
+  }
+
+  /** Every custom route response carries the same hardened headers as proxied ones. */
+  private hardenCustomResponse(res: Response): Response {
+    const headers = new Headers(res.headers);
+    applySecurityHeaders(headers, HARDENED_PROXY_HEADERS);
+    if (!headers.has("Cache-Control")) headers.set("Cache-Control", "no-store");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+  }
+
   private async handleDesktopRoute(req: Request, pathname: string): Promise<Response> {
+    // Custom routes are resolved before this method, so a host app can mount new
+    // endpoints or answer under the built-in prefix without touching the proxy.
     if (req.method === "POST" && this._port > 0 && req.headers.get("origin") !== this.origin) {
       return jsonResponse({ error: "origin header required" }, 403, STATIC_SECURITY_HEADERS);
     }

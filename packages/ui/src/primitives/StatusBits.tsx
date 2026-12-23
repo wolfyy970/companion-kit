@@ -1,7 +1,7 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { Icon, type IconSvgElement } from "./Icon.js";
 
-export type BadgeTone = "neutral" | "accent" | "warn" | "danger" | "ok";
+export type BadgeTone = "neutral" | "accent" | "info" | "warn" | "danger" | "ok";
 
 export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
   tone?: BadgeTone;
@@ -33,6 +33,40 @@ export interface CardProps extends HTMLAttributes<HTMLDivElement> {
 export function Card({ tone = "surface", padded = true, className, children, ...rest }: CardProps) {
   return (
     <div className={["ck-card", `ck-card--${tone}`, padded ? "ck-card--padded" : "", className].filter(Boolean).join(" ")} {...rest}>
+      {children}
+    </div>
+  );
+}
+
+export interface CardHeaderProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
+  /** Short card title. */
+  title?: ReactNode;
+  /** Optional supporting line under the title. */
+  description?: ReactNode;
+  /** Optional trailing slot (badge, button). */
+  actions?: ReactNode;
+}
+
+/** Card header row: title and description on the left, an optional trailing slot on the right. */
+export function CardHeader({ title, description, actions, className, children, ...rest }: CardHeaderProps) {
+  return (
+    <div className={["ck-card__header", className].filter(Boolean).join(" ")} {...rest}>
+      <div className="ck-card__header-text">
+        {title !== undefined && title !== null ? <div className="ck-card__title">{title}</div> : null}
+        {description !== undefined && description !== null ? <div className="ck-card__desc">{description}</div> : null}
+        {children}
+      </div>
+      {actions ? <div className="ck-card__header-actions">{actions}</div> : null}
+    </div>
+  );
+}
+
+export interface CardContentProps extends HTMLAttributes<HTMLDivElement> {}
+
+/** Card body region: vertical stack of content with the standard card gap. */
+export function CardContent({ className, children, ...rest }: CardContentProps) {
+  return (
+    <div className={["ck-card__content", className].filter(Boolean).join(" ")} {...rest}>
       {children}
     </div>
   );

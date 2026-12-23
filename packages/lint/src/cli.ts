@@ -8,6 +8,7 @@
  * Options:
  *   --config <path>   Path to companion-lint.config.json
  *   --root <path>     Repository root to scan (alias for the positional root)
+ *   --cwd <path>      Same as --root, for runners that pass a working directory
  *   --json            Emit a machine-readable JSON report
  *   --quiet           Only print the summary line (or nothing when clean)
  *   --help, -h        Show this help
@@ -15,7 +16,7 @@
  *
  * Exit codes: 0 = clean, 1 = violations found or usage/config error.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { formatReport, lintCompanionRepo } from "./index.js";
@@ -42,6 +43,12 @@ export function parseArgs(argv: readonly string[], cwd = process.cwd()): CliArgs
     } else if (a === "--root") {
       const next = argv[i + 1];
       if (next === undefined) throw new Error("companion-lint: --root requires a path");
+      args.root = resolve(cwd, next);
+      i += 1;
+    } else if (a === "--cwd") {
+      // Alias for a positional root: run against the directory given here.
+      const next = argv[i + 1];
+      if (next === undefined) throw new Error("companion-lint: --cwd requires a path");
       args.root = resolve(cwd, next);
       i += 1;
     } else if (a === "--json") {
@@ -136,7 +143,11 @@ const invokedDirectly = (() => {
     const entry = process.argv[1];
     if (!entry) return false;
     const self = fileURLToPath(import.meta.url);
-    return resolve(entry) === resolve(self);
+    // A package bin is usually a symlink (node_modules/.bin/companion-lint -> dist/cli.js),
+    // so compare both sides after resolving symlinks.
+    const realEntry = realpathSync(resolve(entry));
+    const realSelf = realpathSync(resolve(self));
+    return realEntry === realSelf || resolve(entry) === resolve(self);
   } catch {
     return false;
   }

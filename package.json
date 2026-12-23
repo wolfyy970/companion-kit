@@ -11,7 +11,8 @@
     "build": "bun run --filter '@companion/*' build",
     "test": "bun run --filter '@companion/*' test",
     "typecheck": "bun run --filter '@companion/*' typecheck",
-    "lint": "bun run packages/lint/dist/cli.js --config companion-lint.config.json ."
+    "lint": "bun run packages/lint/dist/cli.js --config companion-lint.config.json .",
+    "pack:release": "node scripts/pack-release.mjs"
   },
   "devDependencies": {
     "@types/bun": "^1.2.0",

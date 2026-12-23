@@ -12,12 +12,22 @@ export interface SegmentedControlProps<T extends string> {
   onChange: (value: T) => void;
   label: string;
   className?: string;
+  /** Control height. "md" is the default 26px row; "sm" is the 22px compact row. */
+  size?: "sm" | "md";
+  /** Stretch to the width of the container and share the width across options. */
+  fullWidth?: boolean;
 }
 
 /** A quiet radio group drawn as buttons: --color-well track, --color-surface active. */
-export function SegmentedControl<T extends string>({ value, options, onChange, label, className }: SegmentedControlProps<T>) {
+export function SegmentedControl<T extends string>({ value, options, onChange, label, className, size = "md", fullWidth = false }: SegmentedControlProps<T>) {
   return (
-    <div className={["ck-segmented", className].filter(Boolean).join(" ")} role="radiogroup" aria-label={label}>
+    <div
+      className={["ck-segmented", className].filter(Boolean).join(" ")}
+      role="radiogroup"
+      aria-label={label}
+      data-size={size}
+      data-full-width={fullWidth || undefined}
+    >
       {options.map((opt) => {
         const active = opt.value === value;
         return (

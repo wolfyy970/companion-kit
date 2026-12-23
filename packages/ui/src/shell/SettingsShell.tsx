@@ -50,6 +50,10 @@ export interface SettingsShellProps {
   className?: string;
   /** Optional header slot, e.g. a close button. */
   headerActions?: ReactNode;
+  /** Optional quick-action slot rendered above the section list. */
+  railActions?: ReactNode;
+  /** Optional extra content rendered at the bottom of the section list. */
+  footerExtra?: ReactNode;
 }
 
 const COLOR_OPTIONS: ReadonlyArray<{ value: ColorSchemePreference; label: string }> = [
@@ -74,6 +78,8 @@ export function SettingsShell({
   onColorSchemeChange,
   className,
   headerActions,
+  railActions,
+  footerExtra,
 }: SettingsShellProps) {
   const [inner, setInner] = useState<SettingsSectionId>(defaultSection);
   const active = section ?? inner;
@@ -124,13 +130,27 @@ export function SettingsShell({
         {headerActions}
       </header>
       <div className="ck-settings__layout">
-        <Tabs
-          label="Settings sections"
-          className="ck-settings__tabs"
-          value={activeSection.id}
-          onChange={setSection}
-          tabs={sections.map((s) => ({ value: s.id, label: s.label, icon: <Icon icon={s.icon ?? Settings01Icon} size={16} /> }))}
-        />
+        {railActions || footerExtra ? (
+          <div className="ck-settings__side">
+            {railActions ? <div className="ck-settings__rail-actions">{railActions}</div> : null}
+            <Tabs
+              label="Settings sections"
+              className="ck-settings__tabs"
+              value={activeSection.id}
+              onChange={setSection}
+              tabs={sections.map((s) => ({ value: s.id, label: s.label, icon: <Icon icon={s.icon ?? Settings01Icon} size={16} /> }))}
+            />
+            {footerExtra ? <div className="ck-settings__footer-extra">{footerExtra}</div> : null}
+          </div>
+        ) : (
+          <Tabs
+            label="Settings sections"
+            className="ck-settings__tabs"
+            value={activeSection.id}
+            onChange={setSection}
+            tabs={sections.map((s) => ({ value: s.id, label: s.label, icon: <Icon icon={s.icon ?? Settings01Icon} size={16} /> }))}
+          />
+        )}
         <section className="ck-settings__pane" aria-label={activeSection.label} data-section={activeSection.id}>
           <div className="ck-settings__pane-head">
             <h2 className="ck-settings__pane-title">{activeSection.label}</h2>

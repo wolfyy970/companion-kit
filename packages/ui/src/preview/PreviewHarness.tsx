@@ -61,6 +61,11 @@ export interface PreviewHarnessProps {
   hideToolbar?: boolean;
   /** Read the ?state= query param on mount. Default true in a browser. */
   readUrl?: boolean;
+  /**
+   * App already renders AppShell in its own root tree. Skip the shell chrome
+   * and render the scenario content (plus the toolbar and overlays) directly.
+   */
+  overlayOnly?: boolean;
 }
 
 const DEFAULT_GROUPS: ShellNavGroup[] = [
@@ -173,6 +178,7 @@ export function PreviewHarness({
   onThemeChange,
   hideToolbar = false,
   readUrl = true,
+  overlayOnly = false,
 }: PreviewHarnessProps) {
   // Initial render is deterministic (no window access) so SSR markup and the first
   // client pass agree. The ?state= query param is read and applied inside an effect.
@@ -385,6 +391,11 @@ export function PreviewHarness({
   return (
     <div className="ck-preview" data-scenario={active} data-viewport={viewport}>
       <div className="ck-preview__frame" style={{ width: width ?? "100%", maxWidth: "100%", height: "100%" }}>
+        {overlayOnly ? (
+          <div className="ck-preview__overlay" data-mode="overlay">
+            {main}
+          </div>
+        ) : (
         <AppShell
           brand={brand}
           groups={navGroups}
@@ -421,6 +432,7 @@ export function PreviewHarness({
         >
           {main}
         </AppShell>
+        )}
       </div>
 
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} items={commands} />

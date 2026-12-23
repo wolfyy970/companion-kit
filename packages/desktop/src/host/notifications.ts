@@ -173,6 +173,266 @@ export class DesktopNotifier {
   }
 }
 
+/** One parsed server-sent event, already JSON-decoded when the data is JSON. */
+export interface SseNotificationEvent {
+  /** Event name (`event:` field), default "message". */
+  event: string;
+  /** Decoded data. JSON payloads arrive as objects; anything else as a string. */
+  data: unknown;
+  /** Event id (`id:` field) when present. */
+  id?: string;
+  /** Raw data text before decoding. */
+  raw: string;
+}
+
+/** The minimal reader shape of a `fetch` response body used by the SSE bridge. */
+export interface SseBodyReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>;
+  cancel?(): Promise<void>;
+  releaseLock?(): void;
+}
+
+export interface SseResponseLike {
+  ok: boolean;
+  status: number;
+  body: { getReader(): SseBodyReader } | null;
+}
+
+export interface SseNotificationBridgeOptions {
+  /** URL to open, or a function returning the current URL (or null to skip connecting). */
+  url: string | (() => string | null);
+  notifier: DesktopNotifier;
+  /** Map a parsed event to a notification payload, or null to ignore the event. */
+  toNotification: (event: SseNotificationEvent) => NotificationPayload | null;
+  /** fetch implementation. Defaults to the global fetch. */
+  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response | SseResponseLike>;
+  /** Extra request headers (for example an Accept header). */
+  headers?: Record<string, string>;
+  /** First reconnect delay in ms. Doubles per failed connect up to maxBackoffMs. */
+  initialReconnectMs?: number;
+  maxReconnectMs?: number;
+  /** Optional hook for connection state changes and parse errors. */
+  onStatus?: (status: "connected" | "disconnected" | "error", detail?: unknown) => void;
+  /** Called with the error when `toNotification` throws, so one bad event never kills the stream. */
+  onEventError?: (error: unknown) => void;
+}
+
+export interface SseNotificationBridge {
+  readonly running: boolean;
+  /** Start consuming the stream. Idempotent while already running. */
+  start(): void;
+  /** Abort the current request, clear any reconnect timer and mark the bridge stopped. */
+  stop(): void;
+  /** Resolves when the current connection attempt (or reconnect wait) has settled. */
+  whenIdle(): Promise<void>;
+}
+
+/**
+ * Parse one raw SSE frame (lines separated by newlines) into an event, or null
+ * when it carries no data or only a comment (`: keep-alive`).
+ */
+export function parseSseFrame(frame: string): SseNotificationEvent | null {
+  let event = "message";
+  let id: string | undefined;
+  const dataLines: string[] = [];
+  for (const rawLine of frame.split(/\r?\n/)) {
+    if (rawLine === "" || rawLine.startsWith(":")) continue;
+    const colon = rawLine.indexOf(":");
+    const field = colon === -1 ? rawLine : rawLine.slice(0, colon);
+    let value = colon === -1 ? "" : rawLine.slice(colon + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
+    if (field === "event") event = value;
+    else if (field === "id") id = value;
+    else if (field === "data") dataLines.push(value);
+  }
+  if (dataLines.length === 0) return null;
+  const raw = dataLines.join("\n");
+  let data: unknown = raw;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    // Not JSON: keep the raw string.
+  }
+  return id === undefined ? { event, data, raw } : { event, data, id, raw };
+}
+
+/**
+ * Split an SSE byte stream into frames and call `onFrame` for each complete one.
+ * Exported so a host can reuse the framing without the notifier.
+ */
+export async function consumeSseStream(
+  body: { getReader(): SseBodyReader },
+  onFrame: (frame: string) => void,
+  isStopped: () => boolean = () => false,
+): Promise<void> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  // A CRLF pair split across two chunks leaves one trailing "\r" held back until the
+  // next chunk arrives, so frame boundaries never depend on chunk alignment.
+  let pendingCr = "";
+  try {
+    for (;;) {
+      if (isStopped()) break;
+      const { done, value } = await reader.read();
+      if (done) break;
+      let text = pendingCr + decoder.decode(value ?? new Uint8Array(), { stream: true });
+      pendingCr = "";
+      if (text.endsWith("\r")) {
+        pendingCr = "\r";
+        text = text.slice(0, -1);
+      }
+      buffer += text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      let idx = buffer.indexOf("\n\n");
+      while (idx !== -1) {
+        const frame = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        if (frame.trim().length > 0) onFrame(frame);
+        idx = buffer.indexOf("\n\n");
+      }
+    }
+    buffer += pendingCr + decoder.decode();
+    if (buffer.trim().length > 0 && !isStopped()) onFrame(buffer);
+  } finally {
+    try {
+      await reader.cancel?.();
+    } catch {
+      // The stream may already be closed.
+    }
+  }
+}
+
+/**
+ * Plug a server-sent event stream into the shared DesktopNotifier.
+ *
+ * Each event is mapped through `toNotification`; the notifier applies its own
+ * dedupe ring, backoff gate and secret scrubbing. When the stream ends or the
+ * connect fails the bridge waits with exponential backoff and reconnects, and
+ * `stop()` aborts the in-flight request, clears the timer and releases the reader.
+ */
+export function createSseNotificationBridge(options: SseNotificationBridgeOptions): SseNotificationBridge {
+  const initialReconnectMs = options.initialReconnectMs ?? 1000;
+  const maxReconnectMs = options.maxReconnectMs ?? 30000;
+
+  let controller: AbortController | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let running = false;
+  let generation = 0;
+  let idleResolve: (() => void) | null = null;
+  let idle: Promise<void> = Promise.resolve();
+
+  const resolveIdle = () => {
+    const r = idleResolve;
+    idleResolve = null;
+    r?.();
+  };
+
+  const scheduleReconnect = (attempt: number) => {
+    if (!running) return;
+    const delay = Math.min(maxReconnectMs, initialReconnectMs * 2 ** Math.max(0, attempt - 1));
+    options.onStatus?.("disconnected", { delayMs: delay, attempt });
+    timer = setTimeout(() => {
+      timer = null;
+      if (running) void connect(attempt);
+    }, delay);
+    if (typeof timer === "object" && timer && "unref" in timer && typeof (timer as { unref?: () => void }).unref === "function") {
+      (timer as { unref: () => void }).unref();
+    }
+  };
+
+  const connect = async (attempt = 0): Promise<void> => {
+    if (!running) return;
+    const gen = generation;
+    const url = typeof options.url === "function" ? options.url() : options.url;
+    if (!url) {
+      // No server configured yet: retry on the same backoff schedule.
+      scheduleReconnect(attempt + 1);
+      resolveIdle();
+      return;
+    }
+    const ac = new AbortController();
+    controller = ac;
+    const fetchFn = options.fetchImpl ?? ((input: string, init?: RequestInit) => fetch(input, init));
+    let res: Response | SseResponseLike;
+    try {
+      res = await fetchFn(url, {
+        method: "GET",
+        headers: { Accept: "text/event-stream", ...(options.headers ?? {}) },
+        signal: ac.signal,
+      });
+    } catch (err) {
+      if (gen === generation && running) {
+        options.onStatus?.("error", err);
+        scheduleReconnect(attempt + 1);
+      }
+      resolveIdle();
+      return;
+    }
+    if (!res.ok || !res.body) {
+      options.onStatus?.("error", new Error(`SSE stream returned ${res.status}`));
+      if (gen === generation && running) scheduleReconnect(attempt + 1);
+      resolveIdle();
+      return;
+    }
+    options.onStatus?.("connected");
+    try {
+      await consumeSseStream(
+        res.body,
+        (frame) => {
+          const parsed = parseSseFrame(frame);
+          if (!parsed) return;
+          try {
+            const payload = options.toNotification(parsed);
+            if (payload) options.notifier.notify(payload);
+          } catch (err) {
+            options.onEventError?.(err);
+          }
+        },
+        () => gen !== generation || !running,
+      );
+    } catch (err) {
+      if (gen === generation && running) options.onStatus?.("error", err);
+    }
+    if (gen === generation && running) scheduleReconnect(attempt + 1);
+    resolveIdle();
+  };
+
+  return {
+    get running() {
+      return running;
+    },
+    start() {
+      if (running) return;
+      running = true;
+      generation += 1;
+      idle = new Promise<void>((resolve) => {
+        idleResolve = resolve;
+      });
+      void connect(0);
+    },
+    stop() {
+      if (!running && !timer && !controller) return;
+      running = false;
+      generation += 1;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      try {
+        controller?.abort();
+      } catch {
+        // Already aborted.
+      }
+      controller = null;
+      resolveIdle();
+      options.onStatus?.("disconnected");
+    },
+    whenIdle() {
+      return idle;
+    },
+  };
+}
+
 /**
  * Wraps an Electrobun-like `Utils.showNotification` callable, binding the
  * app name and scrubbing options so callers cannot bypass redaction.

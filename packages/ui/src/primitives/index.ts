@@ -1,8 +1,13 @@
 export { Icon, type IconProps, type IconSvgElement } from "./Icon.js";
 export { Button, IconButton, type ButtonProps, type ButtonVariant, type ButtonSize, type IconButtonProps } from "./Button.js";
-export { Badge, Card, Spinner, StatusDot, type BadgeProps, type BadgeTone, type CardProps } from "./StatusBits.js";
+export { Badge, Card, CardContent, CardHeader, Spinner, StatusDot, type BadgeProps, type BadgeTone, type CardContentProps, type CardHeaderProps, type CardProps } from "./StatusBits.js";
 export { Input, TextArea, Field, type InputProps, type TextAreaProps } from "./Input.js";
 export { SegmentedControl, Switch, Tabs, Tooltip, type SegmentedOption, type SegmentedControlProps, type SwitchProps, type TabsProps, type TooltipProps } from "./Controls.js";
+export { Dialog, type DialogProps } from "./Dialog.js";
+export { CodeBlock, type CodeBlockProps } from "./CodeBlock.js";
+export { Kbd, type KbdProps } from "./Kbd.js";
+export { Separator, type SeparatorProps } from "./Separator.js";
+export { ProgressTracker, type ProgressStep, type ProgressStepStatus, type ProgressTrackerProps } from "./ProgressTracker.js";
 export { Toast, ToastRegion, useToastQueue, type ToastItem, type ToastRegionProps } from "./Toast.js";
 export { CopyButton, type CopyButtonProps } from "./CopyButton.js";
 export { DataTable, FilterSelect, ListPager, type DataColumn, type DataTableProps, type FilterSelectProps, type ListPagerProps } from "./DataTable.js";

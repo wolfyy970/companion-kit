@@ -1,0 +1,156 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Verify, Pack & Publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install (Bun)
+        run: bun install
+
+      - name: Build
+        run: bun run build
+
+      - name: Typecheck
+        run: bun run typecheck
+
+      - name: Test
+        run: bun run test
+
+      - name: Self-lint
+        run: node packages/lint/dist/cli.js --cwd .
+
+      - name: Node 22 ESM smoke
+        run: |
+          node --input-type=module -e '
+            import * as ui from "./packages/ui/dist/index.js";
+            import * as conv from "./packages/ui/dist/conversation/index.js";
+            import * as prev from "./packages/ui/dist/preview/index.js";
+            import * as disc from "./packages/desktop/dist/discovery/index.js";
+            import * as host from "./packages/desktop/dist/host/index.js";
+            import * as lint from "./packages/lint/dist/index.js";
+            const need = [
+              ["@companion/ui AppShell", ui.AppShell],
+              ["@companion/ui Dialog", ui.Dialog],
+              ["@companion/ui CodeBlock", ui.CodeBlock],
+              ["@companion/ui Kbd", ui.Kbd],
+              ["@companion/ui Separator", ui.Separator],
+              ["@companion/ui ProgressTracker", ui.ProgressTracker],
+              ["@companion/ui/conversation TopicBoard", conv.TopicBoard],
+              ["@companion/ui/preview PreviewHarness", prev.PreviewHarness],
+              ["@companion/desktop/discovery discoverServers", disc.discoverServers],
+              ["@companion/desktop/host createKeychainStore", host.createKeychainStore],
+              ["@companion/desktop/host createSyncKeychainStore", host.createSyncKeychainStore],
+              ["@companion/desktop/host createSseNotificationBridge", host.createSseNotificationBridge],
+              ["@companion/desktop/host HubSupervisor", host.HubSupervisor],
+              ["@companion/lint lintCompanionRepo", lint.lintCompanionRepo],
+            ];
+            for (const [name, value] of need) {
+              if (!value) throw new Error("Missing " + name);
+            }
+            console.log("Node 22 ESM smoke passed.");
+          '
+
+      - name: Pack release tarballs
+        run: node scripts/pack-release.mjs
+
+      - name: Inspect tarballs
+        run: |
+          for f in release-dist/*.tgz; do
+            echo "== $f"
+            tar -tvzf "$f" | grep -E "LICENSE|THIRD_PARTY_NOTICES|sign-app.sh|dist/index.js" || true
+          done
+          cat release-dist/SHA256SUMS.txt
+
+      - name: Tarball install smoke (Bun)
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          cd "$dir"
+          cat > package.json <<'JSON'
+          { "name": "smoke-bun", "private": true, "type": "module" }
+          JSON
+          bun add "$GITHUB_WORKSPACE"/release-dist/companion-ui-*.tgz \
+                  "$GITHUB_WORKSPACE"/release-dist/companion-desktop-*.tgz \
+                  "$GITHUB_WORKSPACE"/release-dist/companion-lint-*.tgz \
+                  react@19 react-dom@19 @hugeicons/core-free-icons @hugeicons/react @ui-sdk/core@0.1.0-beta.26 @ui-sdk/react@0.1.0-beta.26
+          cat > smoke.mjs <<'JS'
+          import * as ui from "@companion/ui";
+          import * as prev from "@companion/ui/preview";
+          import * as disc from "@companion/desktop/discovery";
+          import * as host from "@companion/desktop/host";
+          if (!ui.AppShell || !ui.Dialog || !ui.CodeBlock || !ui.ProgressTracker) throw new Error("ui exports missing");
+          if (!prev.PreviewHarness) throw new Error("preview export missing");
+          if (!disc.discoverServers) throw new Error("discovery export missing");
+          if (!host.createKeychainStore || !host.createSyncKeychainStore || !host.createSseNotificationBridge || !host.HubSupervisor) throw new Error("host exports missing");
+          console.log("Bun tarball smoke passed.");
+          JS
+          bun smoke.mjs
+          ./node_modules/.bin/companion-lint --version
+
+      - name: Tarball install smoke (Node 22 + pnpm)
+        run: |
+          set -euo pipefail
+          if ! command -v pnpm >/dev/null 2>&1; then
+            corepack enable
+            corepack prepare pnpm@9 --activate
+          fi
+          dir="$(mktemp -d)"
+          cd "$dir"
+          cat > package.json <<'JSON'
+          { "name": "smoke-pnpm", "private": true, "type": "module" }
+          JSON
+          pnpm add "$GITHUB_WORKSPACE"/release-dist/companion-ui-*.tgz \
+                   "$GITHUB_WORKSPACE"/release-dist/companion-desktop-*.tgz \
+                   "$GITHUB_WORKSPACE"/release-dist/companion-lint-*.tgz \
+                   react@19 react-dom@19 @hugeicons/core-free-icons @hugeicons/react @ui-sdk/core@0.1.0-beta.26 @ui-sdk/react@0.1.0-beta.26
+          cat > smoke.mjs <<'JS'
+          import * as ui from "@companion/ui";
+          import * as prev from "@companion/ui/preview";
+          import * as disc from "@companion/desktop/discovery";
+          import * as host from "@companion/desktop/host";
+          if (!ui.AppShell || !ui.Dialog || !ui.CodeBlock || !ui.ProgressTracker) throw new Error("ui exports missing");
+          if (!prev.PreviewHarness) throw new Error("preview export missing");
+          if (!disc.discoverServers) throw new Error("discovery export missing");
+          if (!host.createKeychainStore || !host.createSyncKeychainStore || !host.createSseNotificationBridge || !host.HubSupervisor) throw new Error("host exports missing");
+          console.log("Node 22 tarball smoke passed.");
+          JS
+          node smoke.mjs
+          ./node_modules/.bin/companion-lint --version
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+            echo "Not a tag push; skipping release publish."
+            exit 0
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release-dist/*.tgz release-dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" release-dist/*.tgz release-dist/SHA256SUMS.txt \
+              --title "companion-kit $tag" \
+              --notes "Companion Kit $tag release tarballs. Install from the tarball URLs below and verify with SHA256SUMS.txt."
+          fi

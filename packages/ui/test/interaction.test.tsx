@@ -41,6 +41,7 @@ const { InlineConfirm } = await import("../src/confirm/InlineConfirm.js");
 const { ConversationBoard } = await import("../src/conversation/ConversationBoard.js");
 const { Icon } = await import("../src/primitives/Icon.js");
 const { DashboardSquare01Icon } = await import("@hugeicons/core-free-icons");
+const { Dialog } = await import("../src/primitives/Dialog.js");
 
 const host = () => {
   const div = win.document.createElement("div");
@@ -377,6 +378,76 @@ describe("ConversationBoard in the DOM", () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(calls).toContain("net:On it.");
+    act(() => root.unmount());
+  });
+});
+
+describe("Dialog in the DOM", () => {
+  it("closes on Escape, on a backdrop click, and not on a panel click", () => {
+    const changes: boolean[] = [];
+    const { root, container } = render(
+      <Dialog open onOpenChange={(next: boolean) => changes.push(next)} title="Rename server" description="Shown everywhere.">
+        <p>Body</p>
+      </Dialog>,
+    );
+    expect(container.querySelector('[role="dialog"]')).toBeTruthy();
+    act(() => (container.querySelector(".ck-dialog") as HTMLElement).click());
+    expect(changes).toEqual([]);
+    act(() => (container.querySelector(".ck-dialog-backdrop") as HTMLElement).click());
+    expect(changes).toEqual([false]);
+    key(win, "Escape");
+    expect(changes).toEqual([false, false]);
+    act(() => root.unmount());
+  });
+
+  it("leaves Escape and backdrop inert when disabled, and hides the close button", () => {
+    const changes: boolean[] = [];
+    const { root, container } = render(
+      <Dialog open onOpenChange={(next: boolean) => changes.push(next)} title="Locked" closeOnEscape={false} closeOnBackdrop={false} hideClose>
+        <p>Body</p>
+      </Dialog>,
+    );
+    key(win, "Escape");
+    act(() => (container.querySelector(".ck-dialog-backdrop") as HTMLElement).click());
+    expect(changes).toEqual([]);
+    expect(container.querySelector('[aria-label="Close"]')).toBeNull();
+    act(() => root.unmount());
+  });
+});
+
+describe("AppShell href navigation in the DOM", () => {
+  it("calls onSelect for a plain left click on a real href and ignores modified clicks", () => {
+    const selected: string[] = [];
+    const { root, container } = render(
+      <AppShell
+        brand={{ name: "Kit", mark: null }}
+        groups={[{ id: "views", heading: "Views", items: [{ id: "overview", label: "Overview", icon: null, href: "/overview", testId: "nav-overview" }] }]}
+        activeId="overview"
+        onSelect={(id: string) => selected.push(id)}
+        connection={{ state: "live", serverLabel: "srv", onOpenSettings: () => undefined }}
+      >
+        <p>Body</p>
+      </AppShell>,
+    );
+    const link = container.querySelector('[data-testid="nav-overview"]') as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe("/overview");
+    act(() => link.click());
+    expect(selected).toEqual(["overview"]);
+    act(() => {
+      link.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }) as unknown as Event);
+    });
+    expect(selected).toEqual(["overview"]);
+    act(() => root.unmount());
+  });
+});
+
+describe("PreviewHarness overlayOnly in the DOM", () => {
+  it("renders no shell chrome when overlayOnly is set", () => {
+    const { root, container } = render(<PreviewHarness scenario="populated" overlayOnly />);
+    expect(container.querySelector(".ck-preview__overlay")).toBeTruthy();
+    expect(container.querySelector(".ck-shell")).toBeNull();
+    expect(container.querySelector(".ck-rail")).toBeNull();
+    expect(container.querySelector(".ck-preview__bar")).toBeTruthy();
     act(() => root.unmount());
   });
 });

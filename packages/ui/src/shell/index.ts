@@ -1,4 +1,4 @@
-export { AppShell, type AppShellProps } from "./AppShell.js";
+export { AppShell, type AppShellBrand, type AppShellProps } from "./AppShell.js";
 export { InspectorDrawer, type InspectorDrawerProps } from "./InspectorDrawer.js";
 export {
   AgentTransportTabs,

@@ -10,6 +10,10 @@ export interface ShellNavItem {
   badgeTone?: "neutral" | "warn" | "danger";
   /** Cmd+1..9. */
   shortcutIndex?: number;
+  /** Optional link target. When set, the item renders as a real anchor so host routers can own navigation. */
+  href?: string;
+  /** Optional data-testid applied to the item anchor. */
+  testId?: string;
 }
 
 export interface ShellNavGroup {
@@ -20,6 +24,13 @@ export interface ShellNavGroup {
   count?: number;
   collapsible?: boolean;
   items: ShellNavItem[];
+}
+
+export interface AppShellBrand {
+  name: string;
+  mark: ReactNode;
+  /** Optional quiet second line under the brand name. */
+  subtitle?: string;
 }
 
 export type ConnectionState = "live" | "reconnecting" | "offline" | "unauthorized" | "unknown";

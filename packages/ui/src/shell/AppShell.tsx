@@ -9,15 +9,15 @@ import {
   Search01Icon,
   Settings01Icon,
 } from "@hugeicons/core-free-icons";
-import type { AppShellConnection, ConnectionState, ShellNavGroup } from "./types.js";
+import type { AppShellBrand, AppShellConnection, ConnectionState, ShellNavGroup } from "./types.js";
 import { Icon } from "../primitives/Icon.js";
 import { IconButton, Button } from "../primitives/Button.js";
 import { dispatchShortcut, isEditableTarget } from "../command/shortcuts.js";
 
-export type { AppShellConnection, ConnectionState, ShellNavGroup, ShellNavItem } from "./types.js";
+export type { AppShellConnection, AppShellBrand, ConnectionState, ShellNavGroup, ShellNavItem } from "./types.js";
 
 export interface AppShellProps {
-  brand: { name: string; mark: ReactNode };
+  brand: AppShellBrand;
   groups: ShellNavGroup[];
   activeId: string;
   onSelect: (id: string) => void;
@@ -38,6 +38,10 @@ export interface AppShellProps {
   onOpenCommandPalette?: () => void;
   /** ConnectionBanner / switch offer strip. */
   banner?: ReactNode;
+  /** Optional quick-action slot rendered at the top of the rail (e.g. a primary CTA). */
+  railActions?: ReactNode;
+  /** Optional extra content rendered in the rail footer below the connection row. */
+  footerExtra?: ReactNode;
   /** Optional 380px right-hand InspectorDrawer. */
   inspector?: ReactNode;
   inspectorOpen?: boolean;
@@ -99,6 +103,8 @@ export function AppShell({
   onRefresh,
   onOpenCommandPalette,
   banner,
+  railActions,
+  footerExtra,
   inspector,
   inspectorOpen = false,
   onCloseInspector,
@@ -217,14 +223,16 @@ export function AppShell({
                   return (
                     <li key={item.id}>
                       <a
-                        href={`#${item.id}`}
+                        href={item.href ?? `#${item.id}`}
                         className="ck-rail__item"
                         data-active={active || undefined}
+                        data-testid={item.testId}
                         aria-current={active ? "page" : undefined}
                         title={collapsed ? item.label : undefined}
                         onClick={(e) => {
-                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                          e.preventDefault();
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                          // A plain hash target is owned by the shell; a real href is owned by the host router.
+                          if (item.href === undefined || item.href.startsWith("#")) e.preventDefault();
                           select(item.id);
                         }}
                       >
@@ -280,7 +288,10 @@ export function AppShell({
         <span className="ck-rail__mark" aria-hidden="true">
           {brand.mark}
         </span>
-        <span className="ck-rail__brand-name">{brand.name}</span>
+        <span className="ck-rail__brand-text">
+          <span className="ck-rail__brand-name">{brand.name}</span>
+          {brand.subtitle && !collapsed ? <span className="ck-rail__brand-subtitle">{brand.subtitle}</span> : null}
+        </span>
         {isMobile ? (
           <IconButton label="Close navigation" icon={Cancel01Icon} size="sm" onClick={() => setDrawerOpen(false)} />
         ) : collapsibleRail ? (
@@ -293,8 +304,10 @@ export function AppShell({
           />
         ) : null}
       </div>
+      {railActions ? <div className="ck-rail__actions">{railActions}</div> : null}
       <div className="ck-rail__scroll">{nav}</div>
       {footer}
+      {footerExtra ? <div className="ck-rail__footer-extra">{footerExtra}</div> : null}
     </aside>
   );
 

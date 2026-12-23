@@ -182,3 +182,72 @@ test("store rejects a spawner that tries to widen argv", async () => {
   await store.set("acct", "secret");
   expect(called).toBe(true);
 });
+
+// ---------- createSyncKeychainStore ----------
+
+import { createSyncKeychainStore } from "../src/host/keychain.js";
+
+test("sync store uses the same stdin-only argv and quoting rules as the async store", () => {
+  const { spawner, calls } = recordingSpawner(() => ({ status: 0, stdout: "", stderr: "" }));
+  const store = createSyncKeychainStore(CONFIG, { spawner });
+  const secret = "sk_sync_super_secret_456";
+  expect(store.set("https://sync.example:9200", secret)).toBe(true);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]!.argv).toEqual(["-i"]);
+  for (const arg of calls[0]!.argv) expect(arg).not.toContain(secret);
+  expect(calls[0]!.stdin).toBe(`add-generic-password -U -s 'io.test.desktop' -a 'https://sync.example:9200' -w '${secret}'\n`);
+  expect(store.service).toBe("io.test.desktop");
+  expect(store.legacyServices).toEqual(["io.legacy.old"]);
+});
+
+test("sync store rejects unsafe secrets and accounts before spawning", () => {
+  const { spawner, calls } = recordingSpawner(() => ({ status: 0, stdout: "", stderr: "" }));
+  const store = createSyncKeychainStore(CONFIG, { spawner });
+  expect(store.set("acct", "bad\nsecret")).toBe(false);
+  expect(store.set("acct", "bad'quote")).toBe(false);
+  expect(store.set("has'quote", "secret")).toBe(false);
+  expect(calls).toHaveLength(0);
+  expect(() => store.get("line\nbreak")).toThrow();
+});
+
+test("sync store reads the primary service, falls back to legacy, and reports lastReadService", () => {
+  const store = createSyncKeychainStore(CONFIG, {
+    spawner: (_argv, stdin) => {
+      if (stdin.startsWith("find-generic-password") && stdin.includes("-s 'io.legacy.old'")) {
+        return { status: 0, stdout: "legacy_sync_value\n", stderr: "" };
+      }
+      return { status: 44, stdout: "", stderr: "item not found" };
+    },
+  });
+  expect(store.get("owner-token")).toBe("legacy_sync_value");
+  expect(store.lastReadService()).toBe("io.legacy.old");
+
+  const primary = createSyncKeychainStore(CONFIG, {
+    spawner: () => ({ status: 0, stdout: "primary_sync_value\n", stderr: "" }),
+  });
+  expect(primary.getToken("owner-token")).toBe("primary_sync_value");
+  expect(primary.lastReadService()).toBe("io.test.desktop");
+
+  const miss = createSyncKeychainStore(CONFIG, { spawner: () => ({ status: 44, stdout: "", stderr: "nope" }) });
+  expect(miss.get("owner-token")).toBeNull();
+  expect(miss.lastReadService()).toBeNull();
+});
+
+test("sync store delete and token wrappers match the async store", () => {
+  const { spawner, calls } = recordingSpawner(() => ({ status: 0, stdout: "", stderr: "" }));
+  const store = createSyncKeychainStore(CONFIG, { spawner });
+  store.setToken("acct", "secret");
+  expect(store.deleteToken("acct")).toBeUndefined();
+  expect(calls.some((c) => c.stdin.startsWith("add-generic-password"))).toBe(true);
+  expect(calls.some((c) => c.stdin.startsWith("delete-generic-password"))).toBe(true);
+  expect(store.delete("acct")).toBe(true);
+
+  const failing = createSyncKeychainStore(CONFIG, { spawner: () => ({ status: 1, stdout: "", stderr: "err" }) });
+  expect(() => failing.setToken("acct", "secret")).toThrow("Keychain write failed");
+});
+
+test("sync store refuses to run off macOS through the default spawner", () => {
+  const store = createSyncKeychainStore(CONFIG, { platform: "linux" });
+  expect(store.get("owner-token")).toBeNull();
+  expect(store.set("owner-token", "secret")).toBe(false);
+});

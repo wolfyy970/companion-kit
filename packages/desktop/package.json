@@ -7,18 +7,21 @@
   "exports": {
     "./discovery": {
       "types": "./dist/discovery/index.d.ts",
-      "import": "./dist/discovery/index.js"
+      "import": "./dist/discovery/index.js",
+      "default": "./dist/discovery/index.js"
     },
     "./host": {
       "types": "./dist/host/index.d.ts",
-      "import": "./dist/host/index.js"
+      "import": "./dist/host/index.js",
+      "default": "./dist/host/index.js"
     },
     "./scripts/sign-app.sh": "./scripts/sign-app.sh",
     "./scripts/post-build-plist.js": "./dist/scripts/post-build-plist.js"
   },
   "files": [
     "dist",
-    "scripts"
+    "scripts",
+    "LICENSE"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.scripts.json",

@@ -58,6 +58,21 @@ describe("PreviewHarness", () => {
     expect(text(conv)).toContain("Needs you");
   });
 
+  it("overlayOnly skips the shell chrome and renders scenario content plus the toolbar", () => {
+    const html = renderToStaticMarkup(<PreviewHarness scenario="populated" overlayOnly />);
+    expect(html).toContain("ck-preview");
+    expect(html).toContain("ck-preview__overlay");
+    expect(html).toContain('data-mode="overlay"');
+    expect(html).not.toContain("ck-shell");
+    expect(html).not.toContain("ck-rail");
+    expect(html).not.toContain("ck-titlebar");
+    expect(html).not.toContain("ck-topbar");
+    expect(html).toContain("ck-preview__bar");
+    expect(text(html)).toContain("Overview");
+    // The default mode still renders the full shell.
+    expect(renderToStaticMarkup(<PreviewHarness scenario="populated" />)).toContain("ck-shell");
+  });
+
   it("lets the host override scenario content and hide the toolbar", () => {
     const html = renderToStaticMarkup(<PreviewHarness scenario="empty" hideToolbar renderScenario={() => <p>Custom empty</p>} />);
     expect(text(html)).toContain("Custom empty");

@@ -48,6 +48,12 @@ describe("parseArgs", () => {
     expect(args.root).toBe(resolve("/work", "some/dir"));
   });
 
+  test("--cwd is an alias for --root", () => {
+    expect(parseArgs(["--cwd", "."], "/work").root).toBe("/work");
+    expect(parseArgs(["--cwd", "sub"], "/work").root).toBe("/work/sub");
+    expect(() => parseArgs(["--cwd"], "/work")).toThrow("--cwd requires a path");
+  });
+
   test("parses --root, --json, --quiet, --help, --version", () => {
     expect(parseArgs(["--root", "x", "--json", "--quiet", "--help", "--version"], "/work")).toMatchObject({
       json: true,
