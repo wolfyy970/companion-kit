@@ -1,0 +1,193 @@
+/*
+ * Companion Kit canonical tokens.
+ *
+ * Internal theme-switched backing variables live on --ck-* so that
+ * tokens-tailwind.css can map Tailwind v4 `@theme inline` straight to them
+ * with no self-referential `--color-x: var(--color-x)` cycle.
+ *
+ * Dark is the default (`:root`). Light activates under
+ * `:root[data-theme="light"]`, or under `prefers-color-scheme: light` when no
+ * explicit data-theme is set (createCompanionColorScheme writes one).
+ *
+ * Status tokens are surgical: 6-8px dots, glyphs and inline error text only.
+ */
+
+:root {
+  color-scheme: dark;
+
+  /* Backing vars: dark */
+  --ck-canvas: #0F1115;
+  --ck-rail: #13161B;
+  --ck-surface: #171B21;
+  --ck-well: #1C2128;
+  --ck-hairline: #252A32;
+  --ck-ink: #E6E8EB;
+  --ck-muted: #8E95A2;
+  --ck-faint: #858C99;
+  --ck-on-ink: #0F1115;
+  --ck-accent: #3B82F6;
+  --ck-accent-fill: #2563EB;
+  --ck-accent-press: #1D4ED8;
+  --ck-accent-wash: #111C2E;
+  --ck-on-accent: #FFFFFF;
+  --ck-status-danger: #F87171;
+  --ck-status-warn: #FBBF24;
+  --ck-status-ok: #4ADE80;
+  --ck-shadow-modal: 0 16px 40px rgba(0, 0, 0, 0.55);
+
+  /* Static scales */
+  --ck-font-sans: -apple-system, BlinkMacSystemFont, "Inter", sans-serif;
+  --ck-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --ck-radius-sm: 4px;
+  --ck-radius-md: 6px;
+  --ck-radius-lg: 8px;
+  --ck-radius-xl: 12px;
+  --ck-radius-full: 9999px;
+  --ck-space-xxs: 2px;
+  --ck-space-xs: 4px;
+  --ck-space-sm: 8px;
+  --ck-space-md: 12px;
+  --ck-space-lg: 16px;
+  --ck-space-xl: 24px;
+  --ck-space-xxl: 32px;
+  --ck-rail-width: 220px;
+  --ck-inspector-width: 380px;
+  --ck-titlebar-height: 40px;
+
+  /* Public semantic tokens: aliases of the backing vars */
+  --color-canvas: var(--ck-canvas);
+  --color-rail: var(--ck-rail);
+  --color-surface: var(--ck-surface);
+  --color-well: var(--ck-well);
+  --color-hairline: var(--ck-hairline);
+  --color-ink: var(--ck-ink);
+  --color-muted: var(--ck-muted);
+  --color-faint: var(--ck-faint);
+  --color-on-ink: var(--ck-on-ink);
+  --color-accent: var(--ck-accent);
+  --color-accent-fill: var(--ck-accent-fill);
+  --color-accent-press: var(--ck-accent-press);
+  --color-accent-wash: var(--ck-accent-wash);
+  --color-on-accent: var(--ck-on-accent);
+  --color-status-danger: var(--ck-status-danger);
+  --color-status-warn: var(--ck-status-warn);
+  --color-status-ok: var(--ck-status-ok);
+
+  --font-sans: var(--ck-font-sans);
+  --font-mono: var(--ck-font-mono);
+
+  --radius-sm: var(--ck-radius-sm);
+  --radius-md: var(--ck-radius-md);
+  --radius-lg: var(--ck-radius-lg);
+  --radius-xl: var(--ck-radius-xl);
+  --radius-full: var(--ck-radius-full);
+
+  --space-xxs: var(--ck-space-xxs);
+  --space-xs: var(--ck-space-xs);
+  --space-sm: var(--ck-space-sm);
+  --space-md: var(--ck-space-md);
+  --space-lg: var(--ck-space-lg);
+  --space-xl: var(--ck-space-xl);
+  --space-xxl: var(--ck-space-xxl);
+
+  --rail-width: var(--ck-rail-width);
+  --inspector-width: var(--ck-inspector-width);
+  --titlebar-height: var(--ck-titlebar-height);
+
+  --shadow-modal: var(--ck-shadow-modal);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --ck-canvas: #F5F6F8;
+  --ck-rail: #ECEEF2;
+  --ck-surface: #FFFFFF;
+  --ck-well: #F0F2F5;
+  --ck-hairline: #D9DDE3;
+  --ck-ink: #1A1D23;
+  --ck-muted: #5E6572;
+  --ck-faint: #5E6572;
+  --ck-on-ink: #FFFFFF;
+  --ck-accent: #2563EB;
+  --ck-accent-fill: #1D4ED8;
+  --ck-accent-press: #1E40AF;
+  --ck-accent-wash: #E8F0FE;
+  --ck-on-accent: #FFFFFF;
+  --ck-status-danger: #DC2626;
+  --ck-status-warn: #B45309;
+  --ck-status-ok: #15803D;
+  --ck-shadow-modal: 0 16px 40px rgba(26, 29, 35, 0.18);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]),
+  :root[data-theme="system"] {
+    color-scheme: light;
+
+    --ck-canvas: #F5F6F8;
+    --ck-rail: #ECEEF2;
+    --ck-surface: #FFFFFF;
+    --ck-well: #F0F2F5;
+    --ck-hairline: #D9DDE3;
+    --ck-ink: #1A1D23;
+    --ck-muted: #5E6572;
+    --ck-faint: #5E6572;
+    --ck-on-ink: #FFFFFF;
+    --ck-accent: #2563EB;
+    --ck-accent-fill: #1D4ED8;
+    --ck-accent-press: #1E40AF;
+    --ck-accent-wash: #E8F0FE;
+    --ck-on-accent: #FFFFFF;
+    --ck-status-danger: #DC2626;
+    --ck-status-warn: #B45309;
+    --ck-status-ok: #15803D;
+    --ck-shadow-modal: 0 16px 40px rgba(26, 29, 35, 0.18);
+  }
+}
+
+/* Optional host bridge for apps that still use Tailwind's `.dark` class. */
+:root.dark {
+  color-scheme: dark;
+
+  --ck-canvas: #0F1115;
+  --ck-rail: #13161B;
+  --ck-surface: #171B21;
+  --ck-well: #1C2128;
+  --ck-hairline: #252A32;
+  --ck-ink: #E6E8EB;
+  --ck-muted: #8E95A2;
+  --ck-faint: #858C99;
+  --ck-on-ink: #0F1115;
+  --ck-accent: #3B82F6;
+  --ck-accent-fill: #2563EB;
+  --ck-accent-press: #1D4ED8;
+  --ck-accent-wash: #111C2E;
+  --ck-on-accent: #FFFFFF;
+  --ck-status-danger: #F87171;
+  --ck-status-warn: #FBBF24;
+  --ck-status-ok: #4ADE80;
+  --ck-shadow-modal: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+/* Base reset, scoped so a host app can opt in by wrapping in .ck-root. */
+.ck-root {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ck-root *,
+.ck-root *::before,
+.ck-root *::after {
+  box-sizing: border-box;
+}
+
+.ck-mono,
+.ck-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
