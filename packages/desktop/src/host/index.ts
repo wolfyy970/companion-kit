@@ -63,9 +63,12 @@ export {
 
 export {
   DEFAULT_WINDOW_BACKGROUND,
+  VIEWS_SCHEME,
   buildAppMenuTemplate,
   buildMainWindowOptions,
+  buildNavigationRules,
   isUnlockUrlForOrigin,
+  isViewsUrl,
   type AppMenuTemplateItem,
   type BuildWindowOptionsInput,
   type CompanionWindowOptions,

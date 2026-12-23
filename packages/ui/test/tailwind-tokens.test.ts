@@ -12,13 +12,36 @@ import { compile } from "tailwindcss";
  *   1. bg-canvas, text-ink, bg-accent-fill and border-hairline all compile;
  *   2. every utility resolves to var(--ck-*), never a self-referential
  *      var(--color-*) cycle;
- *   3. the --ck-* backing vars hold the exact dark and light hex values.
+ *   3. the --ck-* backing vars hold the exact dark and light hex values;
+ *   4. the tshirt max-w-* utilities keep Tailwind's container widths (--spacing-* is
+ *      not declared by the adapter, so max-w-md never becomes var(--ck-space-md)).
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
 const srcDir = resolve(here, "..", "src", "tokens");
 const tokensCss = readFileSync(join(srcDir, "tokens.css"), "utf8");
 const adapterCss = readFileSync(join(srcDir, "tokens-tailwind.css"), "utf8");
+const shellCss = readFileSync(resolve(here, "..", "src", "shell", "shell.css"), "utf8");
+
+/**
+ * Compile candidate utilities against the real Tailwind v4 stylesheet with this
+ * package's tokens.css + tokens-tailwind.css appended, exactly as a consumer imports
+ * them: `@import "tailwindcss"` first, then the two kit stylesheets.
+ */
+async function compileUtilities(candidates: string[]): Promise<string> {
+  const input = `@import "tailwindcss";\n${tokensCss}\n${adapterCss}`;
+  const compiler = await compile(input, {
+    base: srcDir,
+    loadStylesheet: async (id, base) => {
+      if (id === "tailwindcss") {
+        const path = resolve(here, "..", "node_modules", "tailwindcss", "index.css");
+        return { path, base: dirname(path), content: readFileSync(path, "utf8") };
+      }
+      throw new Error(`unexpected stylesheet import: ${id} from ${base}`);
+    },
+  });
+  return compiler.build(candidates);
+}
 
 /**
  * The expected dark and light values are written as decimal RGB triples and rendered
@@ -70,6 +93,38 @@ const LIGHT: Record<string, string> = {
   "status-ok": hex(21, 128, 61),
 };
 
+/**
+ * The Tailwind v4 theme namespaces this adapter is allowed to declare. Any other
+ * namespace (notably --spacing-*, --container-* or --text-*) would silently redefine
+ * Tailwind's own utilities for every consumer.
+ */
+const ALLOWED_THEME_NAMESPACES = ["--color-", "--font-", "--radius-", "--shadow-"];
+
+/** Every custom property declared inside the adapter's @theme inline block. */
+function adapterThemeDeclarations(): { name: string; value: string }[] {
+  const theme = block(adapterCss, "@theme inline");
+  const out: { name: string; value: string }[] = [];
+  for (const m of theme.matchAll(/(--[a-z0-9-]+):\s*([^;]+);/g)) {
+    out.push({ name: m[1] ?? "", value: (m[2] ?? "").trim() });
+  }
+  return out;
+}
+
+/** Extract the declarations of one compiled utility rule from Tailwind's utilities layer. */
+function compiledRule(css: string, utility: string): string {
+  const utilities = css.slice(css.indexOf("@layer utilities"));
+  const at = utilities.indexOf(`.${utility} {`);
+  if (at === -1) throw new Error(`utility not compiled: ${utility}`);
+  const close = utilities.indexOf("}", at);
+  return utilities.slice(at, close);
+}
+
+/** True when Tailwind emitted a utilities-layer rule for `utility` (ignoring source text). */
+function hasUtilityRule(css: string, utility: string): boolean {
+  const utilities = css.slice(css.indexOf("@layer utilities"));
+  return utilities.includes(`.${utility} {`);
+}
+
 /** Extract the declarations of one CSS block that starts with `selector {`. */
 function block(css: string, selector: string): string {
   const at = css.indexOf(`${selector} {`);
@@ -89,6 +144,31 @@ function block(css: string, selector: string): string {
 function varValue(decls: string, name: string): string | undefined {
   const m = decls.match(new RegExp(`${name}:\\s*([^;]+);`));
   return m ? m[1]!.trim() : undefined;
+}
+
+/**
+ * Extract one property's value from a declaration block, matching a whole property name
+ * only: `height:` must not match `min-height:` or `--titlebar-height:`.
+ */
+function declaration(decls: string, property: string): string | undefined {
+  const m = decls.match(new RegExp(`(?:^|[;{\\s])${property}\\s*:\\s*([^;]+);`));
+  return m ? m[1]!.trim() : undefined;
+}
+
+/** Extract a block only when the selector appears on a line of its own, not as the tail of a descendant selector. */
+function standaloneBlock(css: string, selector: string): string {
+  const at = css.search(new RegExp(`^${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{`, "m"));
+  if (at === -1) throw new Error(`block not found: ${selector}`);
+  const open = css.indexOf("{", at);
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    else if (css[i] === "}") {
+      depth--;
+      if (depth === 0) return css.slice(open + 1, i);
+    }
+  }
+  throw new Error(`unterminated block: ${selector}`);
 }
 
 describe("tokens.css backing vars", () => {
@@ -133,22 +213,86 @@ describe("tokens-tailwind.css adapter", () => {
       expect(m[2]!.trim()).toMatch(/^var\(--ck-[a-z-]+\)$/);
     }
   });
+
+  it("declares no --spacing-* key so Tailwind's max-w-* stays intact", () => {
+    // Regression for the v0.1.1 spacing collision: --spacing-xs..xxl sat in @theme
+    // inline, and Tailwind v4's shared --spacing-* namespace turned .max-w-md into
+    // max-width: var(--ck-space-md) (12px) instead of var(--container-md) (28rem).
+    const declared = adapterThemeDeclarations().map((d) => d.name);
+    for (const name of ["xxs", "xs", "sm", "md", "lg", "xl", "xxl"]) {
+      expect(declared).not.toContain(`--spacing-${name}`);
+      // The key is gone from the file entirely, not just from @theme.
+      expect(adapterCss).not.toContain(`--spacing-${name}:`);
+    }
+    expect(declared.filter((name) => name.startsWith("--spacing"))).toEqual([]);
+    // Every remaining key lives in a Tailwind namespace the kit means to own.
+    for (const name of declared) {
+      expect(ALLOWED_THEME_NAMESPACES.some((prefix) => name.startsWith(prefix))).toBe(true);
+    }
+  });
+
+  it("keeps the --ck-space-* ramp in tokens.css for explicit CSS", () => {
+    const dark = block(tokensCss, ":root");
+    const ramp: Record<string, string> = {
+      xxs: "2px",
+      xs: "4px",
+      sm: "8px",
+      md: "12px",
+      lg: "16px",
+      xl: "24px",
+      xxl: "32px",
+    };
+    for (const [key, value] of Object.entries(ramp)) {
+      expect(varValue(dark, `--ck-space-${key}`)).toBe(value);
+      expect(varValue(dark, `--space-${key}`)).toBe(`var(--ck-space-${key})`);
+    }
+  });
+});
+
+describe("shell.css desktop-chrome border-box heights", () => {
+  // Regression for the v0.1.2 titlebar squash: .ck-shell * is border-box, so a fixed
+  // height plus padding-top: var(--titlebar-height) eats the content box. The topstrip
+  // collapsed to 0px of content (Search and Refresh gone) and the rail brand to 8px.
+  it("grows the rail brand and topstrip by the titlebar height instead of squashing them", () => {
+    const brand = block(shellCss, ".ck-shell[data-desktop-chrome] .ck-rail__brand");
+    const topstrip = block(shellCss, ".ck-shell[data-desktop-chrome] .ck-topstrip");
+
+    expect(varValue(brand, "padding-top")).toBe("var(--titlebar-height)");
+    expect(declaration(brand, "height")).toBe("calc(48px + var(--titlebar-height))");
+    expect(varValue(topstrip, "padding-top")).toBe("var(--titlebar-height)");
+    expect(declaration(topstrip, "height")).toBe("calc(40px + var(--titlebar-height))");
+
+    // The base heights stay untouched for non-desktop-chrome shells.
+    expect(declaration(standaloneBlock(shellCss, ".ck-rail__brand"), "height")).toBe("48px");
+    expect(declaration(standaloneBlock(shellCss, ".ck-topstrip"), "height")).toBe("40px");
+  });
+
+  it("does not let a later rule re-pin the desktop-chrome heights to a fixed value", () => {
+    // Every desktop-chrome rule that sets a height must be one of the two calc() rules
+    // above, so no later selector can undo the titlebar allowance.
+    const bare = shellCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    const rules = bare.match(/[^{}]+\{[^{}]*\}/g) ?? [];
+    for (const rule of rules) {
+      if (!rule.includes("[data-desktop-chrome]")) continue;
+      if (!/(^|[{;\s])height\s*:/.test(rule)) continue;
+      expect(rule).toMatch(/height\s*:\s*calc\((48|40)px \+ var\(--titlebar-height\)\)/);
+    }
+  });
 });
 
 describe("real Tailwind v4 compile", () => {
   it("compiles bg-canvas, text-ink, bg-accent-fill and border-hairline to --ck-* vars", async () => {
-    const input = `@import "tailwindcss";\n${tokensCss}\n${adapterCss}`;
-    const compiler = await compile(input, {
-      base: srcDir,
-      loadStylesheet: async (id, base) => {
-        if (id === "tailwindcss") {
-          const path = resolve(here, "..", "node_modules", "tailwindcss", "index.css");
-          return { path, base: dirname(path), content: readFileSync(path, "utf8") };
-        }
-        throw new Error(`unexpected stylesheet import: ${id} from ${base}`);
-      },
-    });
-    const css = compiler.build(["bg-canvas", "text-ink", "bg-accent-fill", "border-hairline", "bg-rail", "text-muted", "text-faint", "rounded-lg", "shadow-modal"]);
+    const css = await compileUtilities([
+      "bg-canvas",
+      "text-ink",
+      "bg-accent-fill",
+      "border-hairline",
+      "bg-rail",
+      "text-muted",
+      "text-faint",
+      "rounded-lg",
+      "shadow-modal",
+    ]);
 
     expect(css).toContain(".bg-canvas");
     expect(css).toContain("background-color: var(--ck-canvas)");
@@ -178,5 +322,45 @@ describe("real Tailwind v4 compile", () => {
     // The compiled stylesheet still carries the exact dark and light values.
     for (const [key, hex] of Object.entries(DARK)) expect(css).toContain(`--ck-${key}: ${hex}`);
     for (const [key, hex] of Object.entries(LIGHT)) expect(css).toContain(`--ck-${key}: ${hex}`);
+  });
+
+  it("compiles max-w-md to Tailwind's container width, never to var(--ck-space-md)", async () => {
+    const css = await compileUtilities([
+      "max-w-xs",
+      "max-w-sm",
+      "max-w-md",
+      "max-w-lg",
+      "max-w-xl",
+      "max-w-xxs",
+      "max-w-xxl",
+      "w-md",
+      "p-1",
+      "p-4",
+    ]);
+
+    // The tshirt max-w-* utilities must keep Tailwind's container scale (var(--container-*)),
+    // not the kit's 2px..32px space ramp.
+    const maxWidths = ["max-w-xs", "max-w-sm", "max-w-md", "max-w-lg", "max-w-xl"];
+    for (const utility of maxWidths) {
+      const rule = compiledRule(css, utility);
+      expect(rule).toContain("max-width");
+      expect(rule).not.toContain("--ck-space-");
+      expect(rule).not.toContain("--space-");
+      expect(rule).toContain("--container-");
+    }
+
+    // No compiled utility may resolve through the kit spacing ramp.
+    const utilities = css.slice(css.indexOf("@layer utilities"));
+    expect(utilities).not.toContain("var(--ck-space-");
+    expect(utilities).not.toContain("var(--space-");
+
+    // Tailwind's own numeric spacing scale keeps working.
+    expect(compiledRule(css, "p-4")).toContain("padding");
+    expect(compiledRule(css, "p-1")).toContain("padding");
+
+    // The removed tshirt keys no longer invent width utilities.
+    expect(hasUtilityRule(css, "max-w-xxs")).toBe(false);
+    expect(hasUtilityRule(css, "max-w-xxl")).toBe(false);
+    expect(hasUtilityRule(css, "w-md")).toBe(false);
   });
 });

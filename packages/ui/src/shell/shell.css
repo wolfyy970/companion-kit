@@ -72,9 +72,21 @@
   app-region: drag;
 }
 
-.ck-shell[data-desktop-chrome] .ck-rail__brand,
+/*
+ * Desktop chrome reserves the titlebar strip by padding the top of the rail brand
+ * and the topstrip.
+ * Box sizing is border-box, so the height has to absorb that padding. A fixed 40px
+ * topstrip with 40px of padding leaves 0px for its controls and squashes Search and
+ * Refresh, and a fixed 48px brand leaves 8px for the mark and the brand name.
+ */
+.ck-shell[data-desktop-chrome] .ck-rail__brand {
+  padding-top: var(--titlebar-height);
+  height: calc(48px + var(--titlebar-height));
+}
+
 .ck-shell[data-desktop-chrome] .ck-topstrip {
   padding-top: var(--titlebar-height);
+  height: calc(40px + var(--titlebar-height));
 }
 
 /* ---------- rail ---------- */

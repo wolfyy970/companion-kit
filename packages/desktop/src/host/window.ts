@@ -42,6 +42,53 @@ export interface BuildWindowOptionsInput {
   /** Optional proxy origin (Profile B) to pin navigation to. */
   proxyOrigin?: string;
   backgroundColor?: string;
+  /**
+   * Serve the UI from Electrobun's bundled `views://` scheme (Profile A). When omitted, it
+   * is enabled automatically for a `views://` start URL and stays off otherwise (a
+   * localhost proxy app does not need the scheme). Pass `false` to keep the scheme off
+   * even for a `views://` start URL.
+   */
+  allowViews?: boolean;
+}
+
+/**
+ * The Electrobun URL scheme the bundled UI is served from (`views://ui/index.html`).
+ * A window whose `allowedProtocols` or navigation rules omit it renders blank, because
+ * the WebView refuses every `views://` request when `allowedProtocols.views` is false.
+ */
+export const VIEWS_SCHEME = "views://";
+
+/** True when `url` addresses Electrobun's bundled `views://` scheme. */
+export function isViewsUrl(url: string): boolean {
+  return /^views:\/\//i.test(url);
+}
+
+/**
+ * Electrobun evaluation order: rules are matched in array order and the LAST match
+ * wins (the host walks every rule and the last one that globs the URL overrides the
+ * earlier ones; with no match it allows). The catch-all `"^*"` block is therefore
+ * kept FIRST so every allow-rule that follows it takes precedence. Putting `"^*"`
+ * last would block every URL, `views://` and loopback proxy included.
+ *
+ * `appData` stays denied in every mode: the kit never serves files from the app-data
+ * directory.
+ */
+export function buildNavigationRules(allowViews: boolean, proxyOrigin?: string): string[] {
+  const rules: string[] = ["^*"];
+  if (allowViews) rules.push(`${VIEWS_SCHEME}*`);
+  if (proxyOrigin) {
+    let origin: URL;
+    try {
+      origin = new URL(proxyOrigin);
+    } catch {
+      throw new Error(`Invalid proxy origin: ${proxyOrigin}`);
+    }
+    if (origin.origin !== proxyOrigin) {
+      throw new Error(`Proxy origin must be an exact origin: ${proxyOrigin}`);
+    }
+    rules.push(`${origin.origin}/*`);
+  }
+  return rules;
 }
 
 /** Build the main window options: hiddenInset titlebar, traffic light offset default { x: 10, y: 10 }. */
@@ -56,19 +103,9 @@ export function buildMainWindowOptions(input: BuildWindowOptionsInput): Companio
     ...(Number.isFinite(bounds.y) ? { y: Math.round(bounds.y!) } : {}),
   };
 
-  const rules: string[] = ["^*"];
-  if (input.proxyOrigin) {
-    let origin: URL;
-    try {
-      origin = new URL(input.proxyOrigin);
-    } catch {
-      throw new Error(`Invalid proxy origin: ${input.proxyOrigin}`);
-    }
-    if (origin.origin !== input.proxyOrigin) {
-      throw new Error(`Proxy origin must be an exact origin: ${input.proxyOrigin}`);
-    }
-    rules.push(`${origin.origin}/*`);
-  }
+  // Explicit `allowViews` always wins; otherwise a `views://` start URL opts in on its own.
+  const viewsEnabled = input.allowViews ?? isViewsUrl(input.url);
+  const rules = buildNavigationRules(viewsEnabled, input.proxyOrigin);
 
   return {
     title: input.config.appName,
@@ -78,7 +115,7 @@ export function buildMainWindowOptions(input: BuildWindowOptionsInput): Companio
     trafficLightOffset: { x: offset.x, y: offset.y },
     backgroundColor: input.backgroundColor ?? DEFAULT_WINDOW_BACKGROUND,
     activate: true,
-    allowedProtocols: { views: false, appData: false },
+    allowedProtocols: { views: viewsEnabled, appData: false },
     navigationRules: JSON.stringify(rules),
   };
 }

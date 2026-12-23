@@ -74,7 +74,7 @@ Companion Kit defines a Calm Dark Graphite Monochrome system with a single Signa
 
 - Internal theme-switched variables use `--ck-*` under `:root` (dark default) and `:root[data-theme="light"]`.
 - Public semantic tokens map `--color-*` to `--ck-*` (e.g. `--color-canvas: var(--ck-canvas)`).
-- Tailwind v4 consumers import `@companion/ui/tokens-tailwind.css`, which maps `@theme inline` directly to `--ck-*` so no circular CSS variable reference occurs.
+- Tailwind v4 consumers import `@companion/ui/tokens-tailwind.css`, which maps `@theme inline` directly to `--ck-*` so no circular CSS variable reference occurs. The adapter declares only `--color-*`, `--font-*`, `--radius-*` and `--shadow-modal`: no `--spacing-<tshirt>` keys, because Tailwind v4 shares the `--spacing-*` namespace with `max-w-xs/sm/md/lg/xl` and a `--spacing-md` key turns `.max-w-md` into `max-width: var(--ck-space-md)` (12px) instead of the 28rem container width. Use Tailwind's numeric spacing (`p-4`, `gap-2`) in markup and `--space-*` / `--ck-space-*` from `tokens.css` in hand-written CSS.
 - Operational status tokens (`--color-status-danger`, `--color-status-warn`, `--color-status-ok`) are strictly surgical: allowed only on 6-8px status dots, status glyphs, and inline error text, never as card, button, or pill background fills.
 - Only modal surfaces (dialogs, command palette, popovers) cast `--shadow-modal`.
 

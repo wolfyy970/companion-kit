@@ -10,6 +10,15 @@
  *   @import "tailwindcss";
  *   @import "@companion/ui/tokens.css";
  *   @import "@companion/ui/tokens-tailwind.css";
+ *
+ * Spacing scale: this adapter deliberately does NOT declare `--spacing-<tshirt>`.
+ * In Tailwind v4 the `--spacing-*` namespace is shared by every spacing utility,
+ * including the `max-w-*` / `min-w-*` / `w-*` family. A `--spacing-md` key therefore
+ * hijacks `.max-w-md` (and `.max-w-xs`, `.max-w-sm`, `.max-w-lg`, `.max-w-xl`), which
+ * compiled to `max-width: var(--ck-space-md)` (12px) instead of Tailwind's container
+ * width (`var(--container-md)`, 28rem). Tailwind's own numeric scale (`p-1`..`p-12`)
+ * keeps working natively, and the kit spacing ramp stays available for explicit CSS as
+ * `--ck-space-*` (backing) and `--space-*` (alias) from tokens.css.
  */
 
 @theme inline {
@@ -39,14 +48,6 @@
   --radius-lg: var(--ck-radius-lg);
   --radius-xl: var(--ck-radius-xl);
   --radius-full: var(--ck-radius-full);
-
-  --spacing-xxs: var(--ck-space-xxs);
-  --spacing-xs: var(--ck-space-xs);
-  --spacing-sm: var(--ck-space-sm);
-  --spacing-md: var(--ck-space-md);
-  --spacing-lg: var(--ck-space-lg);
-  --spacing-xl: var(--ck-space-xl);
-  --spacing-xxl: var(--ck-space-xxl);
 
   --shadow-modal: var(--ck-shadow-modal);
 }
