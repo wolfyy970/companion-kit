@@ -85,9 +85,21 @@ test("post-build-plist builds entries and skips injection off darwin", () => {
         calls.push(args.join(" "));
         return { status: 0 };
       },
+      // Shape verification is covered end to end in plist.test.ts; this only checks the
+      // happy-path wiring of the plutil -convert json readback.
+      binaryRunner: () => ({
+        status: 0,
+        stdout: JSON.stringify({
+          CFBundleURLTypes: [{ CFBundleURLName: "acme", CFBundleURLSchemes: ["acme"] }],
+          NSBonjourServices: ["_acme._tcp"],
+        }),
+      }),
     },
   );
   expect(applied.applied).toBe(true);
-  expect(calls.some((c) => c.includes("CFBundleURLSchemes:0"))).toBe(true);
-  expect(calls.some((c) => c.includes("NSBonjourServices:0"))).toBe(true);
+  expect(calls.some((c) => c.includes("Add :CFBundleURLTypes array"))).toBe(true);
+  expect(calls.some((c) => c.includes("Add :CFBundleURLTypes:0:CFBundleURLSchemes array"))).toBe(true);
+  expect(calls.some((c) => c.includes("CFBundleURLSchemes:0 string acme"))).toBe(true);
+  expect(calls.some((c) => c.includes("Add :NSBonjourServices array"))).toBe(true);
+  expect(calls.some((c) => c.includes("NSBonjourServices:0 string _acme._tcp"))).toBe(true);
 });
