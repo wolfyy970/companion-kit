@@ -59,6 +59,7 @@ export {
 } from "./settings.js";
 
 export {
+  DEFAULT_WINDOW_BACKGROUND,
   buildAppMenuTemplate,
   buildMainWindowOptions,
   isUnlockUrlForOrigin,
@@ -102,8 +103,10 @@ export {
 export {
   DESKTOP_SESSION_COOKIE,
   DesktopProxy,
+  HARDENED_PROXY_HEADERS,
   STATIC_CSP,
   UNLOCK_PATH,
+  applySecurityHeaders,
   buildStaticHeaders,
   isLoopbackOrigin,
   type DesktopProxyOptions,

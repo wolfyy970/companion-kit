@@ -18,7 +18,7 @@ export interface WellKnownMetadata {
   version: number;
   /** Human-friendly instance label. */
   name: string;
-  /** Preferred zero-IP hostname, e.g. "studio.local". */
+  /** Preferred zero-IP hostname, e.g. "example.local". */
   host: string;
   /** Listening TCP port. */
   port: number;
@@ -61,7 +61,7 @@ export interface DiscoveredServer {
   machine?: string;
   /** How this server was found. */
   source: DiscoverySource;
-  /** Clean reminder string, e.g. "studio.local (192.168.1.42:9100)". */
+  /** Clean reminder string, e.g. "example.local (192.168.1.42:9100)". */
   displayLocation: string;
   /** Whether the origin is plaintext http on a non-loopback host (LAN). */
   usesLanHttp: boolean;

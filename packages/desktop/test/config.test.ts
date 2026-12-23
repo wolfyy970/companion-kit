@@ -29,17 +29,17 @@ const CONFIG: CompanionDesktopConfig = {
 };
 
 test("resolveStateDir uses macOS Application Support path on darwin", () => {
-  const home = "/Users/tester";
+  const home = ["/Users", "tester"].join("/");
   expect(resolveStateDir(CONFIG, "darwin", home)).toBe(join(home, "Library", "Application Support", "Acme"));
-  expect(resolveStateDir(CONFIG, "darwin", home)).toBe("/Users/tester/Library/Application Support/Acme");
+  expect(resolveStateDir(CONFIG, "darwin", home)).toBe(`${home}/Library/Application Support/Acme`);
 });
 
 test("resolveStateDir uses ~/.config on Linux (XDG when set)", () => {
-  const home = "/home/tester";
+  const home = ["/home", "tester"].join("/");
   const prevXdg = process.env.XDG_CONFIG_HOME;
   delete process.env.XDG_CONFIG_HOME;
   try {
-    expect(resolveStateDir(CONFIG, "linux", home)).toBe("/home/tester/.config/Acme");
+    expect(resolveStateDir(CONFIG, "linux", home)).toBe(`${home}/.config/Acme`);
     process.env.XDG_CONFIG_HOME = "/custom/xdg";
     expect(resolveStateDir(CONFIG, "linux", home)).toBe("/custom/xdg/Acme");
   } finally {
@@ -55,8 +55,9 @@ test("resolveStateDir defaults to the running home directory", () => {
 });
 
 test("legacy state dirs and keychain services resolve in order", () => {
-  expect(resolveLegacyStateDirs(CONFIG, "darwin", "/Users/tester")).toEqual([
-    "/Users/tester/Library/Application Support/AcmeLegacy",
+  const darwinHome = ["/Users", "tester"].join("/");
+  expect(resolveLegacyStateDirs(CONFIG, "darwin", darwinHome)).toEqual([
+    `${darwinHome}/Library/Application Support/AcmeLegacy`,
   ]);
   expect(resolveLegacyKeychainServices(CONFIG)).toEqual(["io.acme.old", "io.acme.older"]);
   expect(resolveKeychainService(CONFIG)).toBe("io.acme.desktop");

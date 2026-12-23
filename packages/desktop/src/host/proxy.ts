@@ -26,6 +26,27 @@ const STATIC_SECURITY_HEADERS: Record<string, string> = {
   "Cache-Control": "no-store",
 };
 
+/**
+ * Baseline headers enforced on EVERY response the proxy hands back to the WebView,
+ * including responses relayed from upstream. Upstream may never weaken, replace or
+ * omit them: the WebView origin is ours, so its security posture is ours too.
+ */
+export const HARDENED_PROXY_HEADERS: Readonly<Record<string, string>> = {
+  "Content-Security-Policy": STATIC_CSP,
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+};
+
+/**
+ * Overwrite (never merge) the hardened header set onto a response header bag so an
+ * upstream `Content-Security-Policy` (or a comma-joined duplicate) cannot survive.
+ */
+export function applySecurityHeaders(target: Headers, source: Readonly<Record<string, string>> = HARDENED_PROXY_HEADERS): Headers {
+  for (const [name, value] of Object.entries(source)) target.set(name, value);
+  return target;
+}
+
 const UNLOCK_TTL_MS = 15_000;
 const ALLOWED_UNLOCK_PATHS = new Set(["/", "/now", "/settings", "/hosts", "/history"]);
 
@@ -258,6 +279,7 @@ export class DesktopProxy {
     // Never echo Authorization or Set-Cookie headers back to the WebView origin.
     respHeaders.delete("authorization");
     respHeaders.delete("set-cookie");
+    applySecurityHeaders(respHeaders, HARDENED_PROXY_HEADERS);
     return new Response(upstream.body, {
       status: upstream.status,
       statusText: upstream.statusText,

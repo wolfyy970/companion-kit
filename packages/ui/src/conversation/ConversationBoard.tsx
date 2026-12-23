@@ -280,7 +280,12 @@ export function TopicActions({ adapter, topic, onChanged }: { adapter: Conversat
             aria-label="Handover note"
             onChange={(e) => setNote(e.target.value)}
           />
-          <button type="submit" className="conv-btn" disabled={!target.trim()}>
+          <button
+            type="submit"
+            className="conv-btn"
+            data-agent-confirm={`handover:${topic.id}`}
+            disabled={!target.trim()}
+          >
             Hand over
           </button>
         </form>

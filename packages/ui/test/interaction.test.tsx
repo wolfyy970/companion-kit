@@ -34,6 +34,7 @@ g.IS_REACT_ACT_ENVIRONMENT = true;
 const React = await import("react");
 const { createRoot: mount } = await import("react-dom/client");
 const { AppShell } = await import("../src/shell/AppShell.js");
+const { PreviewHarness } = await import("../src/preview/PreviewHarness.js");
 const { CommandPalette, rankCommands } = await import("../src/command/CommandPalette.js");
 const { ConfirmDialog } = await import("../src/confirm/ConfirmDialog.js");
 const { InlineConfirm } = await import("../src/confirm/InlineConfirm.js");
@@ -91,6 +92,33 @@ describe("AppShell in the DOM", () => {
     act(() => root.unmount());
   });
 
+  it("forceMobile switches to the top bar + drawer without a matchMedia hit", () => {
+    const { root, container } = render(
+      <AppShell
+        brand={{ name: "Kit", mark: null }}
+        groups={[{ id: "views", heading: "Views", items: [{ id: "overview", label: "Overview", icon: null }] }]}
+        activeId="overview"
+        onSelect={() => undefined}
+        connection={{ state: "live", serverLabel: "srv", onOpenSettings: () => undefined }}
+        forceMobile
+      >
+        <p>Body</p>
+      </AppShell>,
+    );
+    expect(container.querySelector(".ck-shell")?.getAttribute("data-mobile")).toBe("true");
+    expect(container.querySelector(".ck-topbar")).toBeTruthy();
+    expect(container.querySelector(".ck-rail")).toBeNull();
+    // The top bar menu button opens the slide-over drawer.
+    const menu = container.querySelector(".ck-topbar button") as HTMLButtonElement;
+    act(() => menu.click());
+    expect(container.querySelector(".ck-drawer")).toBeTruthy();
+    expect(container.querySelector(".ck-drawer #ck-rail") ?? container.querySelector(".ck-drawer .ck-rail")).toBeTruthy();
+    // Esc closes the drawer.
+    key(win, "Escape");
+    expect(container.querySelector(".ck-drawer")).toBeNull();
+    act(() => root.unmount());
+  });
+
   it("closes the inspector on Esc", () => {
     let closed = 0;
     const { root } = render(
@@ -109,6 +137,28 @@ describe("AppShell in the DOM", () => {
     );
     key(win, "Escape");
     expect(closed).toBe(1);
+  });
+});
+
+describe("PreviewHarness viewport toggle in the DOM", () => {
+  it("toggling the 375px viewport flips AppShell into mobile top bar + drawer mode", async () => {
+    const { root, container } = render(<PreviewHarness scenario="populated" />);
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    const shell = () => win.document.querySelector(".ck-shell") as HTMLElement | null;
+    expect(shell()?.getAttribute("data-mobile")).toBeNull();
+    expect(win.document.querySelector(".ck-topbar")).toBeNull();
+    const phone = [...win.document.querySelectorAll(".ck-preview__seg button")].find((b) => b.textContent === "375") as HTMLButtonElement;
+    expect(phone).toBeTruthy();
+    act(() => phone.click());
+    expect(win.document.querySelector(".ck-preview")?.getAttribute("data-viewport")).toBe("phone");
+    expect(shell()?.getAttribute("data-mobile")).toBe("true");
+    expect(win.document.querySelector(".ck-topbar")).toBeTruthy();
+    // Back to the desktop viewport restores the rail.
+    const desktop = [...win.document.querySelectorAll(".ck-preview__seg button")].find((b) => b.textContent === "1360") as HTMLButtonElement;
+    act(() => desktop.click());
+    expect(shell()?.getAttribute("data-mobile")).toBeNull();
+    expect(win.document.querySelector(".ck-topbar")).toBeNull();
+    act(() => root.unmount());
   });
 });
 
@@ -179,6 +229,71 @@ describe("ConfirmDialog in the DOM", () => {
     act(() => btn.click());
     await act(async () => undefined);
     expect(confirmed).toBe(1);
+    act(() => root.unmount());
+  });
+
+  it("blocks Esc and Cancel while pending, and lets Esc dismiss once settled", () => {
+    const changes: boolean[] = [];
+    let cancels = 0;
+    const { root } = render(
+      <ConfirmDialog
+        open
+        onOpenChange={(next) => changes.push(next)}
+        actionId="delete-server"
+        title="Delete?"
+        confirmLabel="Delete"
+        pending
+        onConfirm={() => undefined}
+        onCancel={() => cancels++}
+      />,
+    );
+    const content = win.document.querySelector(".ck-confirm") as HTMLElement;
+    expect(content).toBeTruthy();
+    expect(content.getAttribute("data-pending")).toBe("true");
+    expect(win.document.querySelector(".ck-confirm-backdrop")?.getAttribute("data-pending")).toBe("true");
+    const cancelBtn = [...win.document.querySelectorAll(".ck-confirm__actions button")].find((b) => b.textContent === "Cancel") as HTMLButtonElement;
+    expect(cancelBtn.disabled).toBe(true);
+    // The pending confirm button is locked too: it is disabled and cannot re-fire.
+    const confirmBtn = win.document.querySelector('[data-agent-confirm="delete-server"]') as HTMLButtonElement;
+    expect(confirmBtn).toBeTruthy();
+    expect(confirmBtn.disabled).toBe(true);
+    act(() => cancelBtn.click());
+    act(() => confirmBtn.click());
+    key(content, "Escape");
+    // A document-level Esc and a backdrop press are refused by the popup layer too.
+    key(win.document.body, "Escape");
+    const backdrop = win.document.querySelector(".ck-confirm-backdrop") as HTMLElement;
+    act(() => {
+      backdrop.dispatchEvent(new win.PointerEvent("pointerdown", { bubbles: true, clientX: 1, clientY: 1 }) as unknown as Event);
+    });
+    act(() => backdrop.click());
+    // Still open and no dismiss callback fired.
+    expect(win.document.querySelector(".ck-confirm")?.getAttribute("data-pending")).toBe("true");
+    expect(changes).toEqual([]);
+    expect(cancels).toBe(0);
+    act(() => root.unmount());
+  });
+
+  it("Esc dismisses normally when not pending", () => {
+    const changes: boolean[] = [];
+    let cancels = 0;
+    const { root } = render(
+      <ConfirmDialog
+        open
+        onOpenChange={(next) => changes.push(next)}
+        actionId="delete-server"
+        title="Delete?"
+        confirmLabel="Delete"
+        onConfirm={() => undefined}
+        onCancel={() => cancels++}
+      />,
+    );
+    const content = win.document.querySelector(".ck-confirm") as HTMLElement;
+    expect(content).toBeTruthy();
+    expect(content.getAttribute("data-pending")).toBeNull();
+    key(content, "Escape");
+    expect(changes).toEqual([false]);
+    expect(cancels).toBe(1);
     act(() => root.unmount());
   });
 });

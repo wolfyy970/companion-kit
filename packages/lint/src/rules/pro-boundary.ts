@@ -76,11 +76,49 @@ function componentInSpecifier(specifier: string, components: readonly string[]):
   return undefined;
 }
 
+/**
+ * Resolve a relative import specifier to a repo-relative POSIX module path (without the
+ * extension) so an import that points at an `allowedProPaths` canonical native
+ * replacement can be recognised. Bare package specifiers return undefined.
+ */
+function resolveRelativeSpecifier(filePath: string, specifier: string): string | undefined {
+  if (!specifier.startsWith(".")) return undefined;
+  const base = filePath.split("/").slice(0, -1);
+  const parts = [...base];
+  for (const seg of specifier.split("/")) {
+    if (seg === "." || seg === "") continue;
+    if (seg === "..") parts.pop();
+    else parts.push(seg);
+  }
+  return parts.join("/").replace(/\.(?:tsx?|jsx?|mjs|cjs|mts|cts)$/i, "");
+}
+
+/** Strip an extension from a repo-relative path for comparison. */
+function stripExt(p: string): string {
+  return p.replace(/\.(?:tsx?|jsx?|mjs|cjs|mts|cts)$/i, "");
+}
+
+/**
+ * True when a resolved relative import specifier points at an allowed native
+ * replacement file itself. Entries that name a component file (for example
+ * `packages/ui/src/shell/AppShell.tsx`) exempt imports that resolve exactly to that
+ * module (with or without its extension); directory entries exempt nothing here, so a
+ * canvas file importing `./command-menu` is still reported.
+ */
+function isAllowedResolved(resolved: string | undefined, allowedProPaths: readonly string[]): boolean {
+  if (!resolved) return false;
+  return allowedProPaths.some((prefix) => {
+    const p = stripExt(prefix);
+    return p !== "" && resolved === p;
+  });
+}
+
 /** Lint source files (.ts/.tsx/.js/...). */
 function lintSource(
   file: ScannedFile,
   components: readonly string[],
   isAllowedNativeFile: boolean,
+  allowedProPaths: readonly string[],
 ): LintViolation[] {
   const out: LintViolation[] = [];
   const map = new LineMap(file.content);
@@ -91,6 +129,7 @@ function lintSource(
   let m: RegExpExecArray | null;
   while ((m = specRe.exec(masked)) !== null) {
     const spec = m[2] ?? "";
+    if (isAllowedResolved(resolveRelativeSpecifier(file.path, spec), allowedProPaths)) continue;
     const hit = componentInSpecifier(spec, components);
     if (!hit) continue;
     out.push(
@@ -136,6 +175,8 @@ function lintSource(
   const litRe = /(["'`])((?:\\.|(?!\1)[^\\\n])*)\1/g;
   while ((m = litRe.exec(masked)) !== null) {
     const inner = m[2] ?? "";
+    if (isAllowedNativeFile) continue;
+    if (isAllowedResolved(resolveRelativeSpecifier(file.path, inner), allowedProPaths)) continue;
     const lower = inner.toLowerCase();
     for (const component of components) {
       const c = component.toLowerCase();
@@ -267,7 +308,7 @@ export function lintProBoundaryFileWithOptions(
 
   // 2. Source imports, identifiers and string literals.
   if (SOURCE_EXTENSIONS.has(file.ext) && !file.path.includes("/node_modules/")) {
-    out.push(...lintSource(file, components, allowedPath));
+    out.push(...lintSource(file, components, allowedPath, allowedProPaths));
   }
 
   // 3. Committed registry JSON (any JSON outside the linter's own fixtures).

@@ -55,8 +55,16 @@ export function ConfirmDialog({
   const guardOk = !confirmText || typed === confirmText;
 
   const cancel = () => {
+    // While a confirm is in flight the dialog is locked: no backdrop click, no Esc,
+    // no Cancel. The action has already been dispatched and must settle first.
+    if (pending) return;
     onCancel?.();
     onOpenChange(false);
+  };
+
+  const handleOpenChange = (next: boolean) => {
+    if (!next && pending) return;
+    onOpenChange(next);
   };
 
   const confirm = async () => {
@@ -65,11 +73,12 @@ export function ConfirmDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => onOpenChange(next)} modal closeOnOutsidePress>
-      <DialogBackdrop className="ck-confirm-backdrop" />
-      <DialogContent className="ck-confirm" data-tone={tone} data-confirm-action={actionId} onKeyDown={(e) => {
+    <Dialog open={open} onOpenChange={handleOpenChange} modal dismissible={!pending} closeOnOutsidePress={!pending}>
+      <DialogBackdrop className="ck-confirm-backdrop" data-pending={pending || undefined} />
+      <DialogContent className="ck-confirm" data-tone={tone} data-confirm-action={actionId} data-pending={pending || undefined} onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault();
+          e.stopPropagation();
           cancel();
         }
       }}>

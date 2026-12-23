@@ -4,24 +4,32 @@
   "description": "Companion Kit UI: calm dark graphite tokens, native app shell, command palette, confirmations and conversation screens. Transport agnostic, MIT licensed.",
   "license": "MIT",
   "type": "module",
-  "sideEffects": ["**/*.css"],
-  "files": ["dist", "README.md"],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "files": [
+    "dist",
+    "README.md"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./tokens.css": "./dist/tokens/tokens.css",
     "./tokens-tailwind.css": "./dist/tokens/tokens-tailwind.css",
     "./styles.css": "./dist/styles.css",
     "./conversation": {
       "types": "./dist/conversation/index.d.ts",
-      "import": "./dist/conversation/index.js"
+      "import": "./dist/conversation/index.js",
+      "default": "./dist/conversation/index.js"
     },
     "./conversation.css": "./dist/conversation/conversation.css",
     "./preview": {
       "types": "./dist/preview/index.d.ts",
-      "import": "./dist/preview/index.js"
+      "import": "./dist/preview/index.js",
+      "default": "./dist/preview/index.js"
     }
   },
   "scripts": {
@@ -31,19 +39,21 @@
   },
   "peerDependencies": {
     "react": ">=19.0.0",
-    "react-dom": ">=19.0.0"
-  },
-  "dependencies": {
+    "react-dom": ">=19.0.0",
     "@hugeicons/core-free-icons": "^1.1.11",
     "@hugeicons/react": "^1.1.11",
     "@ui-sdk/core": "0.1.0-beta.26",
     "@ui-sdk/react": "0.1.0-beta.26"
   },
   "devDependencies": {
+    "@hugeicons/core-free-icons": "^1.1.11",
+    "@hugeicons/react": "^1.1.11",
     "@types/bun": "^1.2.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@ui-sdk/core": "0.1.0-beta.26",
+    "@ui-sdk/react": "0.1.0-beta.26",
     "happy-dom": "^17",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

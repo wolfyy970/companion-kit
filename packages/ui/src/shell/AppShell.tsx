@@ -26,6 +26,12 @@ export interface AppShellProps {
   desktopChrome?: boolean;
   /** Default true. Cmd+\ toggles the rail between 220px and 56px. */
   collapsibleRail?: boolean;
+  /**
+   * Force the mobile top bar + drawer layout regardless of the real viewport.
+   * Used by PreviewHarness when the phone (375px) viewport is selected so the
+   * shell inside the preview frame behaves like it would on a phone.
+   */
+  forceMobile?: boolean;
   /** Cmd+R trigger in the top strip. */
   onRefresh?: () => void;
   /** Cmd+K trigger. */
@@ -58,9 +64,13 @@ const STATE_TONE: Record<ConnectionState, "ok" | "warn" | "danger" | "neutral"> 
 
 const MOBILE_QUERY = "(max-width: 680px)";
 
+/**
+ * Viewport-driven mobile flag. The initial render is deterministic (false on the
+ * server and during hydration) so SSR markup matches the first client pass; the
+ * real matchMedia value is read and subscribed to inside an effect only.
+ */
 function useIsMobile(): boolean {
-  const read = () => (typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(MOBILE_QUERY).matches : false);
-  const [mobile, setMobile] = useState(read);
+  const [mobile, setMobile] = useState(false);
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
     const mq = window.matchMedia(MOBILE_QUERY);
@@ -85,6 +95,7 @@ export function AppShell({
   connection,
   desktopChrome = false,
   collapsibleRail = true,
+  forceMobile,
   onRefresh,
   onOpenCommandPalette,
   banner,
@@ -93,7 +104,8 @@ export function AppShell({
   onCloseInspector,
   children,
 }: AppShellProps) {
-  const isMobile = useIsMobile();
+  const viewportIsMobile = useIsMobile();
+  const isMobile = forceMobile ?? viewportIsMobile;
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});

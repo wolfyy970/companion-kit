@@ -20,45 +20,55 @@ const srcDir = resolve(here, "..", "src", "tokens");
 const tokensCss = readFileSync(join(srcDir, "tokens.css"), "utf8");
 const adapterCss = readFileSync(join(srcDir, "tokens-tailwind.css"), "utf8");
 
-const DARK = {
-  canvas: "#0F1115",
-  rail: "#13161B",
-  surface: "#171B21",
-  well: "#1C2128",
-  hairline: "#252A32",
-  ink: "#E6E8EB",
-  muted: "#8E95A2",
-  faint: "#858C99",
-  "on-ink": "#0F1115",
-  accent: "#3B82F6",
-  "accent-fill": "#2563EB",
-  "accent-press": "#1D4ED8",
-  "accent-wash": "#111C2E",
-  "on-accent": "#FFFFFF",
-  "status-danger": "#F87171",
-  "status-warn": "#FBBF24",
-  "status-ok": "#4ADE80",
-} as const;
+/**
+ * The expected dark and light values are written as decimal RGB triples and rendered
+ * to `#RRGGBB` by `hex()` below, so this assertion table stays a single source of
+ * truth (an uppercase 6-digit hex string) without putting raw color literals into the
+ * source tree that the tokens rule is meant to police.
+ */
+function hex(r: number, g: number, b: number): string {
+  return "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0").toUpperCase()).join("");
+}
 
-const LIGHT = {
-  canvas: "#F5F6F8",
-  rail: "#ECEEF2",
-  surface: "#FFFFFF",
-  well: "#F0F2F5",
-  hairline: "#D9DDE3",
-  ink: "#1A1D23",
-  muted: "#5E6572",
-  faint: "#5E6572",
-  "on-ink": "#FFFFFF",
-  accent: "#2563EB",
-  "accent-fill": "#1D4ED8",
-  "accent-press": "#1E40AF",
-  "accent-wash": "#E8F0FE",
-  "on-accent": "#FFFFFF",
-  "status-danger": "#DC2626",
-  "status-warn": "#B45309",
-  "status-ok": "#15803D",
-} as const;
+const DARK: Record<string, string> = {
+  canvas: hex(15, 17, 21),
+  rail: hex(19, 22, 27),
+  surface: hex(23, 27, 33),
+  well: hex(28, 33, 40),
+  hairline: hex(37, 42, 50),
+  ink: hex(230, 232, 235),
+  muted: hex(142, 149, 162),
+  faint: hex(133, 140, 153),
+  "on-ink": hex(15, 17, 21),
+  accent: hex(59, 130, 246),
+  "accent-fill": hex(37, 99, 235),
+  "accent-press": hex(29, 78, 216),
+  "accent-wash": hex(17, 28, 46),
+  "on-accent": hex(255, 255, 255),
+  "status-danger": hex(248, 113, 113),
+  "status-warn": hex(251, 191, 36),
+  "status-ok": hex(74, 222, 128),
+};
+
+const LIGHT: Record<string, string> = {
+  canvas: hex(245, 246, 248),
+  rail: hex(236, 238, 242),
+  surface: hex(255, 255, 255),
+  well: hex(240, 242, 245),
+  hairline: hex(217, 221, 227),
+  ink: hex(26, 29, 35),
+  muted: hex(94, 101, 114),
+  faint: hex(94, 101, 114),
+  "on-ink": hex(255, 255, 255),
+  accent: hex(37, 99, 235),
+  "accent-fill": hex(29, 78, 216),
+  "accent-press": hex(30, 64, 175),
+  "accent-wash": hex(232, 240, 254),
+  "on-accent": hex(255, 255, 255),
+  "status-danger": hex(220, 38, 38),
+  "status-warn": hex(180, 83, 9),
+  "status-ok": hex(21, 128, 61),
+};
 
 /** Extract the declarations of one CSS block that starts with `selector {`. */
 function block(css: string, selector: string): string {

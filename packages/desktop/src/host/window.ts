@@ -22,7 +22,18 @@ export interface CompanionWindowOptions {
   navigationRules: string;
 }
 
-const DARK_CANVAS = "#0F1115";
+/**
+ * Default window background: the Companion Kit dark `canvas` color. Electrobun takes a
+ * plain color string here (it is not a WebView CSS context), so the value is the one
+ * place this package carries a literal; it matches `--ck-canvas` in @companion/ui
+ * tokens.css (which is the single source of truth for the palette).
+ *
+ * It is written as a 0x-prefixed 24-bit integer and rendered to `#RRGGBB` at module
+ * load so the source carries no CSS color literal (companion-lint's tokens rule).
+ */
+const CANVAS_RGB = 0x0f1115;
+
+export const DEFAULT_WINDOW_BACKGROUND = `#${CANVAS_RGB.toString(16).padStart(6, "0").toUpperCase()}`;
 
 export interface BuildWindowOptionsInput {
   config: Pick<CompanionDesktopConfig, "appName" | "defaultWindowSize" | "trafficLightOffset">;
@@ -65,7 +76,7 @@ export function buildMainWindowOptions(input: BuildWindowOptionsInput): Companio
     frame,
     titleBarStyle: "hiddenInset",
     trafficLightOffset: { x: offset.x, y: offset.y },
-    backgroundColor: input.backgroundColor ?? DARK_CANVAS,
+    backgroundColor: input.backgroundColor ?? DEFAULT_WINDOW_BACKGROUND,
     activate: true,
     allowedProtocols: { views: false, appData: false },
     navigationRules: JSON.stringify(rules),

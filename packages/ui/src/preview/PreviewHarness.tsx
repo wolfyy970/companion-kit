@@ -36,6 +36,9 @@ export const PREVIEW_SCENARIOS: ReadonlyArray<PreviewScenario> = [
   "settings",
 ];
 
+/** Matches the shell's own mobile breakpoint (`(max-width: 680px)` in AppShell). */
+const MOBILE_BREAKPOINT_PX = 680;
+
 export const PREVIEW_VIEWPORTS: ReadonlyArray<{ id: PreviewViewport; label: string; width: number | null }> = [
   { id: "desktop", label: "1360", width: 1360 },
   { id: "compact", label: "900", width: 900 },
@@ -171,8 +174,10 @@ export function PreviewHarness({
   hideToolbar = false,
   readUrl = true,
 }: PreviewHarnessProps) {
-  const [fromUrl, setFromUrl] = useState<PreviewScenario | null>(readUrl ? readUrlScenario() : null);
-  const [innerScenario, setInnerScenario] = useState<PreviewScenario>(scenario ?? readUrlScenario() ?? "populated");
+  // Initial render is deterministic (no window access) so SSR markup and the first
+  // client pass agree. The ?state= query param is read and applied inside an effect.
+  const [fromUrl, setFromUrl] = useState<PreviewScenario | null>(null);
+  const [innerScenario, setInnerScenario] = useState<PreviewScenario>(scenario ?? "populated");
   const [viewport, setViewport] = useState<PreviewViewport>("desktop");
   const [innerTheme, setInnerTheme] = useState<ColorSchemePreference>(theme);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -181,7 +186,8 @@ export function PreviewHarness({
   const [activeNav, setActiveNav] = useState("overview");
 
   useEffect(() => {
-    if (readUrl) setFromUrl(readUrlScenario());
+    if (!readUrl) return;
+    setFromUrl(readUrlScenario());
   }, [readUrl]);
 
   const active: PreviewScenario = scenario ?? fromUrl ?? innerScenario;
@@ -371,6 +377,10 @@ export function PreviewHarness({
   }
 
   const width = PREVIEW_VIEWPORTS.find((v) => v.id === viewport)?.width ?? null;
+  // The phone (375px) viewport is narrower than the shell's 680px breakpoint; the
+  // frame is a CSS-sized box, so the shell would still see the host window width.
+  // Force the mobile top bar + drawer layout when the preview is emulating a phone.
+  const phoneViewport = width !== null && width <= MOBILE_BREAKPOINT_PX;
 
   return (
     <div className="ck-preview" data-scenario={active} data-viewport={viewport}>
@@ -387,6 +397,7 @@ export function PreviewHarness({
             onOpenSettings: () => setScenario("settings"),
           }}
           desktopChrome
+          forceMobile={phoneViewport}
           onRefresh={() => setScenario(active)}
           onOpenCommandPalette={() => setPaletteOpen(true)}
           banner={

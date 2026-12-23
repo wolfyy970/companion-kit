@@ -14,6 +14,14 @@ imports, zero `fetch(` calls, zero Affect UI Pro components, zero
 - `@companion/ui/conversation` and `@companion/ui/conversation.css` - TopicBoard, TopicList, TopicPage, ConversationBoard, ConversationAdapter.
 - `@companion/ui/preview` - deterministic `?state=` PreviewHarness.
 
+## Peer dependencies
+
+`react` and `react-dom` (>=19) are peers, as are the host-provided
+`@ui-sdk/core`, `@ui-sdk/react`, `@hugeicons/core-free-icons` and
+`@hugeicons/react`. They are also listed in `devDependencies` so the workspace
+builds and tests locally; the published package never bundles its own copy, so
+a host app pins one version of each.
+
 ## Quick start
 
 ```tsx

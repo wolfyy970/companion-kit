@@ -57,7 +57,8 @@ if (result.violations.length > 0) {
   `setup-guide` by default) appears as a vendored file path, an import/re-export, a
   component identifier, a string literal, or a committed registry JSON entry.
 - `allowedProPaths` exempts canonical native replacement paths (for example
-  `packages/ui/src/shell/AppShell.tsx`).
+  `packages/ui/src/shell/AppShell.tsx`): the file keeps its name, and relative imports
+  that resolve exactly to that module are exempt from the import and string checks.
 
 ### `transport-boundary`
 - Fails if files under the configured `uiRoots` (default `packages/ui/src`) import

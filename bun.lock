@@ -13,20 +13,45 @@
         "typescript": "^5.8.0",
       },
     },
-    "packages/ui": {
-      "name": "@companion/ui",
+    "packages/desktop": {
+      "name": "@companion/desktop",
       "version": "0.1.0",
-      "dependencies": {
-        "@hugeicons/core-free-icons": "^1.1.11",
-        "@hugeicons/react": "^1.1.11",
-        "@ui-sdk/core": "0.1.0-beta.26",
-        "@ui-sdk/react": "0.1.0-beta.26",
+      "devDependencies": {
+        "@types/bun": "^1.2.13",
+        "@types/node": "^22.0.0",
+        "typescript": "^5.8.3",
+      },
+      "peerDependencies": {
+        "electrobun": "^2.0.0",
+      },
+      "optionalPeers": [
+        "electrobun",
+      ],
+    },
+    "packages/lint": {
+      "name": "@companion/lint",
+      "version": "0.1.0",
+      "bin": {
+        "companion-lint": "./dist/cli.js",
       },
       "devDependencies": {
         "@types/bun": "^1.2.0",
         "@types/node": "^22.0.0",
+        "typescript": "^5.8.0",
+      },
+    },
+    "packages/ui": {
+      "name": "@companion/ui",
+      "version": "0.1.0",
+      "devDependencies": {
+        "@hugeicons/core-free-icons": "^1.1.11",
+        "@hugeicons/react": "^1.1.11",
+        "@types/bun": "^1.2.0",
+        "@types/node": "^22.0.0",
         "@types/react": "^19.0.0",
         "@types/react-dom": "^19.0.0",
+        "@ui-sdk/core": "0.1.0-beta.26",
+        "@ui-sdk/react": "0.1.0-beta.26",
         "happy-dom": "^17",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
@@ -34,12 +59,20 @@
         "typescript": "^5.8.0",
       },
       "peerDependencies": {
+        "@hugeicons/core-free-icons": "^1.1.11",
+        "@hugeicons/react": "^1.1.11",
+        "@ui-sdk/core": "0.1.0-beta.26",
+        "@ui-sdk/react": "0.1.0-beta.26",
         "react": ">=19.0.0",
         "react-dom": ">=19.0.0",
       },
     },
   },
   "packages": {
+    "@companion/desktop": ["@companion/desktop@workspace:packages/desktop"],
+
+    "@companion/lint": ["@companion/lint@workspace:packages/lint"],
+
     "@companion/ui": ["@companion/ui@workspace:packages/ui"],
 
     "@esbuild/aix-ppc64": ["@esbuild/aix-ppc64@0.27.7", "", { "os": "aix", "cpu": "ppc64" }, "sha512-EKX3Qwmhz1eMdEJokhALr0YiD0lhQNwDqkPYyPhiSwKrh7/4KRjQc04sZ8db+5DVVnZ1LmbNDI1uAMPEUBnQPg=="],

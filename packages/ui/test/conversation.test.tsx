@@ -275,6 +275,19 @@ describe("ConversationAdapter", () => {
     expect(renderToStaticMarkup(<TopicActions adapter={noneAdapter} topic={waiting} onChanged={none} />)).toBe("");
   });
 
+  it("TopicActions marks the handover submit with data-agent-confirm", () => {
+    const withHandover = renderToStaticMarkup(
+      <TopicActions adapter={adapter} topic={{ ...waiting, owner: undefined, group: "working" }} onChanged={none} />,
+    );
+    expect(withHandover).toContain(`data-agent-confirm="handover:${waiting.id}"`);
+    // Claim is a two-tap InlineConfirm; its armed pill is where the agent confirm id lives.
+    expect(withHandover).toContain("Claim");
+    const reopened = renderToStaticMarkup(<TopicActions adapter={adapter} topic={settled} onChanged={none} />);
+    expect(reopened).toContain("Reopen");
+    // A resolved topic has no handover form, so no handover action id.
+    expect(reopened).not.toContain("handover:");
+  });
+
   it("ConversationBoard renders the loading shell on first paint (server)", () => {
     const html = renderToStaticMarkup(<ConversationBoard adapter={adapter} viewer={{ name: "You", kind: "person" }} now={NOW} title="Conversations" />);
     expect(html).toContain("conv-root");

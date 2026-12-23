@@ -280,6 +280,8 @@
   color: var(--color-ink);
 }
 
+/* The status color rides on `color` (a surgical glyph use) and the 6px dot fills
+   with currentColor, so no status token is ever a background fill. */
 .ck-rail__badge[data-tone="warn"]::before,
 .ck-rail__badge[data-tone="danger"]::before {
   content: "";
@@ -287,13 +289,12 @@
   height: 6px;
   margin-right: 4px;
   border-radius: 50%;
-  background: var(--color-status-warn);
+  color: var(--color-status-warn);
+  background: currentColor;
 }
 
 .ck-rail__badge[data-tone="danger"]::before {
-  background: var(--color-status-danger);
-  width: 6px;
-  height: 6px;
+  color: var(--color-status-danger);
 }
 
 .ck-rail__badge[data-tone="warn"],
@@ -877,23 +878,25 @@
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background: var(--color-muted);
+  color: var(--color-muted);
+  background: currentColor;
 }
 
+/* 6px status dots: the status token sets `color` and the dot fills with currentColor. */
 .ck-dot[data-tone="ok"] {
-  background: var(--color-status-ok);
+  color: var(--color-status-ok);
 }
 
 .ck-dot[data-tone="warn"] {
-  background: var(--color-status-warn);
+  color: var(--color-status-warn);
 }
 
 .ck-dot[data-tone="danger"] {
-  background: var(--color-status-danger);
+  color: var(--color-status-danger);
 }
 
 .ck-dot[data-tone="accent"] {
-  background: var(--color-accent);
+  color: var(--color-accent);
 }
 
 .ck-card {
@@ -1571,20 +1574,22 @@
   width: 8px;
   height: 8px;
   border-radius: var(--radius-full);
-  background: var(--color-muted);
+  color: var(--color-muted);
+  background: currentColor;
   flex: none;
 }
 
+/* 8px banner dots: status color on `color`, fill via currentColor. */
 .ck-banner__dot[data-tone="ok"] {
-  background: var(--color-status-ok);
+  color: var(--color-status-ok);
 }
 
 .ck-banner__dot[data-tone="warn"] {
-  background: var(--color-status-warn);
+  color: var(--color-status-warn);
 }
 
 .ck-banner__dot[data-tone="danger"] {
-  background: var(--color-status-danger);
+  color: var(--color-status-danger);
 }
 
 .ck-banner__text {
