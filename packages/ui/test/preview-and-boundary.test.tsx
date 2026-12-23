@@ -102,6 +102,13 @@ describe("createCompanionColorScheme", () => {
     const store = new Map<string, string>();
     const listeners: Array<() => void> = [];
     const g = globalThis as unknown as Record<string, unknown>;
+    // Snapshot presence as well as value: a key this environment never had must be
+    // deleted again, not restored as an own `undefined` property. A leftover
+    // `window` or `document` makes `typeof window !== "undefined"` true in other
+    // test files, which flips `@ui-sdk/core`'s cached `isBrowser` and takes the
+    // popup layer down a DOM path this environment cannot support.
+    const hadWindow = Object.prototype.hasOwnProperty.call(g, "window");
+    const hadDocument = Object.prototype.hasOwnProperty.call(g, "document");
     const prevWindow = g.window;
     const prevDocument = g.document;
     g.window = {
@@ -121,8 +128,10 @@ describe("createCompanionColorScheme", () => {
       const result = fn({ el, attrs, classes }, store);
       return result;
     } finally {
-      g.window = prevWindow;
-      g.document = prevDocument;
+      if (hadDocument) g.document = prevDocument;
+      else delete g.document;
+      if (hadWindow) g.window = prevWindow;
+      else delete g.window;
     }
   }
 
