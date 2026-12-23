@@ -1,0 +1,130 @@
+import { useId, type ReactNode } from "react";
+
+export interface SegmentedOption<T extends string> {
+  value: T;
+  label: string;
+  icon?: ReactNode;
+}
+
+export interface SegmentedControlProps<T extends string> {
+  value: T;
+  options: ReadonlyArray<SegmentedOption<T>>;
+  onChange: (value: T) => void;
+  label: string;
+  className?: string;
+}
+
+/** A quiet radio group drawn as buttons: --color-well track, --color-surface active. */
+export function SegmentedControl<T extends string>({ value, options, onChange, label, className }: SegmentedControlProps<T>) {
+  return (
+    <div className={["ck-segmented", className].filter(Boolean).join(" ")} role="radiogroup" aria-label={label}>
+      {options.map((opt) => {
+        const active = opt.value === value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            className="ck-segmented__item"
+            data-active={active || undefined}
+            onClick={() => {
+              if (!active) onChange(opt.value);
+            }}
+          >
+            {opt.icon}
+            {opt.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export interface SwitchProps {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  disabled?: boolean;
+  id?: string;
+}
+
+/** A native checkbox dressed as a switch: token bound track and thumb. */
+export function Switch({ checked, onChange, label, disabled, id }: SwitchProps) {
+  const auto = useId();
+  const inputId = id ?? auto;
+  return (
+    <span className="ck-switch">
+      <input
+        id={inputId}
+        type="checkbox"
+        role="switch"
+        className="ck-switch__input"
+        checked={checked}
+        disabled={disabled}
+        aria-label={label}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span className="ck-switch__track" aria-hidden="true">
+        <span className="ck-switch__thumb" />
+      </span>
+    </span>
+  );
+}
+
+export interface TabsProps<T extends string> {
+  value: T;
+  tabs: ReadonlyArray<{ value: T; label: string; icon?: ReactNode }>;
+  onChange: (value: T) => void;
+  label: string;
+  className?: string;
+}
+
+/** A tab strip: the active tab sits on --color-surface with a 2px accent underline. */
+export function Tabs<T extends string>({ value, tabs, onChange, label, className }: TabsProps<T>) {
+  return (
+    <div className={["ck-tabs", className].filter(Boolean).join(" ")} role="tablist" aria-label={label}>
+      {tabs.map((tab) => {
+        const active = tab.value === value;
+        return (
+          <button
+            key={tab.value}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            tabIndex={active ? 0 : -1}
+            className="ck-tabs__tab"
+            data-active={active || undefined}
+            onClick={() => onChange(tab.value)}
+            onKeyDown={(e) => {
+              const idx = tabs.findIndex((t) => t.value === value);
+              if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+                e.preventDefault();
+                const delta = e.key === "ArrowRight" ? 1 : -1;
+                const next = tabs[(idx + delta + tabs.length) % tabs.length];
+                if (next) onChange(next.value);
+              }
+            }}
+          >
+            {tab.icon}
+            {tab.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export interface TooltipProps {
+  label: string;
+  children: ReactNode;
+}
+
+/** A quiet title tooltip, plus a real accessible description when needed. */
+export function Tooltip({ label, children }: TooltipProps) {
+  return (
+    <span className="ck-tooltip" title={label} data-tooltip={label}>
+      {children}
+    </span>
+  );
+}

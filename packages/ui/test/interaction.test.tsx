@@ -1,0 +1,271 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+
+/**
+ * DOM interaction tests for the stateful pieces: AppShell keyboard shortcuts
+ * and the mobile drawer, CommandPalette keyboard navigation, ConfirmDialog
+ * typing guard, InlineConfirm two-tap timer, and ConversationBoard adapter flow.
+ */
+
+const win = new Window({ url: "http://localhost/" });
+const g = globalThis as unknown as Record<string, unknown>;
+const saved: Record<string, unknown> = {};
+for (const key of ["window", "document", "navigator", "HTMLElement", "Element", "Node", "Event", "KeyboardEvent", "MouseEvent", "requestAnimationFrame", "cancelAnimationFrame", "getComputedStyle", "MutationObserver", "customElements", "matchMedia"]) {
+  saved[key] = g[key];
+  if (key === "window") g[key] = win;
+  else if (key === "document") g[key] = win.document;
+  else if (key === "navigator") g[key] = win.navigator;
+  else if (key === "matchMedia") g[key] = (win as unknown as { matchMedia: (q: string) => unknown }).matchMedia.bind(win);
+  else g[key] = (win as unknown as Record<string, unknown>)[key];
+}
+for (const name of [
+  "HTMLElement", "Element", "Node", "ShadowRoot", "DocumentFragment", "Text", "Comment",
+  "HTMLInputElement", "HTMLTextAreaElement", "HTMLButtonElement", "HTMLAnchorElement",
+  "SVGElement", "CSSStyleSheet", "DOMRect", "Range", "Selection", "FocusEvent", "InputEvent",
+  "MessageChannel", "queueMicrotask", "IntersectionObserver", "ResizeObserver",
+]) {
+  if ((win as unknown as Record<string, unknown>)[name] !== undefined) g[name] = (win as unknown as Record<string, unknown>)[name];
+}
+g.IS_REACT_ACT_ENVIRONMENT = true;
+
+// React needs these before it is imported by the components under test.
+const React = await import("react");
+const { createRoot: mount } = await import("react-dom/client");
+const { AppShell } = await import("../src/shell/AppShell.js");
+const { CommandPalette, rankCommands } = await import("../src/command/CommandPalette.js");
+const { ConfirmDialog } = await import("../src/confirm/ConfirmDialog.js");
+const { InlineConfirm } = await import("../src/confirm/InlineConfirm.js");
+const { ConversationBoard } = await import("../src/conversation/ConversationBoard.js");
+const { Icon } = await import("../src/primitives/Icon.js");
+const { DashboardSquare01Icon } = await import("@hugeicons/core-free-icons");
+
+const host = () => {
+  const div = win.document.createElement("div");
+  win.document.body.appendChild(div);
+  return div;
+};
+
+function render(node: React.ReactNode): { root: Root; container: HTMLElement } {
+  win.document.body.innerHTML = "";
+  const container = host();
+  const root = mount(container);
+  act(() => root.render(node));
+  return { root, container };
+}
+
+function key(target: EventTarget, k: string, init: Record<string, unknown> = {}) {
+  act(() => {
+    target.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }) as unknown as Event);
+  });
+}
+
+describe("AppShell in the DOM", () => {
+  it("toggles the rail with Cmd+\\ and selects nav items with Cmd+1..9", () => {
+    const selected: string[] = [];
+    const { root, container } = render(
+      <AppShell
+        brand={{ name: "Kit", mark: <Icon icon={DashboardSquare01Icon} size={14} /> }}
+        groups={[
+          { id: "views", heading: "Views", collapsible: true, count: 2, items: [
+            { id: "overview", label: "Overview", icon: <Icon icon={DashboardSquare01Icon} />, shortcutIndex: 1 },
+            { id: "servers", label: "Servers", icon: <Icon icon={DashboardSquare01Icon} />, shortcutIndex: 2 },
+          ] },
+        ]}
+        activeId="overview"
+        onSelect={(id) => selected.push(id)}
+        connection={{ state: "live", serverLabel: "srv", onOpenSettings: () => undefined }}
+      >
+        <p>Body</p>
+      </AppShell>,
+    );
+    const shell = container.querySelector(".ck-shell") as HTMLElement;
+    expect(shell.getAttribute("data-collapsed")).toBeNull();
+    key(win, "\\", { metaKey: true });
+    expect(shell.getAttribute("data-collapsed")).toBe("true");
+    key(win, "\\", { metaKey: true });
+    expect(shell.getAttribute("data-collapsed")).toBeNull();
+    key(win, "2", { metaKey: true, code: "Digit2" });
+    expect(selected).toEqual(["servers"]);
+    act(() => root.unmount());
+  });
+
+  it("closes the inspector on Esc", () => {
+    let closed = 0;
+    const { root } = render(
+      <AppShell
+        brand={{ name: "Kit", mark: null }}
+        groups={[]}
+        activeId="x"
+        onSelect={() => undefined}
+        connection={{ state: "live", serverLabel: "srv", onOpenSettings: () => undefined }}
+        inspector={<aside className="ck-inspector">Inspector</aside>}
+        inspectorOpen
+        onCloseInspector={() => closed++}
+      >
+        <p>Body</p>
+      </AppShell>,
+    );
+    key(win, "Escape");
+    expect(closed).toBe(1);
+  });
+});
+
+describe("CommandPalette in the DOM", () => {
+  it("filters as you type, moves with arrows and runs with Enter, closes on Esc", async () => {
+    const ran: string[] = [];
+    let open = true;
+    const onChange = (next: boolean) => (open = next);
+    const items = [
+      { id: "a", group: "Views", label: "Go to Overview", onSelect: () => ran.push("a") },
+      { id: "b", group: "Views", label: "Go to Servers", onSelect: () => ran.push("b") },
+      { id: "c", group: "Appearance", label: "Toggle theme", onSelect: () => ran.push("c") },
+    ];
+    const { root, container } = render(<CommandPalette open onOpenChange={onChange} items={items} />);
+    const input = win.document.querySelector(".ck-palette__input") as HTMLInputElement;
+    expect(input).toBeTruthy();
+    // React's onChange is driven by the value tracker; set through the native setter.
+    const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(input, "serv");
+      input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    const labels = [...win.document.querySelectorAll(".ck-palette__label")].map((n) => n.textContent);
+    expect(labels).toEqual(["Go to Servers"]);
+    key(input, "Enter");
+    await act(async () => undefined);
+    expect(ran).toEqual(["b"]);
+    expect(open).toBe(false);
+    act(() => root.unmount());
+  });
+
+  it("moves the highlight with ArrowDown and wraps", async () => {
+    const ran: string[] = [];
+    const items = [
+      { id: "a", group: "G", label: "Alpha", onSelect: () => ran.push("a") },
+      { id: "b", group: "G", label: "Beta", onSelect: () => ran.push("b") },
+    ];
+    const { root, container } = render(<CommandPalette open onOpenChange={() => undefined} items={items} />);
+    const palette = win.document.querySelector(".ck-palette") as HTMLElement;
+    key(palette, "ArrowDown");
+    let active = win.document.querySelector('[aria-selected="true"]')?.textContent;
+    expect(active).toContain("Beta");
+    key(palette, "ArrowDown");
+    active = win.document.querySelector('[aria-selected="true"]')?.textContent;
+    expect(active).toContain("Alpha");
+    key(palette, "Enter");
+    await act(async () => undefined);
+    expect(ran).toEqual(["a"]);
+    act(() => root.unmount());
+  });
+});
+
+describe("ConfirmDialog in the DOM", () => {
+  it("keeps confirm disabled until confirmText matches, then runs it", async () => {
+    let confirmed = 0;
+    const { root, container } = render(
+      <ConfirmDialog open onOpenChange={() => undefined} actionId="delete-server" title="Delete?" confirmLabel="Delete" confirmText="delete" onConfirm={() => confirmed++} />,
+    );
+    const btn = win.document.querySelector('[data-agent-confirm="delete-server"]') as HTMLButtonElement;
+    const input = win.document.querySelector(".ck-confirm__guard input") as HTMLInputElement;
+    expect(btn.disabled).toBe(true);
+    const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(input, "delete");
+      input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    expect(btn.disabled).toBe(false);
+    act(() => btn.click());
+    await act(async () => undefined);
+    expect(confirmed).toBe(1);
+    act(() => root.unmount());
+  });
+});
+
+describe("InlineConfirm in the DOM", () => {
+  it("arms on first tap, then confirms on the inverted pill", async () => {
+    let confirmed = 0;
+    const { root, container } = render(<InlineConfirm actionId="claim:net" label="Claim" confirmLabel="Confirm claim" onConfirm={() => confirmed++} timeoutMs={50} />);
+    const trigger = container.querySelector(".ck-inline-confirm__trigger") as HTMLButtonElement;
+    expect(container.querySelector("[data-agent-confirm]")).toBeNull();
+    act(() => trigger.click());
+    const pill = container.querySelector('[data-agent-confirm="claim:net"]') as HTMLButtonElement;
+    expect(pill).toBeTruthy();
+    expect(pill.className).toContain("ck-btn--inverted");
+    act(() => pill.click());
+    await act(async () => undefined);
+    expect(confirmed).toBe(1);
+    act(() => root.unmount());
+  });
+
+  it("auto-resets after the timeout", async () => {
+    const { root, container } = render(<InlineConfirm actionId="ack:1" label="Ack" onConfirm={() => undefined} timeoutMs={30} />);
+    const trigger = container.querySelector(".ck-inline-confirm__trigger") as HTMLButtonElement;
+    act(() => trigger.click());
+    expect(container.querySelector(".ck-inline-confirm")?.getAttribute("data-armed")).toBe("true");
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 80));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(container.querySelector(".ck-inline-confirm")?.getAttribute("data-armed")).toBe("false");
+    act(() => root.unmount());
+  });
+});
+
+describe("ConversationBoard in the DOM", () => {
+  const labels = { first: "Needs you", working: "Agents on it", resolved: "Recently resolved" };
+  const topic = {
+    id: "net",
+    title: "Alpha's network is slow",
+    gist: "Two checks failed.",
+    group: "first" as const,
+    owner: { name: "team-alpha lead", kind: "agent" as const },
+    people: [{ name: "team-alpha lead", kind: "agent" as const, action: "asked you", at: "2026-12-22T16:36:00Z" }],
+    lastAt: "2026-12-22T16:36:00Z",
+  };
+
+  it("lists topics from the adapter, opens a topic and sends a reply", async () => {
+    const calls: string[] = [];
+    const adapter = {
+      groupLabels: labels,
+      listTopics: async () => [topic],
+      getTopic: async () => ({ ...topic, items: [{ type: "message" as const, by: { name: "team-alpha lead", kind: "agent" as const }, at: "2026-12-22T16:34:00Z", text: "It came up slow." }] }),
+      reply: async (id: string, text: string) => {
+        calls.push(`${id}:${text}`);
+      },
+      resolve: async (id: string) => {
+        calls.push(`resolve:${id}`);
+      },
+      claim: async (id: string) => {
+        calls.push(`claim:${id}`);
+      },
+    };
+    const { root, container } = render(<ConversationBoard adapter={adapter} viewer={{ name: "You", kind: "person" }} now={new Date("2026-12-22T17:05:00Z")} />);
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    const card = [...container.querySelectorAll("a.conv-item")].find((a) => a.getAttribute("href") === "#/topic/net") as HTMLAnchorElement | undefined;
+    expect(card).toBeTruthy();
+    act(() => card!.click());
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    expect(container.querySelector(".conv-topic__title")?.textContent).toContain("Alpha's network is slow");
+    expect(container.querySelector(".conv-msg__text")?.textContent).toContain("It came up slow.");
+    const box = container.querySelector(".conv-reply textarea") as HTMLTextAreaElement;
+    const setter = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!;
+    act(() => {
+      setter.call(box, "On it.");
+      box.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+    });
+    const replyBtn = [...container.querySelectorAll(".conv-reply__bar button")].find((b) => b.textContent?.includes("Reply")) as HTMLButtonElement;
+    expect(replyBtn.disabled).toBe(false);
+    await act(async () => {
+      replyBtn.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(calls).toContain("net:On it.");
+    act(() => root.unmount());
+  });
+});
+
+afterAll(() => {
+  for (const [key, value] of Object.entries(saved)) g[key] = value;
+});

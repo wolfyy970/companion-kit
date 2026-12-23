@@ -1,0 +1,52 @@
+/*
+ * Companion Kit: Tailwind v4 adapter.
+ *
+ * `@theme inline` resolves utilities straight to the --ck-* backing vars, so
+ * `bg-canvas` compiles to `background-color: var(--ck-canvas)`. It never maps
+ * a theme key back onto its own custom property (which would form a cycle in a
+ * `@theme` block and drop the utility).
+ *
+ * Usage in an app:
+ *   @import "tailwindcss";
+ *   @import "@companion/ui/tokens.css";
+ *   @import "@companion/ui/tokens-tailwind.css";
+ */
+
+@theme inline {
+  --color-canvas: var(--ck-canvas);
+  --color-rail: var(--ck-rail);
+  --color-surface: var(--ck-surface);
+  --color-well: var(--ck-well);
+  --color-hairline: var(--ck-hairline);
+  --color-ink: var(--ck-ink);
+  --color-muted: var(--ck-muted);
+  --color-faint: var(--ck-faint);
+  --color-on-ink: var(--ck-on-ink);
+  --color-accent: var(--ck-accent);
+  --color-accent-fill: var(--ck-accent-fill);
+  --color-accent-press: var(--ck-accent-press);
+  --color-accent-wash: var(--ck-accent-wash);
+  --color-on-accent: var(--ck-on-accent);
+  --color-status-danger: var(--ck-status-danger);
+  --color-status-warn: var(--ck-status-warn);
+  --color-status-ok: var(--ck-status-ok);
+
+  --font-sans: var(--ck-font-sans);
+  --font-mono: var(--ck-font-mono);
+
+  --radius-sm: var(--ck-radius-sm);
+  --radius-md: var(--ck-radius-md);
+  --radius-lg: var(--ck-radius-lg);
+  --radius-xl: var(--ck-radius-xl);
+  --radius-full: var(--ck-radius-full);
+
+  --spacing-xxs: var(--ck-space-xxs);
+  --spacing-xs: var(--ck-space-xs);
+  --spacing-sm: var(--ck-space-sm);
+  --spacing-md: var(--ck-space-md);
+  --spacing-lg: var(--ck-space-lg);
+  --spacing-xl: var(--ck-space-xl);
+  --spacing-xxl: var(--ck-space-xxl);
+
+  --shadow-modal: var(--ck-shadow-modal);
+}
