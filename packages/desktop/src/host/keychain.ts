@@ -264,13 +264,17 @@ export function createSyncKeychainStore(
   const spawner = options.spawner ?? ((argv, stdin) => defaultSpawner(argv, stdin, options.platform));
   let lastRead: string | null = null;
 
-  function run(stdin: string): SpawnResult {
-    // Invariant: argv is strictly the constant ["-i"] after the binary.
+  function run(argv: string[], stdin: string): SpawnResult {
+    // Invariant: argv is strictly the constant ["-i"] after the binary. Same
+    // runtime assertion as the async store so sync callers cannot widen argv.
+    if (argv.length !== 1 || argv[0] !== "-i") {
+      throw new Error("Keychain argv must be exactly ['-i']");
+    }
     return spawner([...SECURITY_ARGS], stdin);
   }
 
   function readFrom(targetService: string, account: string): string | null {
-    const res = run(findPasswordLine(targetService, account));
+    const res = run([...SECURITY_ARGS], findPasswordLine(targetService, account));
     if (!securitySucceeded(res)) return null;
     const value = res.stdout.replace(/\n$/, "");
     return value.length > 0 ? value : null;
@@ -301,7 +305,7 @@ export function createSyncKeychainStore(
     } catch {
       return false;
     }
-    return securitySucceeded(run(line));
+    return securitySucceeded(run([...SECURITY_ARGS], line));
   }
 
   function del(account: string): boolean {
@@ -311,7 +315,7 @@ export function createSyncKeychainStore(
     } catch {
       return false;
     }
-    return securitySucceeded(run(line));
+    return securitySucceeded(run([...SECURITY_ARGS], line));
   }
 
   return {

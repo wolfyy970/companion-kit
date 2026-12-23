@@ -1,5 +1,15 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  type Stats,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { ensurePrivateDir, readPrivateFileIfExists, writePrivateFileAtomic } from "./fsprivate.js";
 
 /**
@@ -106,10 +116,195 @@ export function parseEnvFile(text: string): Record<string, string> {
   return out;
 }
 
+/** Why a secret or env file was refused. Fixed strings, never file paths or contents. */
+type SecretFileRejection =
+  | "path is not a regular file"
+  | "symlink rejected"
+  | "file changed while reading"
+  | "unreadable";
+
+function errnoCode(err: unknown): string {
+  if (typeof err === "object" && err !== null && "code" in err) {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+  }
+  return "";
+}
+
+function classifyStatError(err: unknown): SecretFileRejection {
+  return errnoCode(err) === "ELOOP" ? "symlink rejected" : "unreadable";
+}
+
+function classifyStat(st: Stats): SecretFileRejection | null {
+  if (st.isSymbolicLink()) return "symlink rejected";
+  if (!st.isFile()) return "path is not a regular file";
+  return null;
+}
+
+/** Platform-owned roots that a caller cannot swap for a symlink. */
+function isFixedPrefix(dir: string): boolean {
+  if (process.platform === "darwin") {
+    if (
+      dir === "/" ||
+      dir === "/private" ||
+      dir === "/private/var" ||
+      dir === "/var" ||
+      dir === "/private/tmp" ||
+      dir === "/tmp"
+    ) {
+      return true;
+    }
+  } else if (dir === "/" || dir === "/tmp" || dir === "/var" || dir === "/usr") {
+    return true;
+  }
+  // The configured temp directory and everything the OS owns inside it.
+  try {
+    const osTemp = realpathSync(tmpdir());
+    return dir === tmpdir() || dir === osTemp || dir.startsWith(`${osTemp}/`);
+  } catch {
+    return dir === tmpdir();
+  }
+}
+
+/** The temp directory itself and its canonical form are platform-owned. */
+function isPlatformTempRoot(dir: string): boolean {
+  if (dir === tmpdir()) return true;
+  try {
+    return dir === realpathSync(tmpdir());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reject a symlinked parent directory. Symlinks in fixed OS prefixes (`/`,
+ * `/private`, `/var`, `/usr`) and the platform temp roots are owned by the OS
+ * and cannot be placed by a caller, so the walk stops there.
+ *
+ * On macOS the temp directory itself can be reached through a symlink (for
+ * example a TMPDIR that points at a symlinked directory), and nothing a
+ * caller creates lives above the temp root. So for a path below the raw temp
+ * path the raw temp prefix is replaced with its canonical form and the
+ * remaining components are checked: only what the caller created below the
+ * temp root can be flagged, never the platform-owned leading symlinks.
+ */
+function checkParentChain(absolutePath: string): SecretFileRejection | null {
+  let pathToWalk = absolutePath;
+  const base = safeRealpath(tmpdir());
+  if (base !== null) {
+    const rawPrefix = tmpdir().endsWith("/") ? tmpdir() : `${tmpdir()}/`;
+    if (absolutePath.startsWith(rawPrefix)) {
+      pathToWalk = join(base, absolutePath.slice(rawPrefix.length));
+    }
+  }
+  let current = dirname(pathToWalk);
+  while (true) {
+    if (isPlatformOwned(current)) return null;
+    try {
+      if (lstatSync(current).isSymbolicLink()) return "symlink rejected";
+    } catch {
+      // Missing component: the target stat reports the path as unreadable.
+      return null;
+    }
+    const next = dirname(current);
+    if (next === current) return null;
+    current = next;
+  }
+}
+
+function safeRealpath(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/** True when `dir` is a platform-owned prefix that a caller cannot place a symlink in. */
+function isPlatformOwned(dir: string): boolean {
+  if (process.platform === "darwin") {
+    if (
+      dir === "/" ||
+      dir === "/private" ||
+      dir === "/private/var" ||
+      dir === "/var" ||
+      dir === "/private/tmp" ||
+      dir === "/tmp" ||
+      dir === "/private/var/folders" ||
+      dir.startsWith("/var/folders/") ||
+      dir === "/private/var/folders" ||
+      dir.startsWith("/private/var/folders/")
+    ) {
+      return true;
+    }
+  } else if (dir === "/" || dir === "/tmp" || dir === "/var" || dir === "/usr") {
+    return true;
+  }
+  // The temp root itself, its canonical form, and the chain above it.
+  const base = safeRealpath(tmpdir());
+  if (dir === tmpdir() || (base !== null && dir === base)) return true;
+  if (base !== null && (base === dir || base.startsWith(dir === "/" ? "/" : `${dir}/`))) return true;
+  return false;
+}
+
+/**
+ * Read a secret or env file after proving the target is a regular file and not
+ * a symlink, and that the path does not resolve through a symlinked parent.
+ * Opens with O_NOFOLLOW so the target cannot be swapped for a symlink between
+ * the check and the read. Returns a rejection reason on failure; never throws
+ * and never embeds the path in its result.
+ */
+function readSecretFileSafely(filePath: string): { content: string } | { rejection: SecretFileRejection } {
+  if (filePath === "" || filePath.includes("\0")) return { rejection: "unreadable" };
+  const absolutePath = resolve(filePath);
+  // Reject any symlinked parent directory before touching the target.
+  const parentRejection = checkParentChain(absolutePath);
+  if (parentRejection !== null) return { rejection: parentRejection };
+  // lstat the target itself: rejects a symlink in the final component
+  // (dangling ones included) and any non-regular file such as a directory.
+  try {
+    const stat = lstatSync(absolutePath);
+    const rejected = classifyStat(stat);
+    if (rejected !== null) return { rejection: rejected };
+  } catch (err) {
+    return { rejection: classifyStatError(err) };
+  }
+
+  const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  let fd: number;
+  try {
+    fd = openSync(absolutePath, openFlags);
+  } catch (err) {
+    return { rejection: errnoCode(err) === "ELOOP" ? "symlink rejected" : "unreadable" };
+  }
+  try {
+    if (!fstatSync(fd).isFile()) return { rejection: "file changed while reading" };
+    // Recheck the path after the open: the file must not have been swapped
+    // for a symlink or special file between the lstat and the open.
+    try {
+      const recheck = classifyStat(lstatSync(absolutePath));
+      if (recheck !== null) return { rejection: recheck };
+    } catch {
+      return { rejection: "file changed while reading" };
+    }
+    return { content: readFileSync(fd, "utf8") };
+  } catch (err) {
+    return { rejection: errnoCode(err) === "ELOOP" ? "symlink rejected" : "unreadable" };
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      // Ignore close errors.
+    }
+  }
+}
+
 /**
  * Resolve `*_FILE` entries to the contents of the named file. The file is read
  * and trimmed of a single trailing newline; the value is never logged or thrown
- * with its contents.
+ * with its contents. Symlinks (target or parent) and non-regular files are
+ * rejected before any read. Error messages name only the env key and a fixed
+ * reason, never the filesystem path.
  */
 export function resolveSecretFiles(env: Record<string, string>): Record<string, string> {
   const out: Record<string, string> = {};
@@ -119,13 +314,11 @@ export function resolveSecretFiles(env: Record<string, string>): Record<string, 
       out[key] = value;
       continue;
     }
-    let content: string;
-    try {
-      content = readFileSync(value, "utf8");
-    } catch {
-      throw new Error(`Secret file for ${key} could not be read`);
+    const read = readSecretFileSafely(value);
+    if ("rejection" in read) {
+      throw new Error(`Secret file for ${key} could not be read: ${read.rejection}`);
     }
-    out[target] = content.replace(/\r?\n$/, "");
+    out[target] = read.content.replace(/\r?\n$/, "");
     // Keep the *_FILE key out of the child environment by default; the resolved
     // target key is what the server reads.
   }
@@ -138,14 +331,13 @@ export function buildProcessEnv(
   env: Record<string, string> = {},
 ): Record<string, string> {
   let merged: Record<string, string> = {};
-  for (const file of envFiles) {
-    let text: string;
-    try {
-      text = readFileSync(file, "utf8");
-    } catch {
-      throw new Error(`Env file could not be read: ${file}`);
+  for (let index = 0; index < envFiles.length; index += 1) {
+    const file = envFiles[index] as string;
+    const read = readSecretFileSafely(file);
+    if ("rejection" in read) {
+      throw new Error(`Env file envFiles[${index}] could not be read: ${read.rejection}`);
     }
-    merged = { ...merged, ...parseEnvFile(text) };
+    merged = { ...merged, ...parseEnvFile(read.content) };
   }
   merged = { ...merged, ...env };
   return resolveSecretFiles(merged);
@@ -233,19 +425,25 @@ export class HubSupervisor {
       throw new Error("HubSupervisor.startLocal requires an injected spawnProcess (Profile B)");
     }
     const env = buildProcessEnv(this.opts.envFiles, this.opts.env);
-    this.process = spawn(this.opts.serverBin, [...this.opts.serverArgs, "--port", String(port)], {
-      ...env,
-      HOST: "127.0.0.1",
-      PORT: String(port),
-    });
-    const ready = await this.waitUntilHealthy(this.healthUrl(port));
-    if (!ready) {
+    try {
+      this.process = spawn(this.opts.serverBin, [...this.opts.serverArgs, "--port", String(port)], {
+        ...env,
+        HOST: "127.0.0.1",
+        PORT: String(port),
+      });
+      const ready = await this.waitUntilHealthy(this.healthUrl(port));
+      if (!ready) {
+        throw new Error(`Bundled server did not become healthy on ${this.healthUrl(port)}`);
+      }
+      if (!(await this.startSidecars(port))) {
+        throw new Error("A sidecar process did not become healthy");
+      }
+    } catch (err) {
+      // Any failure while bringing the primary or a sidecar up (spawn throw,
+      // failed health check, bad sidecar env file) must leave zero children
+      // behind before the error propagates.
       await this.stopLocal();
-      throw new Error(`Bundled server did not become healthy on ${this.healthUrl(port)}`);
-    }
-    if (!(await this.startSidecars(port))) {
-      await this.stopLocal();
-      throw new Error("A sidecar process did not become healthy");
+      throw err;
     }
     this.persist({ ...this.state, mode: "local", localPort: port });
     return this.getState();

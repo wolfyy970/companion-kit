@@ -24,6 +24,25 @@ jobs:
         with:
           node-version: 22
 
+      - name: Verify tag matches package versions
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          expected="${tag#v}"
+          if [ "$expected" = "$tag" ] || [ -z "$expected" ]; then
+            echo "::error::Release tag '$tag' must look like vX.Y.Z" >&2
+            exit 1
+          fi
+          for pkg in ui desktop lint; do
+            actual="$(node -p "require('./packages/${pkg}/package.json').version")"
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::Tag $tag does not match packages/${pkg}/package.json version $actual" >&2
+              exit 1
+            fi
+          done
+          echo "Tag $tag matches packages/{ui,desktop,lint}/package.json."
+
       - name: Install (Bun)
         run: bun install
 
@@ -75,9 +94,33 @@ jobs:
 
       - name: Inspect tarballs
         run: |
-          for f in release-dist/*.tgz; do
+          set -euo pipefail
+          shopt -s nullglob
+          tarballs=(release-dist/*.tgz)
+          if [ "${#tarballs[@]}" -eq 0 ]; then
+            echo "::error::pack-release.mjs produced no tarballs" >&2
+            exit 1
+          fi
+          for f in "${tarballs[@]}"; do
             echo "== $f"
-            tar -tvzf "$f" | grep -E "LICENSE|THIRD_PARTY_NOTICES|sign-app.sh|dist/index.js" || true
+            listing="$(tar -tzf "$f")"
+            # Every tarball must carry LICENSE and package.json. The remaining
+            # entries are per package: THIRD_PARTY_NOTICES for ui, the signing
+            # script for desktop, and the host entry point for desktop.
+            required_entries="package/LICENSE package/package.json"
+            case "$f" in
+              *companion-ui-*) required_entries="$required_entries package/THIRD_PARTY_NOTICES.md package/dist/index.js" ;;
+              *companion-desktop-*) required_entries="$required_entries package/scripts/sign-app.sh package/dist/host/index.js" ;;
+              *companion-lint-*) required_entries="$required_entries package/dist/index.js" ;;
+              *) echo "::error::unexpected tarball $f" >&2; exit 1 ;;
+            esac
+            for required in $required_entries; do
+              if ! printf '%s\n' "$listing" | grep -qxE "$required"; then
+                echo "::error::$f is missing required entry $required" >&2
+                exit 1
+              fi
+            done
+            echo "ok"
           done
           cat release-dist/SHA256SUMS.txt
 

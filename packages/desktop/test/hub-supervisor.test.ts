@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -77,7 +77,100 @@ test("resolveSecretFiles swaps *_FILE entries for the file contents and never ke
   expect(resolved).not.toHaveProperty("_FILE");
   expect(resolveSecretFiles({ _FILE: "x" })._FILE).toBe("x");
   // A missing secret file fails with a message that never echoes file contents.
-  expect(() => resolveSecretFiles({ MISSING_FILE: join(dir, "does-not-exist") })).toThrow("Secret file for MISSING_FILE could not be read");
+  expect(() => resolveSecretFiles({ MISSING_FILE: join(dir, "does-not-exist") })).toThrow(
+    "Secret file for MISSING_FILE could not be read: unreadable",
+  );
+});
+
+test("resolveSecretFiles rejects symlink targets and non-regular files before reading", () => {
+  const dir = tempDir();
+  const real = join(dir, "real-secret");
+  writeFileSync(real, "sk_real_secret\n", { mode: 0o600 });
+
+  const linkToFile = join(dir, "link-to-secret");
+  symlinkSync(real, linkToFile);
+  expect(() => resolveSecretFiles({ OWNER_TOKEN_FILE: linkToFile })).toThrow(
+    "Secret file for OWNER_TOKEN_FILE could not be read: symlink rejected",
+  );
+
+  // A dangling symlink is still a symlink and is rejected for that reason.
+  const dangling = join(dir, "dangling-secret");
+  symlinkSync(join(dir, "no-such-target"), dangling);
+  expect(() => resolveSecretFiles({ DANGLING_FILE: dangling })).toThrow("symlink rejected");
+
+  // A symlinked parent directory is rejected too (path-level recheck after open).
+  const realSub = join(dir, "real-sub");
+  mkdirSync(realSub);
+  writeFileSync(join(realSub, "token"), "sk_in_sub\n", { mode: 0o600 });
+  const linkedSub = join(dir, "linked-sub");
+  symlinkSync(realSub, linkedSub);
+  expect(() => resolveSecretFiles({ PARENT_FILE: join(linkedSub, "token") })).toThrow("symlink rejected");
+
+  // A directory, FIFO, or device is not a regular file and is never read.
+  const aDir = join(dir, "secret-dir");
+  mkdirSync(aDir);
+  expect(() => resolveSecretFiles({ DIR_SECRET_FILE: aDir })).toThrow(
+    "Secret file for DIR_SECRET_FILE could not be read: path is not a regular file",
+  );
+  expect(() => resolveSecretFiles({ DEVICE_FILE: "/dev/null" })).toThrow("path is not a regular file");
+
+  // A nested *_FILE whose resolved value names another symlink is also rejected.
+  expect(() => resolveSecretFiles({ OUTER_FILE: linkToFile })).toThrow("symlink rejected");
+});
+
+test("buildProcessEnv rejects symlink and non-regular envFiles", () => {
+  const dir = tempDir();
+  const realEnv = join(dir, "good.env");
+  writeFileSync(realEnv, "LOG_LEVEL=info\n");
+  const linkedEnv = join(dir, "linked.env");
+  symlinkSync(realEnv, linkedEnv);
+  expect(() => buildProcessEnv([linkedEnv])).toThrow("Env file envFiles[0] could not be read: symlink rejected");
+
+  const envDir = join(dir, "env-dir");
+  mkdirSync(envDir);
+  expect(() => buildProcessEnv([realEnv, envDir])).toThrow(
+    "Env file envFiles[1] could not be read: path is not a regular file",
+  );
+  expect(() => buildProcessEnv([realEnv, "/dev/null"])).toThrow("path is not a regular file");
+});
+
+test("secret and env file errors never embed raw filesystem paths", () => {
+  const dir = tempDir();
+  const missing = join(dir, "does-not-exist");
+  const linkedTarget = join(dir, "linked-secret");
+  writeFileSync(join(dir, "plain-secret"), "sk_plain\n");
+  symlinkSync(join(dir, "plain-secret"), linkedTarget);
+  const linkedEnv = join(dir, "linked.env");
+  writeFileSync(join(dir, "plain.env"), "A=1\n");
+  symlinkSync(join(dir, "plain.env"), linkedEnv);
+
+  const messages: string[] = [];
+  const capture = (fn: () => unknown) => {
+    try {
+      fn();
+    } catch (err) {
+      messages.push((err as Error).message);
+    }
+  };
+  capture(() => resolveSecretFiles({ MISSING_FILE: missing }));
+  capture(() => resolveSecretFiles({ LINKED_FILE: linkedTarget }));
+  capture(() => resolveSecretFiles({ ENV_FILE: linkedEnv }));
+  capture(() => buildProcessEnv([linkedEnv]));
+  capture(() => buildProcessEnv([missing]));
+  capture(() => buildProcessEnv([join(dir, "plain.env"), dir]));
+
+  expect(messages).toHaveLength(6);
+  for (const message of messages) {
+    expect(message).not.toContain(dir);
+    expect(message).not.toContain("does-not-exist");
+    expect(message).not.toContain("linked-secret");
+    expect(message).not.toContain("linked.env");
+    expect(message).not.toContain("plain-secret");
+  }
+  // Callers still get an actionable label: the env key or the envFiles index.
+  expect(messages[0]).toContain("MISSING_FILE");
+  expect(messages[4]).toContain("envFiles[0]");
+  expect(messages[5]).toContain("envFiles[1]");
 });
 
 test("buildProcessEnv loads env files in order, overlays explicit env, then resolves *_FILE", () => {
@@ -88,8 +181,8 @@ test("buildProcessEnv loads env files in order, overlays explicit env, then reso
   writeFileSync(b, "B=2\nSHARED=from-b\n", "utf8");
   const env = buildProcessEnv([a, b], { OVERRIDE: "yes", SHARED: "explicit" });
   expect(env).toEqual({ A: "1", B: "2", SHARED: "explicit", OVERRIDE: "yes" });
-  // A missing env file throws a clean error.
-  expect(() => buildProcessEnv([join(dir, "missing.env")])).toThrow("Env file could not be read");
+  // A missing env file throws a clean error that names only its position.
+  expect(() => buildProcessEnv([join(dir, "missing.env")])).toThrow("Env file envFiles[0] could not be read: unreadable");
 });
 
 test("startLocal passes custom args, env and env-file secrets, appends --port and probes /healthz by default", async () => {
@@ -227,6 +320,82 @@ test("a primary that never becomes healthy fails startLocal with the health URL"
     fetchImpl: async () => new Response("no", { status: 503 }),
   });
   await expect(supervisor.startLocal()).rejects.toThrow("http://127.0.0.1:8806/livez");
+});
+
+test("a sidecar that fails to spawn tears down already-started children and rethrows", async () => {
+  const dir = tempDir();
+  const { stopped } = makeSpawner();
+  const spawnedCommands: string[] = [];
+  let primaryStopped = false;
+  const spawn = (command: string, _args: string[], _env?: Record<string, string>): ManagedProcess => {
+    spawnedCommands.push(command);
+    if (command === "/bin/second") throw new Error("spawn ENOENT");
+    return {
+      pid: spawnedCommands.length,
+      async stop() {
+        stopped.push(command);
+        if (command === "/bin/primary") primaryStopped = true;
+      },
+    };
+  };
+  const supervisor = new HubSupervisor({
+    stateDir: dir,
+    serverBin: "/bin/primary",
+    localPort: 8810,
+    spawnProcess: spawn,
+    fetchImpl: okFetch(),
+    sidecars: [
+      { id: "first", bin: "/bin/first" },
+      { id: "second", bin: "/bin/second" },
+    ],
+  });
+  await expect(supervisor.startLocal()).rejects.toThrow("spawn ENOENT");
+  expect(spawnedCommands).toEqual(["/bin/primary", "/bin/first", "/bin/second"]);
+  // Every child that did start was stopped, sidecars first, and no state was persisted.
+  expect(stopped).toEqual(["/bin/first", "/bin/primary"]);
+  expect(primaryStopped).toBe(true);
+  expect(supervisor.getState().mode).toBe("idle");
+});
+
+test("a health check that throws tears down every already-spawned child", async () => {
+  const dir = tempDir();
+  const { spawn, stopped } = makeSpawner();
+  const supervisor = new HubSupervisor({
+    stateDir: dir,
+    serverBin: "/bin/primary",
+    localPort: 8811,
+    spawnProcess: spawn,
+    readyTimeoutMs: 200,
+    pollIntervalMs: 5,
+    fetchImpl: async () => {
+      throw new Error("fetch exploded");
+    },
+    sidecars: [{ id: "agent", bin: "/bin/agent" }],
+  });
+  await expect(supervisor.startLocal()).rejects.toThrow("did not become healthy");
+  expect(stopped).toEqual(["/bin/primary"]);
+  expect(supervisor.getState().mode).toBe("idle");
+
+  // A sidecar env file that fails after earlier children started also cleans up.
+  const badEnv = join(dir, "bad.env");
+  writeFileSync(badEnv, "A=1\n");
+  const linkedEnv = join(dir, "linked.env");
+  symlinkSync(badEnv, linkedEnv);
+  const { spawn: spawn2, stopped: stopped2 } = makeSpawner();
+  const second = new HubSupervisor({
+    stateDir: dir,
+    serverBin: "/bin/primary",
+    localPort: 8812,
+    spawnProcess: spawn2,
+    fetchImpl: okFetch(),
+    sidecars: [
+      { id: "first", bin: "/bin/first" },
+      { id: "second", bin: "/bin/second", envFiles: [linkedEnv] },
+    ],
+  });
+  await expect(second.startLocal()).rejects.toThrow("envFiles[0]");
+  expect(stopped2).toEqual(["/bin/first", "/bin/primary"]);
+  expect(second.getState().mode).toBe("idle");
 });
 
 test("a missing secret file fails before any process is spawned", async () => {

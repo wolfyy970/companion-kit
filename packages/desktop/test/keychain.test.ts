@@ -251,3 +251,33 @@ test("sync store refuses to run off macOS through the default spawner", () => {
   expect(store.get("owner-token")).toBeNull();
   expect(store.set("owner-token", "secret")).toBe(false);
 });
+
+test("sync store enforces the same argv === ['-i'] runtime assertion as the async store", () => {
+  // Every sync entry point routes through the guarded run() helper, so a
+  // spawner can only ever be called with the constant ["-i"] argv.
+  const { spawner, calls } = recordingSpawner(() => ({ status: 0, stdout: "sync_value\n", stderr: "" }));
+  const store = createSyncKeychainStore(CONFIG, { spawner });
+  expect(store.get("owner-token")).toBe("sync_value");
+  expect(store.set("owner-token", "a_secret")).toBe(true);
+  expect(store.delete("owner-token")).toBe(true);
+  // One find, then a legacy find (the stub answers every find), then the add.
+  expect(calls).toHaveLength(3);
+  for (const call of calls) {
+    expect(call.argv).toEqual(["-i"]);
+    expect(call.argv).toEqual([...SECURITY_ARGS]);
+  }
+  // A secret passed to set() only ever travels on stdin, never argv.
+  const secret = "sk_sync_only_stdin_999";
+  const secretCalls: { argv: string[]; stdin: string }[] = [];
+  const secretStore = createSyncKeychainStore(CONFIG, {
+    spawner: (argv, stdin) => {
+      secretCalls.push({ argv, stdin });
+      return { status: 0, stdout: "", stderr: "" };
+    },
+  });
+  expect(secretStore.set("acct", secret)).toBe(true);
+  expect(secretCalls).toHaveLength(1);
+  expect(secretCalls[0]!.argv).toEqual(["-i"]);
+  expect(secretCalls[0]!.argv.join(" ")).not.toContain(secret);
+  expect(secretCalls[0]!.stdin).toContain(secret);
+});
