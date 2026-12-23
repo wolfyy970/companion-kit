@@ -280,6 +280,43 @@ describe("shell.css desktop-chrome border-box heights", () => {
   });
 });
 
+describe("shell.css desktop titlebar and settings overrides", () => {
+  it("keeps the titlebar transparent with a hit-testable, electrobun-tagged drag lane", () => {
+    const titlebar = block(shellCss, ".ck-titlebar");
+    expect(declaration(titlebar, "background")).toBe("transparent");
+    expect(declaration(titlebar, "pointer-events")).toBe("none");
+
+    const drag = block(shellCss, ".ck-titlebar__drag");
+    expect(declaration(drag, "pointer-events")).toBe("auto");
+    expect(declaration(drag, "-webkit-app-region")).toBe("drag");
+    expect(declaration(drag, "app-region")).toBe("drag");
+
+    // No later rule may re-paint the titlebar with the rail color (the v0.1.2 seam).
+    const bare = shellCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    const rules = bare.match(/[^{}]+\{[^{}]*\}/g) ?? [];
+    for (const rule of rules) {
+      if (!/\.ck-titlebar\b/.test(rule.split("{")[0] ?? "")) continue;
+      if (!/(^|[{;\s])background(?:-color)?\s*:/.test(rule)) continue;
+      expect(rule).toMatch(/background\s*:\s*transparent/);
+    }
+  });
+
+  it("lets the vertical settings nav override the shared .ck-tabs bottom border", () => {
+    // .ck-tabs (the horizontal tab bar) is defined later in the sheet and sets
+    // border-bottom: 1px. The settings override wins by specificity, not source order:
+    // the doubled class selector is (0,2,0) against .ck-tabs' (0,1,0), so it keeps
+    // winning wherever .ck-tabs sits in the cascade.
+    const bare = shellCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    const tabsAt = bare.search(/(^|\n)\.ck-tabs\s*\{/);
+    const overrideAt = bare.search(/(^|\n)\.ck-settings__tabs\.ck-settings__tabs\s*\{/);
+    expect(tabsAt).toBeGreaterThan(-1);
+    expect(overrideAt).toBeGreaterThan(-1);
+    // The doubled class selector must be the one the override rule actually uses.
+    expect(bare).toContain(".ck-settings__tabs.ck-settings__tabs");
+    expect(declaration(block(shellCss, ".ck-settings__tabs.ck-settings__tabs"), "border-bottom")).toBe("0");
+  });
+});
+
 describe("real Tailwind v4 compile", () => {
   it("compiles bg-canvas, text-ink, bg-accent-fill and border-hairline to --ck-* vars", async () => {
     const css = await compileUtilities([

@@ -62,6 +62,8 @@ export {
 } from "./settings.js";
 
 export {
+  APP_MENU_ACCELERATORS,
+  APP_MENU_ACTIONS,
   DEFAULT_WINDOW_BACKGROUND,
   VIEWS_SCHEME,
   buildAppMenuTemplate,

@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  APP_MENU_ACCELERATORS,
+  APP_MENU_ACTIONS,
   VIEWS_SCHEME,
+  buildAppMenuTemplate,
   buildMainWindowOptions,
   buildNavigationRules,
   isViewsUrl,
@@ -139,5 +142,49 @@ describe("main window frame defaults", () => {
       bounds: { width: 100, height: 100 },
     });
     expect(tooSmall.frame).toEqual({ width: 1000, height: 700 });
+  });
+});
+
+describe("app menu template (Cmd+Q and friends)", () => {
+  type Item = { label?: string; role?: string; action?: string; accelerator?: string; type?: string; submenu?: Item[] };
+  const find = (items: Item[], match: (i: Item) => boolean): Item | undefined => {
+    for (const item of items) {
+      if (match(item)) return item;
+      if (item.submenu) {
+        const hit = find(item.submenu, match);
+        if (hit) return hit;
+      }
+    }
+    return undefined;
+  };
+  const menu = buildAppMenuTemplate("Acme") as unknown as Item[];
+
+  test("Quit carries an explicit Cmd+Q accelerator and a host action (roles do not auto-bind quit)", () => {
+    const quit = find(menu, (i) => i.action === APP_MENU_ACTIONS.quit);
+    expect(quit).toBeDefined();
+    expect(quit!.label).toBe("Quit Acme");
+    expect(quit!.accelerator).toBe("CommandOrControl+Q");
+    expect(quit!.role).toBeUndefined();
+    // No bare `role: "quit"` item remains (Electrobun 2.0.8 never binds it).
+    expect(find(menu, (i) => i.role === "quit")).toBeUndefined();
+  });
+
+  test("Hide, Hide Others, Minimize, Close Window, Reload and Full Screen carry explicit accelerators", () => {
+    expect(find(menu, (i) => i.role === "hide")?.accelerator).toBe("CommandOrControl+H");
+    expect(find(menu, (i) => i.role === "hideOthers")?.accelerator).toBe("CommandOrControl+Option+H");
+    expect(find(menu, (i) => i.role === "minimize")?.accelerator).toBe("CommandOrControl+M");
+    expect(find(menu, (i) => i.role === "close")?.accelerator).toBe("CommandOrControl+W");
+    expect(find(menu, (i) => i.role === "toggleFullScreen")?.accelerator).toBe("Control+Command+F");
+    const reload = find(menu, (i) => i.action === APP_MENU_ACTIONS.reload);
+    expect(reload?.accelerator).toBe("CommandOrControl+R");
+    expect(reload?.role).toBeUndefined();
+  });
+
+  test("keeps the family menu order (app, Edit, View, Window) and native Edit roles", () => {
+    expect(menu.map((m) => m.label)).toEqual(["Acme", "Edit", "View", "Window"]);
+    for (const role of ["cut", "copy", "paste", "selectAll"]) {
+      expect(find(menu, (i) => i.role === role)).toBeDefined();
+    }
+    expect(APP_MENU_ACCELERATORS.quit).toBe("CommandOrControl+Q");
   });
 });

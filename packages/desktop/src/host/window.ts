@@ -132,20 +132,62 @@ export function isUnlockUrlForOrigin(unlockUrl: string, proxyOrigin: string): bo
 }
 
 export interface AppMenuTemplateItem {
-  label: string;
+  label?: string;
   role?: string;
+  action?: string;
+  type?: "separator";
+  accelerator?: string;
   submenu?: AppMenuTemplateItem[];
 }
 
-/** Minimal app menu template (app, Edit, Window, View). */
+/**
+ * The shared application menu action ids that carry a click back to the host through
+ * Electrobun's `application-menu-clicked` event (`event.data.action`).
+ *
+ * Electrobun 2.0.8 only auto-binds an accelerator for the native Edit roles (cut, copy,
+ * paste, undo, redo, selectAll). Every other item needs an explicit `accelerator` string
+ * AND an `action` so the host can run it; a `role` item never emits `application-menu-clicked`.
+ * Roles stay on the items where AppKit owns the behavior (about, hide, hideOthers, showAll,
+ * minimize, zoom, close, toggleFullScreen, bringAllToFront) with an explicit accelerator
+ * where macOS expects one.
+ */
+export const APP_MENU_ACTIONS = {
+  quit: "quit-app",
+  reload: "reload-window",
+} as const;
+
+/**
+ * Accelerator strings use Electrobun's `CommandOrControl+...` grammar (the same format
+ * `GlobalShortcut.register` documents). On macOS `CommandOrControl` resolves to Cmd and
+ * `Option` to Opt; `CommandOrControl+Q` is Cmd+Q.
+ */
+export const APP_MENU_ACCELERATORS = {
+  quit: "CommandOrControl+Q",
+  hide: "CommandOrControl+H",
+  hideOthers: "CommandOrControl+Option+H",
+  minimize: "CommandOrControl+M",
+  close: "CommandOrControl+W",
+  reload: "CommandOrControl+R",
+  toggleFullScreen: "Control+Command+F",
+} as const;
+
+/** Minimal app menu template (app, Edit, View, Window). */
 export function buildAppMenuTemplate(appName: string): AppMenuTemplateItem[] {
   return [
     {
       label: appName,
       submenu: [
         { label: `About ${appName}`, role: "about" },
-        { label: "Hide", role: "hide" },
-        { label: "Quit", role: "quit" },
+        { type: "separator" },
+        { label: `Hide ${appName}`, role: "hide", accelerator: APP_MENU_ACCELERATORS.hide },
+        { label: "Hide Others", role: "hideOthers", accelerator: APP_MENU_ACCELERATORS.hideOthers },
+        { label: "Show All", role: "showAll" },
+        { type: "separator" },
+        {
+          label: `Quit ${appName}`,
+          action: APP_MENU_ACTIONS.quit,
+          accelerator: APP_MENU_ACCELERATORS.quit,
+        },
       ],
     },
     {
@@ -160,15 +202,17 @@ export function buildAppMenuTemplate(appName: string): AppMenuTemplateItem[] {
     {
       label: "View",
       submenu: [
-        { label: "Reload", role: "reload" },
-        { label: "Toggle Full Screen", role: "toggleFullScreen" },
+        { label: "Reload", action: APP_MENU_ACTIONS.reload, accelerator: APP_MENU_ACCELERATORS.reload },
+        { label: "Toggle Full Screen", role: "toggleFullScreen", accelerator: APP_MENU_ACCELERATORS.toggleFullScreen },
       ],
     },
     {
       label: "Window",
       submenu: [
-        { label: "Minimize", role: "minimize" },
-        { label: "Close", role: "close" },
+        { label: "Minimize", role: "minimize", accelerator: APP_MENU_ACCELERATORS.minimize },
+        { label: "Zoom", role: "zoom" },
+        { type: "separator" },
+        { label: "Close Window", role: "close", accelerator: APP_MENU_ACCELERATORS.close },
       ],
     },
   ];

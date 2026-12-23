@@ -324,7 +324,7 @@ export function AppShell({
     >
       {desktopChrome ? (
         <header className="ck-titlebar" aria-label="Window chrome">
-          <div className="ck-titlebar__drag" />
+          <div className="ck-titlebar__drag electrobun-webkit-app-region-drag" data-electrobun-drag="" />
         </header>
       ) : null}
       {isMobile ? (
