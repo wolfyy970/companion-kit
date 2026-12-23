@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": ".",
+    "noEmit": true,
+    "types": ["node", "bun"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.test.ts", "scripts/**/*.mjs"],
+  "exclude": ["dist", "node_modules"]
+}

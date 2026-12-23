@@ -1,0 +1,91 @@
+# @companion/lint
+
+Deterministic design-token, icon, Pro-boundary, transport-boundary and hygiene gate for
+Companion Kit repositories. Runs identically under Bun and Node >= 20.19 (compiled ESM,
+no runtime dependencies).
+
+## Usage
+
+```bash
+companion-lint --config companion-lint.config.json .
+# or
+node packages/lint/dist/cli.js --config companion-lint.config.json .
+```
+
+Exit code `0` means clean; `1` means violations were found or the config was invalid.
+
+| Flag | Meaning |
+|---|---|
+| `--config <path>` | Path to `companion-lint.config.json` (relative to cwd or the root) |
+| `--root <path>` | Repository root to scan (alias for the positional root) |
+| `--json` | Machine-readable JSON report on stdout |
+| `--quiet`, `-q` | Suppress the clean summary line |
+| `--help`, `-h` | Show usage |
+| `--version`, `-v` | Print the package version |
+
+## Programmatic API
+
+```ts
+import { lintCompanionRepo, formatReport } from "@companion/lint";
+
+const result = lintCompanionRepo({ root: process.cwd(), configPath: "companion-lint.config.json" });
+if (result.violations.length > 0) {
+  console.error(formatReport(result));
+  process.exitCode = 1;
+}
+```
+
+`LintResult` carries `root`, `violations`, per-rule `counts`, `filesScanned` and
+`durationMs`. Each `LintViolation` has `rule`, `code`, `file`, `line`, `column`,
+`message` and `snippet`.
+
+## Rule groups
+
+### `tokens`
+- Fails on raw hex, `rgb()`, `rgba()`, `hsl()`, `oklch()` (and `oklab()`, `hwb()`) literals
+  outside `allowedTokenFiles` (default `tokens.css`) and `.icon` vector assets.
+- Fails on `--color-status-*` / `--ck-status-*` used as `background` / `background-color`
+  (and the Tailwind arbitrary `bg-[var(...)]` form).
+- Fails on `box-shadow` values other than `var(--shadow-modal)` or `none`.
+
+### `icons`
+- Fails on `lucide-react` (and `lucide-react-native`, `lucide`) imports.
+- Enforces `@hugeicons/core-free-icons` for UI icons.
+
+### `pro-boundary`
+- Fails if a commercial Pro component (`app-shell`, `command-menu`, `kanban`,
+  `setup-guide` by default) appears as a vendored file path, an import/re-export, a
+  component identifier, a string literal, or a committed registry JSON entry.
+- `allowedProPaths` exempts canonical native replacement paths (for example
+  `packages/ui/src/shell/AppShell.tsx`).
+
+### `transport-boundary`
+- Fails if files under the configured `uiRoots` (default `packages/ui/src`) import
+  `electrobun` or invoke the global `fetch(`.
+
+### `hygiene`
+- Fails on configurable `bannedLiterals` (case-insensitive substrings) and `bannedWords`
+  (whole-word, case-insensitive).
+- Fails on personal home paths (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`).
+- Fails on Unicode em dash (U+2014) and en dash (U+2013) anywhere in code, tests or docs.
+
+## Configuration
+
+See the root `companion-lint.config.json` in `companion-kit` for a complete example. All
+fields are optional:
+
+| Field | Default | Notes |
+|---|---|---|
+| `rules` | all `true` | Per-rule toggle map |
+| `allowedTokenFiles` | `["tokens.css"]` | Suffix or basename match |
+| `ignoreColorFiles` | `[]` | Exempt from color literal checks |
+| `allowedIconFiles` | `[]` | Exempt from the icon rule |
+| `ignorePaths` | config file, lockfiles | Globs / prefixes never scanned |
+| `proComponents` | `["app-shell", "command-menu", "kanban", "setup-guide"]` | Pro boundary |
+| `allowedProPaths` | `[]` | Canonical native replacement paths |
+| `uiRoots` | `["packages/ui/src"]` | Transport-agnostic roots |
+| `forbiddenTransportPackages` | `["electrobun"]` | Inside `uiRoots` |
+| `forbiddenTransportGlobals` | `["fetch"]` | Inside `uiRoots` |
+| `bannedLiterals` | `[]` | Case-insensitive substrings |
+| `bannedWords` | `[]` | Whole-word, case-insensitive |
+| `excludePaths` | alias for `ignorePaths` | |
