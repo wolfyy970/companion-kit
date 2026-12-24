@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createConnection, type ConnectionOptions, type LastServer } from "../src/connection/index.js";
+import type { Found } from "../src/discovery/index.js";
 import { gate, json, madeUpTime, memoryKeys, memoryStore, network, server, settle } from "./made-up-network.js";
 
 const A = "http://studio.local:4400";
@@ -298,4 +299,181 @@ test("quitting while it connects leaves nothing running and saves nothing that h
   expect(seen.length).toBe(said);
   expect(t.time.waiting()).toBe(0);
   expect(t.store.last).toBeNull();
+});
+
+const C = "http://percy.lan:4400";
+const found = (id: string, name = "", ...more: string[]) => ({ id, name, origins: [id, ...more] });
+
+/** A network whose search a test answers, one search at a time. */
+function searchable() {
+  const s = {
+    servers: [] as Found[],
+    failed: false,
+    count: 0,
+    held: null as Promise<void> | null,
+    hints: [] as string[],
+    search: async (hints: string[], heard: (servers: Found[]) => void) => {
+      s.count++;
+      s.hints = hints;
+      heard(s.servers.slice(0, 1));
+      await s.held;
+      return { servers: s.servers, failed: s.failed };
+    },
+  };
+  return s;
+}
+
+test("the list keeps its order while servers come and go", async () => {
+  const s = searchable();
+  const t = setUp({ search: s.search });
+  s.servers = [found(A, "studio"), found(B, "basil")];
+  t.connection.start();
+  await settle();
+  const ids = () => t.see().found.map((f) => f.id);
+  expect(ids()).toEqual([A, B]);
+  expect(t.see().search).toBe("done");
+  // One goes, one comes in before it, and one changes its name.
+  s.servers = [found(C, "percy"), found(B, "basil 2")];
+  for (let i = 0; i < 3; i++) await t.time.pass(10_000);
+  expect(t.see().found).toEqual([
+    { id: A, name: "studio", address: "studio.local", quiet: true },
+    { id: B, name: "basil 2", address: "basil.lan" },
+    { id: C, name: "percy", address: "percy.lan" },
+  ]);
+  s.servers = [found(A, "studio")];
+  await t.time.pass(10_000);
+  expect(t.see().found[0]).toEqual({ id: A, name: "studio", address: "studio.local" });
+  // Seen anew, the list holds only what is there.
+  s.servers = [found(B, "basil")];
+  for (let i = 0; i < 3; i++) await t.time.pass(10_000);
+  await t.connection.act({ do: "choose" });
+  expect(ids()).toEqual([B]);
+});
+
+test("a search that fails is not one that finds nothing, and takes nothing away", async () => {
+  const s = searchable();
+  const t = setUp({ search: s.search });
+  s.failed = true;
+  t.connection.start();
+  await settle();
+  expect(t.see()).toMatchObject({ search: "failed", found: [] });
+  s.failed = false;
+  await t.time.pass(4000);
+  expect(t.see()).toMatchObject({ search: "done", found: [] });
+  s.servers = [found(A)];
+  await t.time.pass(4000);
+  s.servers = [];
+  s.failed = true;
+  await t.time.pass(60_000);
+  expect(t.see()).toMatchObject({ search: "failed", found: [{ id: A }] });
+  expect(t.see().found[0]!.quiet).toBeUndefined();
+  const broken = setUp({ search: () => Promise.reject(new Error("no network")) });
+  broken.connection.start();
+  await settle();
+  expect(broken.see().search).toBe("failed");
+});
+
+test("a search that never ends counts as failed, and doesn't stop the next one", async () => {
+  const s = searchable();
+  s.held = new Promise(() => {});
+  const t = setUp({ search: s.search });
+  t.connection.start();
+  await t.time.pass(30_000);
+  expect(t.see().search).toBe("failed");
+  s.held = null;
+  s.servers = [found(A)];
+  await t.time.pass(30_000);
+  expect(t.see()).toMatchObject({ search: "done", found: [{ id: A }] });
+});
+
+test("nothing is searched for while a server is open, and a search still under way doesn't disturb it", async () => {
+  const s = searchable();
+  const slow = gate();
+  s.held = slow.shut;
+  s.servers = [found(A), found(B)];
+  const t = setUp({ search: s.search });
+  t.net.at.set(A, server());
+  t.connection.start();
+  await settle();
+  expect(t.see().found).toHaveLength(1);
+  await t.connection.act({ do: "connect", server: A });
+  s.failed = true;
+  s.servers = [];
+  slow.open();
+  await settle();
+  await t.time.pass(120_000);
+  expect(t.see()).toMatchObject({ at: "in", problem: null, open: { server: { id: A } } });
+  expect(s.count).toBe(1);
+});
+
+test("the server used last is looked for where it was", async () => {
+  const s = searchable();
+  const t = setUp({ last: last(), search: s.search });
+  t.connection.start();
+  await settle();
+  expect(s.count).toBe(0);
+  await t.connection.act({ do: "choose" });
+  expect(s.hints).toEqual([A]);
+});
+
+test("another server that offers itself under the same name gets nothing of the one that is away", async () => {
+  const s = searchable();
+  const t = await openedOnA({ search: s.search });
+  t.net.at.delete(A);
+  t.net.at.set(B, server(["key-b"], { name: "Studio" }));
+  s.servers = [found(B, "Studio")];
+  await expect(t.connection.fetch("/v1/notes")).rejects.toThrow();
+  await t.time.pass(600_000);
+  expect(t.see()).toMatchObject({ at: "away", server: { id: A }, open: { server: { id: A } } });
+  await t.connection.act({ do: "choose" });
+  await t.time.pass(60_000);
+  expect(t.see().at).toBe("choosing");
+  await t.connection.act({ do: "connect", server: B });
+  // It is asked about as a server nobody has a key for, and A is still the one that is open.
+  expect(t.see()).toMatchObject({ at: "key", server: { id: B, name: "Studio", address: "basil.lan" }, open: { server: { id: A } } });
+  expect(t.see().answeredAt).toBeUndefined();
+  expect(t.net.sentTo("key-a")).toEqual([A]);
+  await t.connection.act({ do: "key", server: B, key: "key-b" });
+  expect(t.see().open!.server.id).toBe(B);
+  expect(t.net.sentTo("key-b")).toEqual([B]);
+});
+
+test("a server known by two addresses is opened by the one there is a key for", async () => {
+  const s = searchable();
+  const number = "http://192.168.1.42:4400";
+  s.servers = [found(A, "studio", number)];
+  const t = setUp({ search: s.search, keys: { [number]: "key-a" } });
+  t.net.at.set(A, server(["key-a"]));
+  t.net.at.set(number, server(["key-a"]));
+  t.connection.start();
+  await settle();
+  expect(t.see().found).toHaveLength(1);
+  await t.connection.act({ do: "connect", server: A });
+  expect(t.see()).toMatchObject({ at: "in", open: { server: { id: number, name: "studio" } } });
+  expect(t.net.sentTo("key-a")).toEqual([number]);
+});
+
+test("a server that isn't in the list can't be pressed", async () => {
+  const s = searchable();
+  const t = setUp({ search: s.search });
+  t.net.at.set(B, server());
+  t.connection.start();
+  await settle();
+  await t.connection.act({ do: "connect", server: B });
+  expect(t.see()).toMatchObject({ at: "choosing", trying: false });
+  expect(t.net.asked).toEqual([]);
+});
+
+test("plain http outside the network isn't listed, except where the person already was", async () => {
+  const s = searchable();
+  const out = "http://notes.example.com:4400";
+  const other = "http://other.example.com:4400";
+  s.servers = [found(out, "ours"), found(other, "theirs"), found("https://safe.example.com", "safe")];
+  const t = setUp({ last: last(out), search: s.search });
+  t.connection.start();
+  await settle();
+  expect(t.see().at).toBe("away");
+  await t.connection.act({ do: "choose" });
+  await settle();
+  expect(t.see().found.map((f) => f.id)).toEqual([out, "https://safe.example.com"]);
 });
