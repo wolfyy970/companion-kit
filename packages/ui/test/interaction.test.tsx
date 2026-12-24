@@ -4,8 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 /**
- * DOM interaction tests for the stateful pieces: AppShell keyboard shortcuts
- * and the mobile drawer, CommandPalette keyboard navigation, ConfirmDialog
+ * DOM interaction tests for the stateful pieces: AppShell's keys, links and
+ * drawer, CommandPalette keyboard navigation, ConfirmDialog
  * typing guard, InlineConfirm two-tap timer, and ConversationBoard adapter flow.
  */
 
@@ -72,12 +72,11 @@ g.IS_REACT_ACT_ENVIRONMENT = true;
 const React = await import("react");
 const { createRoot: mount } = await import("react-dom/client");
 const { AppShell } = await import("../src/shell/AppShell.js");
-const { PreviewHarness } = await import("../src/preview/PreviewHarness.js");
+const { SettingsShell } = await import("../src/shell/SettingsShell.js");
 const { CommandPalette, rankCommands } = await import("../src/command/CommandPalette.js");
 const { ConfirmDialog } = await import("../src/confirm/ConfirmDialog.js");
 const { InlineConfirm } = await import("../src/confirm/InlineConfirm.js");
 const { ConversationBoard } = await import("../src/conversation/ConversationBoard.js");
-const { Icon } = await import("../src/primitives/Icon.js");
 const { DashboardSquare01Icon } = await import("@hugeicons/core-free-icons");
 const { Dialog } = await import("../src/primitives/Dialog.js");
 const { AccessRequests, ProjectKeys } = await import("../src/access/index.js");
@@ -103,101 +102,122 @@ function key(target: EventTarget, k: string, init: Record<string, unknown> = {})
 }
 
 describe("AppShell in the DOM", () => {
-  it("toggles the rail with Cmd+\\ and selects nav items with Cmd+1..9", () => {
-    const selected: string[] = [];
+  /** The shell with what was done written down. It starts `width` wide. */
+  function open(overrides: Record<string, unknown> = {}, width = 1200) {
+    Object.defineProperty(win.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => width });
+    const did: string[] = [];
+    const props = {
+      brand: { name: "Kit", mark: null },
+      places: [
+        { id: "queue", label: "Queue", icon: DashboardSquare01Icon, href: "/queue", waiting: { count: 3, todo: "review", leadsTo: { href: "/review", onSelect: () => did.push("review") } } },
+        { id: "fleet", label: "Fleet", icon: DashboardSquare01Icon },
+        { id: "settings", label: "Settings", icon: DashboardSquare01Icon },
+      ],
+      activeId: "queue",
+      onSelect: (id: string) => did.push(id),
+      onRefresh: () => did.push("refresh"),
+      connection: { state: "live" as const },
+      ...overrides,
+    };
     const { root, container } = render(
-      <AppShell
-        brand={{ name: "Kit", mark: <Icon icon={DashboardSquare01Icon} size={14} /> }}
-        groups={[
-          { id: "views", heading: "Views", collapsible: true, count: 2, items: [
-            { id: "overview", label: "Overview", icon: <Icon icon={DashboardSquare01Icon} />, shortcutIndex: 1 },
-            { id: "servers", label: "Servers", icon: <Icon icon={DashboardSquare01Icon} />, shortcutIndex: 2 },
-          ] },
-        ]}
-        activeId="overview"
-        onSelect={(id) => selected.push(id)}
-        connection={{ state: "live", serverLabel: "srv", onOpenSettings: () => undefined }}
-      >
+      <AppShell {...props}>
         <p>Body</p>
       </AppShell>,
     );
-    const shell = container.querySelector(".ck-shell") as HTMLElement;
-    expect(shell.getAttribute("data-collapsed")).toBeNull();
-    key(win, "\\", { metaKey: true });
-    expect(shell.getAttribute("data-collapsed")).toBe("true");
-    key(win, "\\", { metaKey: true });
-    expect(shell.getAttribute("data-collapsed")).toBeNull();
-    key(win, "2", { metaKey: true, code: "Digit2" });
-    expect(selected).toEqual(["servers"]);
-    act(() => root.unmount());
+    const all = (selector: string) => [...win.document.querySelectorAll(selector)] as unknown as HTMLElement[];
+    const named = (name: string) => all("a,button").find((e) => (e.getAttribute("aria-label") ?? e.textContent) === name)!;
+    return { did, container, all, named, close: () => act(() => root.unmount()) };
+  }
+
+  it("goes to the places with Cmd+1 to 9 in their order, to Settings with Cmd+, and refreshes with Cmd+R", () => {
+    const { did, close } = open();
+    for (const [k, code] of [["2", "Digit2"], ["1", "Digit1"], ["3", "Digit3"], [",", "Comma"], ["r", "KeyR"]] as const) key(win, k, { metaKey: true, code });
+    // There are two places, so Cmd+3 does nothing.
+    expect(did).toEqual(["fleet", "queue", "settings", "refresh"]);
+    close();
   });
 
-  it("forceMobile switches to the top bar + drawer without a matchMedia hit", () => {
-    const { root, container } = render(
-      <AppShell
-        brand={{ name: "Kit", mark: null }}
-        groups={[{ id: "views", heading: "Views", items: [{ id: "overview", label: "Overview", icon: null }] }]}
-        activeId="overview"
-        onSelect={() => undefined}
-        connection={{ state: "live", serverLabel: "srv", onOpenSettings: () => undefined }}
-        forceMobile
-      >
-        <p>Body</p>
-      </AppShell>,
-    );
-    expect(container.querySelector(".ck-shell")?.getAttribute("data-mobile")).toBe("true");
-    expect(container.querySelector(".ck-topbar")).toBeTruthy();
-    expect(container.querySelector(".ck-rail")).toBeNull();
-    // The top bar menu button opens the slide-over drawer.
-    const menu = container.querySelector(".ck-topbar button") as HTMLButtonElement;
-    act(() => menu.click());
-    expect(container.querySelector(".ck-drawer")).toBeTruthy();
-    expect(container.querySelector(".ck-drawer #ck-rail") ?? container.querySelector(".ck-drawer .ck-rail")).toBeTruthy();
-    // Esc closes the drawer.
+  it("collapses with Cmd+\\ and stays so in the next shell an app puts up", () => {
+    const first = open({ connection: { state: "live", readOnly: true } });
+    expect(first.named("Collapse the sidebar")).toBeTruthy();
+    key(win, "\\", { metaKey: true });
+    first.close();
+    const next = open({ connection: { state: "live", readOnly: true } });
+    expect(next.named("Expand the sidebar")).toBeTruthy();
+    // The foot has no room for words then, so they are said beside the page.
+    expect(next.container.querySelector(".ck-shell__main")!.textContent).toContain("Read only");
+    act(() => next.named("Expand the sidebar").click());
+    expect(next.container.querySelector(".ck-shell__main")!.textContent).not.toContain("Read only");
+    next.close();
+  });
+
+  it("takes a plain press itself and leaves one with Cmd to the browser", () => {
+    const { did, named, close } = open();
+    act(() => named("Fleet").click());
+    const link = named("Fleet");
+    const withCmd = new win.MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true });
+    act(() => void link.dispatchEvent(withCmd as unknown as Event));
+    expect(did).toEqual(["fleet"]);
+    expect(withCmd.defaultPrevented).toBe(false);
+    close();
+  });
+
+  it("has a number that leads somewhere as a link of its own, right after its place", () => {
+    const { did, all, named, close } = open();
+    const number = named("3 to review, Queue");
+    expect(number.getAttribute("href")).toBe("/review");
+    const links = all("a");
+    expect(links.indexOf(number)).toBe(links.findIndex((a) => a.getAttribute("href") === "/queue") + 1);
+    act(() => number.click());
+    expect(did).toEqual(["review"]);
+    close();
+  });
+
+  it("finds places, what waits, Settings and the app's commands with Cmd+K, with their keys", async () => {
+    const { did, all, close } = open({ commands: [{ id: "add", group: "Create", label: "Add a project", onSelect: () => did.push("add") }] });
+    key(win, "k", { metaKey: true });
+    const options = all('[role="option"]');
+    const said = options.map((o) => o.textContent ?? "");
+    for (const part of ["Queue", "3 to review", "Fleet", "Settings", "Add a project", "Refresh"]) expect(said.some((t) => t.includes(part))).toBe(true);
+    expect(said.find((t) => t.startsWith("Fleet"))).toMatch(/(Cmd|Ctrl)\+2/);
+    await act(async () => options.find((o) => o.textContent?.startsWith("3 to review"))!.click());
+    expect(did).toEqual(["review"]);
+    expect(all('[role="option"]')).toHaveLength(0);
+    close();
+  });
+
+  it("becomes a drawer when the shell itself is narrow, and gives the focus back", () => {
+    const { did, all, named, close } = open({}, 375);
+    expect(named("Fleet")).toBeUndefined();
+    act(() => named("Open navigation").click());
+    expect(all('[role="dialog"]')).toHaveLength(1);
     key(win, "Escape");
-    expect(container.querySelector(".ck-drawer")).toBeNull();
-    act(() => root.unmount());
+    expect(all('[role="dialog"]')).toHaveLength(0);
+    expect(win.document.activeElement as unknown as HTMLElement).toBe(named("Open navigation"));
+    act(() => named("Open navigation").click());
+    act(() => named("Fleet").click());
+    expect(did).toEqual(["fleet"]);
+    expect(all('[role="dialog"]')).toHaveLength(0);
+    close();
   });
 
   it("closes the inspector on Esc", () => {
-    let closed = 0;
-    const { root } = render(
-      <AppShell
-        brand={{ name: "Kit", mark: null }}
-        groups={[]}
-        activeId="x"
-        onSelect={() => undefined}
-        connection={{ state: "live", serverLabel: "srv", onOpenSettings: () => undefined }}
-        inspector={<aside className="ck-inspector">Inspector</aside>}
-        inspectorOpen
-        onCloseInspector={() => closed++}
-      >
-        <p>Body</p>
-      </AppShell>,
-    );
+    const { did, close } = open({ inspector: <aside>Inspector</aside>, inspectorOpen: true, onCloseInspector: () => did.push("closed") });
     key(win, "Escape");
-    expect(closed).toBe(1);
+    expect(did).toEqual(["closed"]);
+    close();
   });
 });
 
-describe("PreviewHarness viewport toggle in the DOM", () => {
-  it("toggling the 375px viewport flips AppShell into mobile top bar + drawer mode", async () => {
-    const { root, container } = render(<PreviewHarness scenario="populated" />);
-    await act(async () => new Promise((r) => setTimeout(r, 20)));
-    const shell = () => win.document.querySelector(".ck-shell") as HTMLElement | null;
-    expect(shell()?.getAttribute("data-mobile")).toBeNull();
-    expect(win.document.querySelector(".ck-topbar")).toBeNull();
-    const phone = [...win.document.querySelectorAll(".ck-preview__seg button")].find((b) => b.textContent === "375") as HTMLButtonElement;
-    expect(phone).toBeTruthy();
-    act(() => phone.click());
-    expect(win.document.querySelector(".ck-preview")?.getAttribute("data-viewport")).toBe("phone");
-    expect(shell()?.getAttribute("data-mobile")).toBe("true");
-    expect(win.document.querySelector(".ck-topbar")).toBeTruthy();
-    // Back to the desktop viewport restores the rail.
-    const desktop = [...win.document.querySelectorAll(".ck-preview__seg button")].find((b) => b.textContent === "1360") as HTMLButtonElement;
-    act(() => desktop.click());
-    expect(shell()?.getAttribute("data-mobile")).toBeNull();
-    expect(win.document.querySelector(".ck-topbar")).toBeNull();
+describe("SettingsShell in the DOM", () => {
+  it("signs out only after it was asked", async () => {
+    let out = 0;
+    const { root } = render(<SettingsShell connection={{ state: "live" }} account={{ onSignOut: () => out++ }} colorScheme="dark" onColorSchemeChange={() => undefined} />);
+    const press = () => (win.document.querySelector('[data-agent-confirm="settings-sign-out"]') as unknown as HTMLButtonElement).click();
+    act(() => ([...win.document.querySelectorAll("button")].find((b) => b.textContent === "Sign out") as unknown as HTMLButtonElement).click());
+    expect(out).toBe(0);
+    await act(async () => press());
+    expect(out).toBe(1);
     act(() => root.unmount());
   });
 });
@@ -450,43 +470,6 @@ describe("Dialog in the DOM", () => {
     act(() => (container.querySelector(".ck-dialog-backdrop") as HTMLElement).click());
     expect(changes).toEqual([]);
     expect(container.querySelector('[aria-label="Close"]')).toBeNull();
-    act(() => root.unmount());
-  });
-});
-
-describe("AppShell href navigation in the DOM", () => {
-  it("calls onSelect for a plain left click on a real href and ignores modified clicks", () => {
-    const selected: string[] = [];
-    const { root, container } = render(
-      <AppShell
-        brand={{ name: "Kit", mark: null }}
-        groups={[{ id: "views", heading: "Views", items: [{ id: "overview", label: "Overview", icon: null, href: "/overview", testId: "nav-overview" }] }]}
-        activeId="overview"
-        onSelect={(id: string) => selected.push(id)}
-        connection={{ state: "live", serverLabel: "srv", onOpenSettings: () => undefined }}
-      >
-        <p>Body</p>
-      </AppShell>,
-    );
-    const link = container.querySelector('[data-testid="nav-overview"]') as HTMLAnchorElement;
-    expect(link.getAttribute("href")).toBe("/overview");
-    act(() => link.click());
-    expect(selected).toEqual(["overview"]);
-    act(() => {
-      link.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }) as unknown as Event);
-    });
-    expect(selected).toEqual(["overview"]);
-    act(() => root.unmount());
-  });
-});
-
-describe("PreviewHarness overlayOnly in the DOM", () => {
-  it("renders no shell chrome when overlayOnly is set", () => {
-    const { root, container } = render(<PreviewHarness scenario="populated" overlayOnly />);
-    expect(container.querySelector(".ck-preview__overlay")).toBeTruthy();
-    expect(container.querySelector(".ck-shell")).toBeNull();
-    expect(container.querySelector(".ck-rail")).toBeNull();
-    expect(container.querySelector(".ck-preview__bar")).toBeTruthy();
     act(() => root.unmount());
   });
 });

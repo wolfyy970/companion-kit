@@ -1,4 +1,4 @@
-export { CommandPalette, fuzzyScore, groupCommands, rankCommands, type CommandItem, type CommandPaletteProps, type RankedCommandItem } from "./CommandPalette.js";
+export type { CommandItem } from "./CommandPalette.js";
 export {
   SHORTCUTS,
   SHORTCUT_BY_ID,

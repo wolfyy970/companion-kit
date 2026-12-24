@@ -58,7 +58,7 @@ jobs:
             import * as disc from "./packages/desktop/dist/discovery/index.js";
             import * as host from "./packages/desktop/dist/host/index.js";
             import * as lint from "./packages/lint/dist/index.js";
-            if (!ui.AppShell || !ui.CommandPalette) throw new Error("Missing @companion/ui exports");
+            if (!ui.AppShell || !ui.SettingsShell) throw new Error("Missing @companion/ui exports");
             if (!conv.TopicBoard || !conv.TopicPage) throw new Error("Missing @companion/ui/conversation exports");
             if (!prev.PreviewHarness) throw new Error("Missing @companion/ui/preview exports");
             if (!disc.discoverServers) throw new Error("Missing @companion/desktop/discovery exports");

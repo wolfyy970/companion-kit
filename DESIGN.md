@@ -80,7 +80,16 @@ Companion Kit defines a Calm Dark Graphite Monochrome system with a single Signa
 
 ## Layout & Chrome
 
-- Left rail: `220px` fixed collapsible rail (`Cmd+\`), scrollable vertically so the bottom `Settings` row never clips.
-- Desktop titlebar: `40px` hidden-inset drag strip (`trafficLightOffset: { x: 10, y: 10 }`).
-- Mobile breakpoint (`<= 680px`): top bar with slide-over navigation drawer.
+One frame for every app. An app hands over facts and the kit decides how they look, so there is no slot in it for an app's own layout. `packages/ui/src/shell/types.ts` has every fact. `MOVING.md` says what each app has to change.
+
+- Sidebar: `220px`, or `56px` collapsed (`Cmd+\`). At the top always the app's name, and under it what is open, if there can be more than one. Then three to five places in one flat list. The foot stays in view, with the connection and Settings, once.
+- A number beside a place is something that waits for the owner, and says what to do: "3 to review". Totals stand on the page. If those things have a place of their own, the number is a link of its own after the row's. Collapsed, it belongs to the row, and `Cmd+K` still leads there.
+- Number keys (`Cmd+1` to `9`, in the order of the places) are shown in the search and not in the sidebar.
+- Connection: a dot and the server's name while it is live. Otherwise the state in words, with a glyph of its own shape. "Read only" stands under it. Collapsed or narrow, where the foot has no room for words, they stand above the page.
+- A bar across the top only when something is wrong and there is something to do about it, or another server is offered. While the app tries again by itself, only the foot says so.
+- Times are for people: "just now", "2 min ago", "09:41", with the exact one on hover. `When` in `packages/ui/src/time.tsx` writes all of them.
+- Settings: server, the app's own section if it has one, keys, agent, appearance, desktop. The rows for the server, signing out and light or dark are the kit's.
+- Mac window: a `40px` lane at the top moves it (`trafficLightOffset: { x: 10, y: 10 }`). The strip with Search and Refresh lies in the same `40px`. The shell fills the window by itself.
+- On a website the shell is as large as its place on the page. At `680px` of its own width, not the window's, the sidebar becomes a top bar with a drawer. While the page scrolls, the sidebar stays in view.
 - Right inspector drawer: `380px` collapsible detail pane (`Esc` to close).
+- Text in badges and key boxes is centered on its capitals (`text-box`), because fonts differ in the room they leave around a line.

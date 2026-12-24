@@ -249,58 +249,22 @@ describe("tokens-tailwind.css adapter", () => {
   });
 });
 
-describe("shell.css desktop-chrome border-box heights", () => {
-  // Regression for the v0.1.2 titlebar squash: .ck-shell * is border-box, so a fixed
-  // height plus padding-top: var(--titlebar-height) eats the content box. The topstrip
-  // collapsed to 0px of content (Search and Refresh gone) and the rail brand to 8px.
-  it("grows the rail brand and topstrip by the titlebar height instead of squashing them", () => {
-    const brand = block(shellCss, ".ck-shell[data-desktop-chrome] .ck-rail__brand");
-    const topstrip = block(shellCss, ".ck-shell[data-desktop-chrome] .ck-topstrip");
-
-    expect(varValue(brand, "padding-top")).toBe("var(--titlebar-height)");
-    expect(declaration(brand, "height")).toBe("calc(48px + var(--titlebar-height))");
-    expect(varValue(topstrip, "padding-top")).toBe("var(--titlebar-height)");
-    expect(declaration(topstrip, "height")).toBe("calc(40px + var(--titlebar-height))");
-
-    // The base heights stay untouched for non-desktop-chrome shells.
-    expect(declaration(standaloneBlock(shellCss, ".ck-rail__brand"), "height")).toBe("48px");
-    expect(declaration(standaloneBlock(shellCss, ".ck-topstrip"), "height")).toBe("40px");
+describe("shell.css in a Mac window", () => {
+  it("has a lane that takes the pointer, and a strip above it that passes on all but its buttons", () => {
+    expect(declaration(block(shellCss, ".ck-titlebar__drag"), "pointer-events")).toBe("auto");
+    expect(declaration(block(shellCss, ".ck-titlebar__drag"), "app-region")).toBe("drag");
+    expect(declaration(block(shellCss, ".ck-shell[data-desktop-chrome] .ck-topstrip"), "pointer-events")).toBe("none");
+    expect(declaration(block(shellCss, ".ck-shell[data-desktop-chrome] .ck-topstrip > button"), "pointer-events")).toBe("auto");
+    const layer = (selector: string) => Number(declaration(standaloneBlock(shellCss, selector), "z-index"));
+    expect(layer(".ck-topstrip")).toBeGreaterThan(layer(".ck-titlebar"));
   });
 
-  it("does not let a later rule re-pin the desktop-chrome heights to a fixed value", () => {
-    // Every desktop-chrome rule that sets a height must be one of the two calc() rules
-    // above, so no later selector can undo the titlebar allowance.
-    const bare = shellCss.replace(/\/\*[\s\S]*?\*\//g, "");
-    const rules = bare.match(/[^{}]+\{[^{}]*\}/g) ?? [];
-    for (const rule of rules) {
-      if (!rule.includes("[data-desktop-chrome]")) continue;
-      if (!/(^|[{;\s])height\s*:/.test(rule)) continue;
-      expect(rule).toMatch(/height\s*:\s*calc\((48|40)px \+ var\(--titlebar-height\)\)/);
-    }
+  it("fills the window by itself, whatever height the page around it has", () => {
+    expect(declaration(block(shellCss, ".ck-shell[data-desktop-chrome]"), "position")).toBe("fixed");
   });
 });
 
-describe("shell.css desktop titlebar and settings overrides", () => {
-  it("keeps the titlebar transparent with a hit-testable, electrobun-tagged drag lane", () => {
-    const titlebar = block(shellCss, ".ck-titlebar");
-    expect(declaration(titlebar, "background")).toBe("transparent");
-    expect(declaration(titlebar, "pointer-events")).toBe("none");
-
-    const drag = block(shellCss, ".ck-titlebar__drag");
-    expect(declaration(drag, "pointer-events")).toBe("auto");
-    expect(declaration(drag, "-webkit-app-region")).toBe("drag");
-    expect(declaration(drag, "app-region")).toBe("drag");
-
-    // No later rule may re-paint the titlebar with the rail color (the v0.1.2 seam).
-    const bare = shellCss.replace(/\/\*[\s\S]*?\*\//g, "");
-    const rules = bare.match(/[^{}]+\{[^{}]*\}/g) ?? [];
-    for (const rule of rules) {
-      if (!/\.ck-titlebar\b/.test(rule.split("{")[0] ?? "")) continue;
-      if (!/(^|[{;\s])background(?:-color)?\s*:/.test(rule)) continue;
-      expect(rule).toMatch(/background\s*:\s*transparent/);
-    }
-  });
-
+describe("shell.css settings", () => {
   it("lets the vertical settings nav override the shared .ck-tabs bottom border", () => {
     // .ck-tabs (the horizontal tab bar) is defined later in the sheet and sets
     // border-bottom: 1px. The settings override wins by specificity, not source order:

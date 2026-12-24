@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
-import { PreviewHarness, PREVIEW_SCENARIOS, PREVIEW_VIEWPORTS, previewWidthFor } from "../src/preview/PreviewHarness";
+import { PreviewHarness, PREVIEW_APPS, PREVIEW_SCENARIOS } from "../src/preview/PreviewHarness";
 import { createCompanionColorScheme } from "../src/tokens/color-scheme";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -24,59 +24,31 @@ function walk(dir: string, out: string[] = []): string[] {
 const sourceFiles = walk(src);
 
 describe("PreviewHarness", () => {
-  it("covers the eight deterministic scenarios and three viewports", () => {
-    expect([...PREVIEW_SCENARIOS]).toEqual(["populated", "empty", "loading", "offline", "auth", "error", "conversation", "settings"]);
-    expect(PREVIEW_VIEWPORTS.map((v) => [v.id, v.width])).toEqual([["desktop", 1360], ["compact", 900], ["phone", 375]]);
-    expect(previewWidthFor("phone")).toBe(375);
+  const show = (props: Parameters<typeof PreviewHarness>[0]) => text(renderToStaticMarkup(<PreviewHarness {...props} />));
+
+  it("shows each scenario in the shell, with the state it stands for", () => {
+    for (const state of PREVIEW_SCENARIOS) expect(show({ scenario: state })).toContain("Invitations");
+    expect(show({ scenario: "offline" })).toContain("Offline");
+    expect(show({ scenario: "auth" })).toContain("Access key refused");
+    expect(show({ scenario: "loading" })).toContain("Connecting");
+    expect(show({ scenario: "readonly" })).toContain("Read only");
+    expect(show({ scenario: "settings" })).toContain("Server & Connection");
+    expect(show({ scenario: "conversation" })).toContain("Needs you");
   });
 
-  it("renders each scenario inside the shell with the floating toolbar", () => {
-    for (const state of PREVIEW_SCENARIOS) {
-      const html = renderToStaticMarkup(<PreviewHarness scenario={state} />);
-      expect(html).toContain("ck-preview");
-      expect(html).toContain(`data-scenario="${state}"`);
-      expect(html).toContain("ck-preview__bar");
-      expect(html).toContain('aria-label="Scenario"');
-    }
+  it("shows every example of the family, and a host's own app", () => {
+    for (const app of Object.values(PREVIEW_APPS)) for (const place of app.places) expect(show({ app })).toContain(place.label);
   });
 
-  it("maps honest connection states per scenario", () => {
-    expect(renderToStaticMarkup(<PreviewHarness scenario="offline" />)).toContain('data-state="offline"');
-    expect(renderToStaticMarkup(<PreviewHarness scenario="auth" />)).toContain("Sign in needed");
-    expect(renderToStaticMarkup(<PreviewHarness scenario="loading" />)).toContain('data-state="unknown"');
-    const error = renderToStaticMarkup(<PreviewHarness scenario="error" />);
-    expect(text(error)).toContain("could not read");
-    expect(error).toContain('role="alert"');
+  it("overlayOnly leaves the shell out", () => {
+    expect(show({ overlayOnly: true, renderScenario: () => "Mine" })).not.toContain("Product updates");
+    expect(show({ overlayOnly: true, renderScenario: () => "Mine" })).toContain("Mine");
   });
 
-  it("settings scenario renders the five-section shell; conversation renders the board", () => {
-    const settings = renderToStaticMarkup(<PreviewHarness scenario="settings" />);
-    expect(text(settings)).toContain("Server & Connection");
-    expect(text(settings)).toContain("Desktop & Alerts");
-    const conv = renderToStaticMarkup(<PreviewHarness scenario="conversation" />);
-    expect(text(conv)).toContain("Conversations");
-    expect(text(conv)).toContain("Needs you");
-  });
-
-  it("overlayOnly skips the shell chrome and renders scenario content plus the toolbar", () => {
-    const html = renderToStaticMarkup(<PreviewHarness scenario="populated" overlayOnly />);
-    expect(html).toContain("ck-preview");
-    expect(html).toContain("ck-preview__overlay");
-    expect(html).toContain('data-mode="overlay"');
-    expect(html).not.toContain("ck-shell");
-    expect(html).not.toContain("ck-rail");
-    expect(html).not.toContain("ck-titlebar");
-    expect(html).not.toContain("ck-topbar");
-    expect(html).toContain("ck-preview__bar");
-    expect(text(html)).toContain("Overview");
-    // The default mode still renders the full shell.
-    expect(renderToStaticMarkup(<PreviewHarness scenario="populated" />)).toContain("ck-shell");
-  });
-
-  it("lets the host override scenario content and hide the toolbar", () => {
-    const html = renderToStaticMarkup(<PreviewHarness scenario="empty" hideToolbar renderScenario={() => <p>Custom empty</p>} />);
-    expect(text(html)).toContain("Custom empty");
-    expect(html).not.toContain("ck-preview__bar");
+  it("lets the host put in its own content and hide the toolbar", () => {
+    const html = show({ scenario: "empty", hideToolbar: true, renderScenario: () => "Custom empty" });
+    expect(html).toContain("Custom empty");
+    expect(html).not.toContain("Scenario");
   });
 });
 
@@ -251,7 +223,7 @@ describe("transport and hygiene boundary", () => {
         const size = /(?:^|;|\s)(width|height):\s*[678]px/.exec(rule.body);
         const prev = all[i - 1];
         const prevSize = prev && /(::before|::after)/.test(prev.selector) ? /(?:^|;|\s)(width|height):\s*[678]px/.exec(prev.body) : null;
-        const isDot = /(\.ck-dot|\.ck-banner__dot|\.conv-mark|\.conv-status__mark)|(::before|::after)/.test(rule.selector);
+        const isDot = /(\.ck-dot|\.conv-mark|\.conv-status__mark)|(::before|::after)/.test(rule.selector);
         if (!(isDot || size || prevSize)) throw new Error(`status background outside a 6-8px dot: ${file} :: ${rule.selector} => ${bg[1]}`);
       });
     }

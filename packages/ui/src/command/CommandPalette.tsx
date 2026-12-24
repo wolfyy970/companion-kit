@@ -7,13 +7,13 @@ import { formatShortcut } from "./shortcuts.js";
 
 export interface CommandItem {
   id: string;
-  /** e.g. "Views", "Search", "Server", "Appearance" */
+  /** e.g. "Go to", "Projects", "Create" */
   group: string;
   label: string;
-  /** Mono metadata on the right. */
+  /** A few words on the right. */
   detail?: string;
   keywords?: string[];
-  /** e.g. "Cmd+1" */
+  /** "Meta+1", shown as Cmd+1 on a Mac and Ctrl+1 elsewhere. */
   shortcut?: string;
   icon?: ReactNode;
   onSelect: () => void;
@@ -89,8 +89,6 @@ export function groupCommands(items: ReadonlyArray<RankedCommandItem>): Array<{ 
   }
   return out;
 }
-
-const KEY_HINT = (label: string) => (label.includes("Cmd") || label.includes("Ctrl") ? label : formatShortcut(label, "mac"));
 
 /**
  * The native Cmd+K palette. Grouped fuzzy search over `items`, arrow keys move
@@ -216,8 +214,8 @@ export function CommandPalette({ open, onOpenChange, placeholder = "Type a comma
                     >
                       {item.icon ? <span className="ck-palette__icon">{item.icon}</span> : null}
                       <span className="ck-palette__label">{item.label}</span>
-                      {item.detail ? <span className="ck-palette__detail ck-mono">{item.detail}</span> : null}
-                      {item.shortcut ? <kbd className="ck-kbd">{KEY_HINT(item.shortcut)}</kbd> : null}
+                      {item.detail ? <span className="ck-palette__detail">{item.detail}</span> : null}
+                      {item.shortcut ? <kbd className="ck-kbd">{formatShortcut(item.shortcut)}</kbd> : null}
                     </div>
                   );
                 })}

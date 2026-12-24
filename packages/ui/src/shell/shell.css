@@ -9,13 +9,22 @@
   position: relative;
   width: 100%;
   height: 100%;
-  min-height: 0;
   background: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.45;
   overflow: hidden;
+  /* Not a scroll container, so that on a website whose page scrolls the sidebar can stay in view. */
+  overflow: clip;
+}
+
+/* In a Mac app's window the shell is the window, whatever height the page around it has. */
+.ck-shell[data-desktop-chrome] {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
 }
 
 .ck-shell *,
@@ -54,70 +63,43 @@
   vertical-align: middle;
 }
 
-/* ---------- desktop titlebar (hiddenInset drag strip) ----------
- * The strip itself is transparent so the rail background, the 1px rail hairline
- * and the canvas run unbroken to y=0.
- *  - .ck-titlebar stays pointer-events: none so it never steals clicks from the
- *    rail collapse button, the rail brand row or the top-right header actions
- *    that sit under it.
- *  - .ck-titlebar__drag re-enables pointer-events: auto because Electrobun 2's
- *    preload drag handler is a document mousedown listener: a strip that passes
- *    events through (pointer-events: none) is never draggable.
- *  - AppShell adds the `electrobun-webkit-app-region-drag` class to the drag lane,
- *    which the preload matches by class in addition to the computed app-region.
+/* ---------- the Mac window's top strip ----------
+ * It lies over the sidebar and the page and is transparent, so both run up to the top edge.
+ * Electrobun moves the window on a mousedown whose target is inside the class
+ * `electrobun-webkit-app-region-drag`, so the lane has to take the pointer. The strip with
+ * Search and Refresh lies above it and passes everything but its buttons through.
  */
 .ck-titlebar {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  inset: 0 0 auto;
   height: var(--titlebar-height);
   z-index: 20;
-  background: transparent;
   pointer-events: none;
 }
 
 .ck-titlebar__drag {
-  width: 100%;
   height: 100%;
   pointer-events: auto;
   -webkit-app-region: drag;
   app-region: drag;
 }
 
-/*
- * Desktop chrome reserves the titlebar strip by padding the top of the rail brand
- * and the topstrip.
- * Box sizing is border-box, so the height has to absorb that padding. A fixed 40px
- * topstrip with 40px of padding leaves 0px for its controls and squashes Search and
- * Refresh, and a fixed 48px brand leaves 8px for the mark and the brand name.
- */
-.ck-shell[data-desktop-chrome] .ck-rail__brand {
-  padding-top: var(--titlebar-height);
-  height: calc(48px + var(--titlebar-height));
-}
-
-.ck-shell[data-desktop-chrome] .ck-topstrip {
-  padding-top: var(--titlebar-height);
-  height: calc(40px + var(--titlebar-height));
-}
-
-/* ---------- rail ---------- */
+/* ---------- sidebar ---------- */
 .ck-rail {
   flex: none;
+  position: sticky;
+  top: 0;
   display: flex;
   flex-direction: column;
   width: var(--rail-width);
-  min-width: var(--rail-width);
-  height: 100%;
+  max-height: 100dvh;
   background: var(--color-rail);
   border-right: 1px solid var(--color-hairline);
-  transition: width 160ms ease, min-width 160ms ease;
+  transition: width 160ms ease;
 }
 
 .ck-rail[data-collapsed] {
   width: 56px;
-  min-width: 56px;
 }
 
 .ck-rail__brand {
@@ -125,8 +107,13 @@
   display: flex;
   align-items: center;
   gap: var(--space-sm);
-  height: 48px;
-  padding: 0 var(--space-sm) 0 var(--space-md);
+  height: 52px;
+  padding: 0 var(--space-md);
+}
+
+.ck-shell[data-desktop-chrome] .ck-rail__brand {
+  height: calc(52px + var(--titlebar-height));
+  padding-top: var(--titlebar-height);
 }
 
 .ck-rail__mark {
@@ -135,120 +122,80 @@
   width: 24px;
   height: 24px;
   flex: none;
+  overflow: hidden;
   border-radius: var(--radius-md);
   background: var(--color-well);
   color: var(--color-ink);
 }
 
-.ck-rail__brand-name {
+.ck-rail__brand-text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.ck-rail__brand-name,
+.ck-rail__brand-open,
+.ck-rail__label,
+.ck-rail__connection-text > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ck-rail__brand-name {
   font-size: 14px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
-.ck-rail[data-collapsed] .ck-rail__brand-name,
-.ck-rail[data-collapsed] .ck-rail__label,
-.ck-rail[data-collapsed] .ck-rail__heading,
-.ck-rail[data-collapsed] .ck-rail__count,
-.ck-rail[data-collapsed] .ck-rail__badge,
-.ck-rail[data-collapsed] .ck-rail__shortcut,
-.ck-rail[data-collapsed] .ck-rail__connection-text {
-  display: none;
+.ck-rail__brand-open {
+  color: var(--color-muted);
+  font-size: 11.5px;
 }
 
-.ck-rail__collapse {
-  transform: rotate(0deg);
-}
-
-.ck-rail[data-collapsed] .ck-rail__collapse {
-  transform: rotate(180deg);
-}
-
-.ck-rail__scroll {
+.ck-rail__places {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: var(--space-xs) var(--space-sm) var(--space-md);
+  overflow: hidden auto;
+  list-style: none;
+  margin: 0;
+  padding: var(--space-sm);
   scrollbar-width: thin;
   scrollbar-color: var(--color-hairline) transparent;
 }
 
-.ck-rail__nav {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-md);
+.ck-rail__places > li + li {
+  margin-top: 2px;
 }
 
-.ck-rail__group-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: 0 var(--space-xs) var(--space-xs);
+.ck-rail__row {
+  position: relative;
 }
 
-.ck-rail__heading {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs);
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-faint);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  text-align: left;
-}
-
-.ck-rail__heading--button {
-  cursor: pointer;
-}
-
-.ck-rail__count {
-  color: var(--color-faint);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.ck-rail__items {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.ck-rail__item {
+.ck-rail__item,
+.ck-rail__connection {
   position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-sm);
-  height: 32px;
-  padding: 0 var(--space-sm) 0 var(--space-md);
+  width: 100%;
+  min-height: 32px;
+  padding: 0 var(--space-xs) 0 var(--space-md);
+  border: 0;
   border-radius: var(--radius-md);
+  background: none;
   color: var(--color-muted);
+  font: 500 13px/1.3 var(--font-sans);
+  text-align: left;
   text-decoration: none;
-  font-size: 13px;
-  font-weight: 500;
+  cursor: pointer;
 }
 
-.ck-rail[data-collapsed] .ck-rail__item {
-  justify-content: center;
-  padding: 0;
-}
-
-.ck-rail__item:hover {
+.ck-rail__item:hover,
+.ck-rail__connection:hover {
   background: var(--color-well);
   color: var(--color-ink);
 }
@@ -258,127 +205,117 @@
   color: var(--color-ink);
 }
 
-.ck-rail__marker {
+.ck-rail__item[data-active]::before {
+  content: "";
   position: absolute;
   left: 0;
-  top: 8px;
+  top: calc(50% - 8px);
   width: 3px;
   height: 16px;
   border-radius: var(--radius-full);
   background: var(--color-accent);
 }
 
-.ck-rail__icon {
-  display: inline-grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
+.ck-rail .ck-icon {
   flex: none;
-  color: currentColor;
 }
 
 .ck-rail__label {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* Room for what reaches below the line. */
+  padding-block: 5px;
+}
+
+/* What waits for the owner. The color rides on `color`, so no status token is ever a fill. */
+.ck-rail__waiting {
+  flex: none;
+  align-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-well);
+  color: var(--color-ink);
+  font: 600 11px/20px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  text-decoration: none;
   white-space: nowrap;
 }
 
-.ck-rail__badge {
-  display: inline-grid;
-  place-items: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--radius-full);
-  background: var(--color-well);
-  color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.ck-rail__badge[data-tone="warn"],
-.ck-rail__badge[data-tone="danger"] {
-  color: var(--color-ink);
-}
-
-/* The status color rides on `color` (a surgical glyph use) and the 6px dot fills
-   with currentColor, so no status token is ever a background fill. */
-.ck-rail__badge[data-tone="warn"]::before,
-.ck-rail__badge[data-tone="danger"]::before {
+.ck-rail__waiting::before {
   content: "";
+  display: inline-block;
   width: 6px;
   height: 6px;
-  margin-right: 4px;
-  border-radius: 50%;
+  margin-right: 5px;
+  border-radius: var(--radius-full);
   color: var(--color-status-warn);
   background: currentColor;
+  vertical-align: 1px;
 }
 
-.ck-rail__badge[data-tone="danger"]::before {
+.ck-rail__waiting[data-urgent]::before {
   color: var(--color-status-danger);
 }
 
-.ck-rail__badge[data-tone="warn"],
-.ck-rail__badge[data-tone="danger"] {
-  display: inline-flex;
-  align-items: center;
+/* One that leads somewhere lies on the row, and shows that it can be pressed. */
+.ck-rail__row > .ck-rail__waiting {
+  position: absolute;
+  right: var(--space-xs);
+  top: calc(50% - 12px);
+  height: 24px;
+  border: 1px solid var(--color-hairline);
+  line-height: 22px;
 }
 
-.ck-rail__shortcut {
-  color: var(--color-faint);
+.ck-rail__row > .ck-rail__waiting:hover {
+  background: var(--color-surface);
+  border-color: var(--color-muted);
 }
 
-.ck-rail__footer {
+.ck-rail__item:has(+ .ck-rail__waiting) {
+  padding-right: 56px;
+}
+
+.ck-rail__foot {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: var(--space-sm);
   border-top: 1px solid var(--color-hairline);
-  background: var(--color-rail);
 }
 
-.ck-rail__connection,
-.ck-rail__settings {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  width: 100%;
-  min-height: 32px;
-  padding: 0 var(--space-sm);
-  border: 0;
-  border-radius: var(--radius-md);
-  background: none;
-  color: var(--color-muted);
-  font-family: var(--font-sans);
+.ck-rail__connection {
+  padding-block: 6px;
   font-size: 12px;
-  text-align: left;
-  cursor: pointer;
 }
 
-.ck-rail__connection:hover,
-.ck-rail__settings:hover {
-  background: var(--color-well);
-  color: var(--color-ink);
+/* The dot stands under the middle of the icons. */
+.ck-rail__connection .ck-dot {
+  margin: 0 5px;
 }
 
-.ck-rail__settings[data-active] {
-  background: var(--color-surface);
+.ck-rail__connection:not([data-state="live"]) .ck-icon {
+  margin: 0 1px;
+  color: var(--color-status-warn);
 }
 
-.ck-rail__settings[data-active] .ck-rail__label {
-  color: var(--color-ink);
+.ck-rail__connection:is([data-state="offline"], [data-state="unauthorized"]) .ck-icon {
+  color: var(--color-status-danger);
+}
+
+.ck-rail__connection[data-state="unknown"] .ck-icon {
+  color: inherit;
 }
 
 .ck-rail__connection-text {
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  line-height: 1.25;
+  font-weight: 400;
 }
 
 .ck-rail__connection-state {
@@ -386,63 +323,100 @@
   font-weight: 500;
 }
 
-.ck-rail__connection-server {
+/* ---------- sidebar, collapsed ---------- */
+.ck-rail[data-collapsed] :is(.ck-rail__brand-text, .ck-rail__label, .ck-rail__connection-text) {
+  /* Out of sight and still read out. */
+  position: absolute;
+  width: 1px;
+  height: 1px;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  clip-path: inset(50%);
 }
 
-.ck-rail__settings .ck-rail__label {
-  flex: 1;
-  color: var(--color-muted);
-}
-
-.ck-rail[data-collapsed] .ck-rail__connection,
-.ck-rail[data-collapsed] .ck-rail__settings {
+.ck-rail[data-collapsed] .ck-rail__brand {
   justify-content: center;
+}
+
+.ck-rail[data-collapsed] :is(.ck-rail__item, .ck-rail__connection) {
+  justify-content: center;
+  padding: 0;
+}
+
+.ck-rail[data-collapsed] .ck-rail__waiting {
+  position: absolute;
+  top: 1px;
+  left: 50%;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  outline: 2px solid var(--color-rail);
+  font-size: 9.5px;
+  line-height: 15px;
+}
+
+.ck-rail[data-collapsed] .ck-rail__waiting::before {
+  width: 5px;
+  height: 5px;
+  margin-right: 3px;
 }
 
 /* ---------- main column ---------- */
 .ck-shell__main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  min-height: 0;
 }
 
 .ck-topstrip {
   flex: none;
+  position: relative;
+  z-index: 21;
   display: flex;
   align-items: center;
   gap: var(--space-sm);
   height: 40px;
   padding: 0 var(--space-md);
-  border-bottom: 1px solid var(--color-hairline);
-  background: var(--color-canvas);
 }
 
 .ck-topstrip__spacer {
   flex: 1;
 }
 
-.ck-topstrip__search {
-  gap: var(--space-sm);
-  color: var(--color-muted);
+.ck-shell[data-desktop-chrome] .ck-topstrip {
+  pointer-events: none;
 }
 
-.ck-shell__banner {
+.ck-shell[data-desktop-chrome] .ck-topstrip > button {
+  pointer-events: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* The Mac's three buttons reach past the collapsed sidebar. */
+.ck-shell[data-desktop-chrome][data-collapsed] .ck-topstrip {
+  padding-left: 20px;
+}
+
+.ck-shell__status {
+  color: var(--color-muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.ck-shell__asks {
   flex: none;
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-xl);
 }
 
 .ck-shell__body {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
-  min-width: 0;
 }
 
 .ck-shell__content {
@@ -452,7 +426,7 @@
   overflow: auto;
 }
 
-/* ---------- mobile topbar + drawer ---------- */
+/* ---------- narrow: a top bar and a drawer ---------- */
 .ck-topbar {
   flex: none;
   position: sticky;
@@ -467,16 +441,19 @@
   border-bottom: 1px solid var(--color-hairline);
 }
 
-.ck-topbar__brand {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-sm);
-  font-size: 14px;
-  font-weight: 600;
+.ck-topbar .ck-rail__brand-name {
+  flex: 1;
+  margin-left: var(--space-xs);
 }
 
-.ck-topbar__spacer {
-  flex: 1;
+.ck-topbar .ck-iconbtn {
+  width: 40px;
+  height: 40px;
+}
+
+.ck-shell[data-desktop-chrome] .ck-topbar {
+  height: calc(48px + var(--titlebar-height));
+  padding-top: var(--titlebar-height);
 }
 
 .ck-drawer-backdrop {
@@ -489,24 +466,28 @@
 
 .ck-drawer {
   position: fixed;
-  top: 0;
-  left: 0;
-  bottom: 0;
+  inset: 0 auto 0 0;
   z-index: 50;
   width: min(84vw, 300px);
-  background: var(--color-rail);
   box-shadow: var(--shadow-modal);
-  display: flex;
 }
 
 .ck-drawer .ck-rail {
   width: 100%;
-  min-width: 0;
-  border-right: 0;
+  height: 100%;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-.ck-shell[data-mobile] {
-  flex-direction: column;
+.ck-drawer :is(.ck-rail__item, .ck-rail__connection) {
+  min-height: 44px;
+  font-size: 14px;
+}
+
+.ck-drawer .ck-rail__row > .ck-rail__waiting {
+  top: calc(50% - 16px);
+  min-width: 36px;
+  height: 32px;
+  line-height: 30px;
 }
 
 /* ---------- inspector drawer ---------- */
@@ -519,7 +500,6 @@
   display: flex;
   flex-direction: column;
   width: var(--inspector-width);
-  min-width: var(--inspector-width);
   height: 100%;
   background: var(--color-surface);
   border-left: 1px solid var(--color-hairline);
@@ -568,73 +548,46 @@
   scrollbar-color: var(--color-hairline) transparent;
 }
 
-@media (max-width: 680px) {
-  .ck-inspector {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    width: 100%;
-    min-width: 0;
-  }
-
-  .ck-inspector-backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 55;
-  }
+.ck-shell[data-narrow] .ck-inspector {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  width: 100%;
 }
 
 /* ---------- settings ---------- */
 .ck-settings {
-  display: flex;
-  flex-direction: column;
-  min-height: 100%;
-  padding: var(--space-lg) var(--space-xl) var(--space-xl);
   max-width: 920px;
-}
-
-.ck-settings__head {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-md);
-  margin-bottom: var(--space-lg);
+  padding: var(--space-sm) var(--space-xl) 56px;
 }
 
 .ck-settings__title {
-  margin: 0;
+  margin: 0 0 var(--space-lg);
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
+/* The section stands beside the list while there is room for both, and under it otherwise. */
 .ck-settings__layout {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: var(--space-xl);
-  min-height: 0;
 }
 
-/*
- * The vertical settings nav overrides the shared horizontal `.ck-tabs` (which is
- * defined later in this sheet, so equal specificity would let its 1px bottom
- * border win and paint a stray horizontal line under the nav). A doubled class
- * keeps this rule winning no matter where `.ck-tabs` lives in the cascade.
- */
+/* Twice the class, to win over `.ck-tabs` further down. */
 .ck-settings__tabs.ck-settings__tabs {
+  flex: 0 0 200px;
   flex-direction: column;
   gap: 0;
-  width: 220px;
-  min-width: 220px;
   border-bottom: 0;
 }
 
 .ck-settings__tabs .ck-tabs__tab {
-  justify-content: flex-start;
   width: 100%;
   border-bottom: 0;
   border-left: 2px solid transparent;
-  height: 36px;
 }
 
 .ck-settings__tabs .ck-tabs__tab[data-active] {
@@ -642,17 +595,15 @@
 }
 
 .ck-settings__pane {
-  flex: 1;
+  flex: 1 1 340px;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
 }
 
-.ck-settings__pane-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
+.ck-settings__pane > * {
+  min-width: 0;
 }
 
 .ck-settings__pane-title {
@@ -663,19 +614,26 @@
 
 .ck-settings__field {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-lg);
+  gap: var(--space-sm) var(--space-lg);
   padding: var(--space-md) var(--space-lg);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
   border: 1px solid var(--color-hairline);
 }
 
+.ck-settings__field-text {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
 .ck-settings__field-title {
   margin: 0;
   font-size: 13.5px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .ck-settings__field-desc {
@@ -684,81 +642,36 @@
   font-size: 12.5px;
 }
 
+.ck-settings__address {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+
 .ck-settings__field-control {
   flex: none;
 }
 
-.ck-settings__empty {
-  display: flex;
-  gap: var(--space-md);
-  align-items: flex-start;
-  padding: var(--space-lg);
-  border-radius: var(--radius-lg);
-  background: var(--color-well);
-  color: var(--color-muted);
+.ck-shell[data-narrow] .ck-settings {
+  padding: var(--space-md) var(--space-md) 56px;
 }
 
-.ck-agent-tabs__pane {
-  margin-top: var(--space-md);
+.ck-shell[data-narrow] .ck-settings__tabs.ck-settings__tabs {
+  flex: 1 1 100%;
+  flex-direction: row;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-hairline);
 }
 
-.ck-latency {
-  display: flex;
-  align-items: center;
-  gap: var(--space-sm);
-  font-size: 12.5px;
-  color: var(--color-muted);
+.ck-shell[data-narrow] .ck-settings__tabs .ck-tabs__tab {
+  width: auto;
+  border-left: 0;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
 }
 
-.ck-latency__value {
-  color: var(--color-ink);
-  font-weight: 600;
-}
-
-.ck-lan-notice {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-xs);
-  margin: 0;
-  color: var(--color-status-warn);
-  font-size: 12px;
-}
-
-@media (max-width: 760px) {
-  .ck-settings {
-    padding: var(--space-md);
-  }
-
-  .ck-settings__layout {
-    flex-direction: column;
-    gap: var(--space-md);
-  }
-
-  .ck-settings__tabs.ck-settings__tabs {
-    flex-direction: row;
-    width: 100%;
-    min-width: 0;
-    overflow-x: auto;
-    border-bottom: 1px solid var(--color-hairline);
-  }
-
-  .ck-settings__tabs .ck-tabs__tab {
-    width: auto;
-    border-left: 0;
-    border-bottom: 2px solid transparent;
-    white-space: nowrap;
-  }
-
-  .ck-settings__tabs .ck-tabs__tab[data-active] {
-    border-left-color: transparent;
-    border-bottom-color: var(--color-accent);
-  }
-
-  .ck-settings__field {
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-sm);
-  }
+.ck-shell[data-narrow] .ck-settings__tabs .ck-tabs__tab[data-active] {
+  border-bottom-color: var(--color-accent);
 }
 
 /* ---------- buttons ---------- */
@@ -782,7 +695,8 @@
 
 .ck-btn:focus-visible,
 .ck-iconbtn:focus-visible,
-.ck-rail__item:focus-visible,
+.ck-rail a:focus-visible,
+.ck-rail button:focus-visible,
 .ck-tabs__tab:focus-visible,
 .ck-segmented__item:focus-visible,
 .ck-input:focus-visible,
@@ -791,6 +705,11 @@
 .ck-switch__input:focus-visible + .ck-switch__track {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
+}
+
+.ck-btn__label .ck-kbd {
+  margin-left: var(--space-xs);
+  vertical-align: middle;
 }
 
 .ck-btn:disabled {
@@ -1425,7 +1344,7 @@
 
 .ck-palette__detail {
   color: var(--color-muted);
-  font-size: 11px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -1598,59 +1517,38 @@
 /* ---------- connection banner ---------- */
 .ck-banner {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-sm);
-  padding: var(--space-sm) var(--space-md);
+  gap: var(--space-xs) var(--space-sm);
+  padding: var(--space-sm) var(--space-lg);
   background: var(--color-well);
-  border-bottom: 1px solid var(--color-hairline);
+  border-block: 1px solid var(--color-hairline);
   color: var(--color-muted);
   font-size: 12.5px;
 }
 
-.ck-banner__dot {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-full);
-  color: var(--color-muted);
-  background: currentColor;
-  flex: none;
+.ck-banner + .ck-banner {
+  border-top: 0;
 }
 
-/* 8px banner dots: status color on `color`, fill via currentColor. */
-.ck-banner__dot[data-tone="ok"] {
-  color: var(--color-status-ok);
-}
-
-.ck-banner__dot[data-tone="warn"] {
-  color: var(--color-status-warn);
-}
-
-.ck-banner__dot[data-tone="danger"] {
+.ck-banner__glyph {
   color: var(--color-status-danger);
 }
 
 .ck-banner__text {
-  flex: 1;
+  flex: 1 1 200px;
   min-width: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-xs) var(--space-sm);
+  margin: 0;
 }
 
-.ck-banner__headline {
+.ck-banner__text strong {
   color: var(--color-ink);
   font-weight: 600;
 }
 
 .ck-banner__actions {
   display: inline-flex;
-  align-items: center;
   gap: var(--space-xs);
-}
-
-.ck-banner__glyph {
-  color: var(--color-status-warn);
 }
 
 /* ---------- state screens ---------- */
@@ -1778,20 +1676,22 @@
   align-self: flex-start;
 }
 
-/* The transparent titlebar is deliberate (see the rule above): no background paint,
- * so the rail, its hairline and the canvas all reach y=0 without a seam. */
-
 /* ---------- preview harness ---------- */
 .ck-preview {
   position: relative;
   display: flex;
   justify-content: center;
   width: 100%;
-  min-height: 100vh;
+  height: 100vh;
   background: var(--color-canvas);
 }
 
+/* What the shell pins to the window is pinned to the frame. */
 .ck-preview__frame {
+  contain: layout;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   border-radius: var(--radius-xl);
   border: 1px solid var(--color-hairline);
@@ -1853,76 +1753,6 @@
 .ck-preview__seg button[aria-pressed="true"] {
   background: var(--color-surface);
   color: var(--color-ink);
-}
-
-/* ---------- shell ergonomic slots (railActions, footerExtra, brand subtitle) ---------- */
-.ck-rail__brand-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  line-height: 1.2;
-}
-
-.ck-rail__brand-text .ck-rail__brand-name {
-  flex: none;
-}
-
-.ck-rail__brand-subtitle {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-muted);
-  font-size: 11px;
-  font-weight: 400;
-}
-
-.ck-rail[data-collapsed] .ck-rail__brand-subtitle,
-.ck-rail[data-collapsed] .ck-rail__actions {
-  display: none;
-}
-
-.ck-rail__actions {
-  flex: none;
-  padding: var(--space-xs) var(--space-sm) var(--space-sm);
-}
-
-.ck-rail__footer-extra {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-xs);
-  padding: 0 var(--space-sm) var(--space-sm);
-  background: var(--color-rail);
-}
-
-.ck-settings__side {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-  flex: none;
-}
-
-.ck-settings__side .ck-settings__tabs {
-  flex: initial;
-}
-
-.ck-settings__rail-actions,
-.ck-settings__footer-extra {
-  width: 220px;
-  min-width: 220px;
-}
-
-@media (max-width: 680px) {
-  .ck-settings__side {
-    width: 100%;
-  }
-
-  .ck-settings__rail-actions,
-  .ck-settings__footer-extra {
-    width: 100%;
-    min-width: 0;
-  }
 }
 
 /* ---------- badge info tone, card sub-parts, segmented size/fullWidth ---------- */

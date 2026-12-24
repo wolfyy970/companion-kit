@@ -1,65 +1,113 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { AppShell, type ShellNavGroup } from "../shell/AppShell.js";
+import {
+  Activity01Icon,
+  AlertCircleIcon,
+  Book02Icon,
+  BubbleChatIcon,
+  Clock01Icon,
+  Layers01Icon,
+  Mail01Icon,
+  MapsIcon,
+  Notification03Icon,
+  SentIcon,
+  ServerStack01Icon,
+  UserAdd01Icon,
+  UserMultiple02Icon,
+} from "@hugeicons/core-free-icons";
+import { AppShell } from "../shell/AppShell.js";
+import type { ConnectionState, ShellBrand, ShellPlace } from "../shell/types.js";
 import { InspectorDrawer } from "../shell/InspectorDrawer.js";
-import { SettingsShell, SettingsRow, type SettingsPaneProps } from "../shell/SettingsShell.js";
-import { CommandPalette, type CommandItem } from "../command/CommandPalette.js";
+import { SettingsShell, SettingsRow, type SettingsShellProps } from "../shell/SettingsShell.js";
+import type { CommandItem } from "../command/CommandPalette.js";
 import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
 import { InlineConfirm } from "../confirm/InlineConfirm.js";
-import { ConnectionBanner } from "../status/ConnectionBanner.js";
 import { EmptyState, ErrorState, OneTimeTokenReveal, RecoveryState } from "../status/States.js";
 import { ConversationBoard } from "../conversation/ConversationBoard.js";
 import type { ConversationAdapter } from "../conversation/adapter.js";
 import type { Topic } from "../conversation/types.js";
 import { Badge, Card, Spinner } from "../primitives/StatusBits.js";
 import { Button } from "../primitives/Button.js";
-import type { ColorSchemePreference } from "../tokens/color-scheme.js";
-import {
-  ComputerDesk01Icon,
-  DashboardSquare01Icon,
-  ServerStack01Icon,
-  Settings01Icon,
-  UserIcon,
-} from "@hugeicons/core-free-icons";
 import { Icon } from "../primitives/Icon.js";
+import type { ColorSchemePreference } from "../tokens/color-scheme.js";
 
-export type PreviewScenario = "populated" | "empty" | "loading" | "offline" | "auth" | "error" | "conversation" | "settings";
+export const PREVIEW_SCENARIOS = ["populated", "readonly", "empty", "loading", "offline", "auth", "error", "conversation", "settings"] as const;
+export type PreviewScenario = (typeof PREVIEW_SCENARIOS)[number];
 export type PreviewViewport = "desktop" | "compact" | "phone";
 
-export const PREVIEW_SCENARIOS: ReadonlyArray<PreviewScenario> = [
-  "populated",
-  "empty",
-  "loading",
-  "offline",
-  "auth",
-  "error",
-  "conversation",
-  "settings",
-];
-
-/** Matches the shell's own mobile breakpoint (`(max-width: 680px)` in AppShell). */
-const MOBILE_BREAKPOINT_PX = 680;
-
-export const PREVIEW_VIEWPORTS: ReadonlyArray<{ id: PreviewViewport; label: string; width: number | null }> = [
+export const PREVIEW_VIEWPORTS: ReadonlyArray<{ id: PreviewViewport; label: string; width: number }> = [
   { id: "desktop", label: "1360", width: 1360 },
   { id: "compact", label: "900", width: 900 },
   { id: "phone", label: "375", width: 375 },
 ];
 
+/** What an app hands to the shell, as far as a preview needs it. */
+export interface PreviewApp {
+  brand: ShellBrand;
+  places: ReadonlyArray<ShellPlace>;
+  /** Absent, it says "Connected". */
+  serverLabel?: string;
+  ownSection?: SettingsShellProps["ownSection"];
+}
+
+/**
+ * The family, as four examples named after what they are for: one look shows whether a
+ * change to the shell suits them all.
+ */
+export const PREVIEW_APPS: Readonly<Record<"mail" | "map" | "queue" | "watch", PreviewApp>> = {
+  mail: {
+    brand: { name: "Mail", mark: <Icon icon={Mail01Icon} size={14} />, open: "Harbour Books" },
+    places: [
+      { id: "invitations", label: "Invitations", icon: UserAdd01Icon, waiting: { count: 3, todo: "review", leadsTo: { onSelect: () => undefined } } },
+      { id: "product", label: "Product updates", icon: Notification03Icon },
+      { id: "news", label: "News", icon: Book02Icon },
+      { id: "people", label: "People", icon: UserMultiple02Icon },
+      { id: "activity", label: "Activity", icon: Clock01Icon },
+    ],
+    ownSection: { label: "Sending", icon: SentIcon, pane: <SettingsRow title="Sender" description="Harbour Books, hello@harbour.example" /> },
+  },
+  map: {
+    brand: { name: "Map", mark: <Icon icon={MapsIcon} size={14} />, open: "Harbour Books" },
+    serverLabel: "harbour.local",
+    places: [
+      { id: "map", label: "Map", icon: MapsIcon },
+      { id: "schedules", label: "Schedules", icon: Clock01Icon },
+      { id: "loose", label: "Loose ends", icon: AlertCircleIcon, waiting: { count: 8, todo: "look at" } },
+    ],
+  },
+  queue: {
+    brand: { name: "Queue", mark: <Icon icon={Layers01Icon} size={14} /> },
+    serverLabel: "SynologyNAS2.local",
+    places: [
+      { id: "queue", label: "Queue", icon: Layers01Icon },
+      { id: "fleet", label: "Fleet", icon: Activity01Icon },
+      { id: "discussion", label: "Discussion", icon: BubbleChatIcon, waiting: { count: 1, todo: "answer" } },
+    ],
+  },
+  watch: {
+    brand: { name: "Watch", mark: <Icon icon={Activity01Icon} size={14} /> },
+    serverLabel: "basil.lan",
+    places: [
+      { id: "now", label: "Now", icon: Activity01Icon, waiting: { count: 1, todo: "look at", urgent: true } },
+      { id: "machines", label: "Machines", icon: ServerStack01Icon },
+      { id: "history", label: "History", icon: Clock01Icon },
+    ],
+  },
+};
+type ExampleId = keyof typeof PREVIEW_APPS;
+const EXAMPLES = Object.keys(PREVIEW_APPS) as ExampleId[];
+
 export interface PreviewHarnessProps {
   /** Which scenario renders. Defaults to the ?state= URL param, then "populated". */
   scenario?: PreviewScenario;
-  /** Brand shown in the shell. Neutral by default. */
-  brand?: { name: string; mark: ReactNode };
-  /** Extra content rendered into the main view for scenarios that accept it (populated / empty / loading / offline / auth / error). */
+  /** The host's own app. Without it, one of the examples: ?app=mail, map, queue or watch. */
+  app?: PreviewApp;
+  /** Content for the main view instead of the harness's own. */
   renderScenario?: (scenario: PreviewScenario) => ReactNode;
-  /** Extra shell props the host wants in preview. */
-  navGroups?: ShellNavGroup[];
-  /** Current theme, for the toolbar. */
   theme?: ColorSchemePreference;
   onThemeChange?: (theme: ColorSchemePreference) => void;
   /** Hide the floating dev toolbar. */
   hideToolbar?: boolean;
-  /** Read the ?state= query param on mount. Default true in a browser. */
+  /** Read ?state=, ?app=, ?theme= and ?viewport= on mount. Default true in a browser. */
   readUrl?: boolean;
   /**
    * App already renders AppShell in its own root tree. Skip the shell chrome
@@ -68,28 +116,10 @@ export interface PreviewHarnessProps {
   overlayOnly?: boolean;
 }
 
-const DEFAULT_GROUPS: ShellNavGroup[] = [
-  {
-    id: "views",
-    heading: "Views",
-    count: 3,
-    collapsible: true,
-    items: [
-      { id: "overview", label: "Overview", icon: <Icon icon={DashboardSquare01Icon} />, shortcutIndex: 1 },
-      { id: "servers", label: "Servers", icon: <Icon icon={ServerStack01Icon} />, badgeCount: 3, shortcutIndex: 2 },
-      { id: "people", label: "People", icon: <Icon icon={UserIcon} />, shortcutIndex: 3 },
-    ],
-  },
-  {
-    id: "work",
-    heading: "Work",
-    count: 1,
-    collapsible: true,
-    items: [{ id: "conversations", label: "Conversations", icon: <Icon icon={ComputerDesk01Icon} />, badgeCount: 4, badgeTone: "warn", shortcutIndex: 4 }],
-  },
-];
-
 const NOW = new Date("2026-12-22T17:05:00Z");
+
+/** Where a scenario isn't "live". */
+const CONNECTION: Partial<Record<PreviewScenario, ConnectionState>> = { offline: "offline", auth: "unauthorized", loading: "unknown", error: "reconnecting" };
 
 function sampleTopics(): Topic[] {
   return [
@@ -153,313 +183,203 @@ function sampleAdapter(): ConversationAdapter {
   };
 }
 
-function readUrlScenario(): PreviewScenario | null {
-  if (typeof window === "undefined" || typeof window.location === "undefined") return null;
-  try {
-    const params = new URLSearchParams(window.location.search);
-    const state = params.get("state");
-    return state && (PREVIEW_SCENARIOS as readonly string[]).includes(state) ? (state as PreviewScenario) : null;
-  } catch {
-    return null;
-  }
+/** A value from the address, if it is one of those there are. */
+function fromUrl<T extends string>(key: string, known: readonly T[]): T | null {
+  const value = new URLSearchParams(window.location.search).get(key);
+  return known.find((k) => k === value) ?? null;
 }
 
 /**
  * Deterministic preview harness. Renders the whole shell against a `?state=`
- * scenario and a quiet floating dev toolbar (theme, viewport, scenario) so
- * every app gets instant visual QA without a live server.
+ * scenario and a quiet floating dev toolbar, so every app gets instant visual QA
+ * without a live server.
  */
-export function PreviewHarness({
-  scenario,
-  brand = { name: "Companion Kit", mark: <Icon icon={DashboardSquare01Icon} size={14} /> },
-  renderScenario,
-  navGroups = DEFAULT_GROUPS,
-  theme = "dark",
-  onThemeChange,
-  hideToolbar = false,
-  readUrl = true,
-  overlayOnly = false,
-}: PreviewHarnessProps) {
-  // Initial render is deterministic (no window access) so SSR markup and the first
-  // client pass agree. The ?state= query param is read and applied inside an effect.
-  const [fromUrl, setFromUrl] = useState<PreviewScenario | null>(null);
-  const [innerScenario, setInnerScenario] = useState<PreviewScenario>(scenario ?? "populated");
+export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", onThemeChange, hideToolbar = false, readUrl = true, overlayOnly = false }: PreviewHarnessProps) {
+  // The first render reads nothing from the window, so that the server and the browser agree.
+  const [innerScenario, setInnerScenario] = useState<PreviewScenario>("populated");
+  const [example, setExample] = useState<ExampleId>("mail");
   const [viewport, setViewport] = useState<PreviewViewport>("desktop");
   const [innerTheme, setInnerTheme] = useState<ColorSchemePreference>(theme);
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [readAt, setReadAt] = useState(NOW.toISOString());
+  const [place, setPlace] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [activeNav, setActiveNav] = useState("overview");
 
   useEffect(() => {
+    // Always 8 minutes ago, so that it looks the same whenever it is opened.
+    setReadAt(new Date(Date.now() - 8 * 60_000).toISOString());
     if (!readUrl) return;
-    setFromUrl(readUrlScenario());
+    setInnerScenario((was) => fromUrl("state", PREVIEW_SCENARIOS) ?? was);
+    setExample((was) => fromUrl("app", EXAMPLES) ?? was);
+    setInnerTheme((was) => fromUrl("theme", ["dark", "light"]) ?? was);
+    setViewport((was) => fromUrl("viewport", PREVIEW_VIEWPORTS.map((v) => v.id)) ?? was);
   }, [readUrl]);
 
-  const active: PreviewScenario = scenario ?? fromUrl ?? innerScenario;
+  const { brand, places, serverLabel, ownSection } = app ?? PREVIEW_APPS[example];
+  const active = scenario ?? innerScenario;
   const activeTheme = onThemeChange ? theme : innerTheme;
+  const setTheme = onThemeChange ?? setInnerTheme;
+  const activePlace = places.find((p) => p.id === place) ?? places[0];
 
   const setScenario = useCallback((next: PreviewScenario) => {
     setInnerScenario(next);
-    if (typeof window !== "undefined" && typeof window.history?.replaceState === "function") {
-      try {
-        const url = new URL(window.location.href);
-        url.searchParams.set("state", next);
-        window.history.replaceState({}, "", url.toString());
-      } catch {
-        // A sandboxed frame may refuse history writes; the in-memory state still holds.
-      }
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("state", next);
+      window.history.replaceState({}, "", url.toString());
+    } catch {
+      // A sandboxed frame may refuse history writes; the in-memory state still holds.
     }
   }, []);
-
-  const setTheme = (next: ColorSchemePreference) => {
-    if (onThemeChange) onThemeChange(next);
-    else setInnerTheme(next);
-  };
+  const openSettings = () => setScenario("settings");
 
   // Apply the theme to the preview root so tokens flip without a host color-scheme controller.
   useEffect(() => {
-    const root = typeof document !== "undefined" ? document.documentElement : null;
-    if (!root) return;
-    if (activeTheme === "dark" || activeTheme === "light") root.setAttribute("data-theme", activeTheme);
-    else root.removeAttribute("data-theme");
+    const root = document.documentElement;
+    if (activeTheme === "system") root.removeAttribute("data-theme");
+    else root.setAttribute("data-theme", activeTheme);
   }, [activeTheme]);
 
   const adapter = useMemo(sampleAdapter, []);
 
-  const connectionState =
-    active === "offline" ? "offline" : active === "auth" ? "unauthorized" : active === "loading" ? "unknown" : active === "error" ? "reconnecting" : "live";
-
-  const commands: CommandItem[] = useMemo(
-    () => [
-      { id: "go-overview", group: "Views", label: "Go to Overview", shortcut: "Cmd+1", icon: <Icon icon={DashboardSquare01Icon} />, onSelect: () => setActiveNav("overview") },
-      { id: "go-servers", group: "Views", label: "Go to Servers", shortcut: "Cmd+2", icon: <Icon icon={ServerStack01Icon} />, onSelect: () => setActiveNav("servers") },
-      { id: "toggle-theme", group: "Appearance", label: "Toggle theme", detail: activeTheme === "dark" ? "Dark" : "Light", onSelect: () => setTheme(activeTheme === "dark" ? "light" : "dark") },
-      { id: "settings", group: "Server", label: "Open Settings", shortcut: "Cmd+,", icon: <Icon icon={Settings01Icon} />, onSelect: () => setScenario("settings") },
-      { id: "refresh", group: "Server", label: "Refresh", shortcut: "Cmd+R", onSelect: () => setScenario(active) },
-    ],
-    [active, activeTheme, setScenario],
-  );
-
-  const settingsPanes: SettingsPaneProps = {
-    server: (
-      <>
-        <Card>
-          <SettingsRow title="local.example:4400" description="Discovered on this network. IPv4 192.168.1.24.">
-            <Badge tone="accent" dot>
-              Connected
-            </Badge>
-          </SettingsRow>
-        </Card>
-        <Card>
-          <SettingsRow title="Keychain status" description="Server key stored in the login keychain, service companion.example.">
-            <Badge tone="neutral">Present</Badge>
-          </SettingsRow>
-        </Card>
-      </>
-    ),
-    keys: (
-      <>
-        <OneTimeTokenReveal token="ck_ro_1a2b3c4d5e6f7g8h9i0j" label="Read-only key" onDismiss={undefined} />
-        <Card>
-          <SettingsRow title="Read and write key" description="Used by the agent on this machine.">
-            <Button size="sm" variant="secondary">
-              Rotate
-            </Button>
-          </SettingsRow>
-        </Card>
-      </>
-    ),
-    agent: (
-      <Card>
-        <SettingsRow title="Streamable HTTP MCP" description="Point an MCP client at the URL below with a read-only key.">
-          <Badge tone="neutral">MCP today</Badge>
-        </SettingsRow>
-      </Card>
-    ),
-    appearance: undefined,
-    desktop: (
-      <Card>
-        <SettingsRow title="Tray icon" description="Keep the app running in the menu bar.">
-          <InlineConfirm actionId="preview-tray" label="Enable" confirmLabel="Confirm enable" onConfirm={() => undefined} />
-        </SettingsRow>
-      </Card>
-    ),
+  const state = CONNECTION[active] ?? "live";
+  const connection = {
+    state,
+    serverLabel,
+    readOnly: active === "readonly",
+    lastReadAt: state === "unknown" ? undefined : readAt,
+    onReconnect: () => setScenario("populated"),
+    address: serverLabel && `http://${serverLabel}:4400`,
+    latencyMs: state === "live" ? 12 : undefined,
+    unencrypted: Boolean(serverLabel),
   };
 
-  let main: ReactNode;
-  switch (active) {
-    case "empty":
-      main = renderScenario?.(active) ?? (
-        <EmptyState
-          title="Nothing here yet"
-          description="Once this app has read from a server, its items show up here."
-          action={{ label: "Open Settings", onClick: () => setScenario("settings") }}
-        />
-      );
-      break;
-    case "loading":
-      main = renderScenario?.(active) ?? (
-        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: 32, color: "var(--color-muted)" }} role="status">
-          <Spinner />
-          Loading
-        </div>
-      );
-      break;
-    case "offline":
-      main = renderScenario?.(active) ?? (
-        <RecoveryState
-          title="Offline"
-          description="This view cannot reach the server. Showing the last good read is not safe, so it is hidden."
-          lastReadAt="Dec 22, 2026, 4:34 PM"
-          onReconnect={() => setScenario("populated")}
-          onOpenSettings={() => setScenario("settings")}
-        />
-      );
-      break;
-    case "auth":
-      main = renderScenario?.(active) ?? (
-        <RecoveryState
-          title="Sign in needed"
-          description="The key for this server was refused or has been revoked. Open Settings to use a current key."
-          onOpenSettings={() => setScenario("settings")}
-        />
-      );
-      break;
-    case "error":
-      main = renderScenario?.(active) ?? (
-        <ErrorState
-          title="The server sent something this app could not read"
-          description="Try again, or open Settings to check the server address."
-          detail="Unexpected token in response body (400)"
-          onRetry={() => setScenario("populated")}
-          onOpenSettings={() => setScenario("settings")}
-        />
-      );
-      break;
-    case "conversation":
-      main = renderScenario?.(active) ?? (
-        <ConversationBoard adapter={adapter} viewer={{ name: "You", kind: "person" }} now={NOW} title="Conversations" subtitle="Needs you, agents on it, recently resolved" />
-      );
-      break;
-    case "settings":
-      main = renderScenario?.(active) ?? (
-        <SettingsShell
-          panes={settingsPanes}
-          colorScheme={activeTheme}
-          onColorSchemeChange={setTheme}
-        />
-      );
-      break;
-    case "populated":
-    default:
-      main =
-        renderScenario?.(active) ?? (
-          <div style={{ padding: 24, display: "flex", flexDirection: "column", gap: 12 }}>
-            <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600 }}>Overview</h1>
-            <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-              <Card>
-                <Badge tone="accent" dot>
-                  Live
-                </Badge>
-                <p style={{ margin: "8px 0 0", color: "var(--color-muted)", fontSize: 13 }}>Everything read at 4:34 PM.</p>
-              </Card>
-              <Card>
-                <InlineConfirm actionId="preview-ack" label="Acknowledge" confirmLabel="Confirm acknowledge" onConfirm={() => undefined} />
-                <p style={{ margin: "8px 0 0", color: "var(--color-muted)", fontSize: 13 }}>Two-tap reversible toggle.</p>
-              </Card>
-            </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <Button variant="primary" onClick={() => setConfirmOpen(true)}>
-                Delete server
+  const commands: CommandItem[] = [
+    { id: "theme", group: "Appearance", label: activeTheme === "dark" ? "Light" : "Dark", onSelect: () => setTheme(activeTheme === "dark" ? "light" : "dark") },
+  ];
+
+  const page = (): ReactNode => {
+    switch (active) {
+      case "empty":
+        return <EmptyState title="Nothing here yet" description="Once this app has read from a server, its items show up here." action={{ label: "Open Settings", onClick: openSettings }} />;
+      case "loading":
+        return (
+          <div className="ck-state">
+            <Spinner />
+          </div>
+        );
+      case "offline":
+      case "auth":
+        return <RecoveryState title="Nothing to show" description="What was read before may be out of date, so it is hidden." lastReadAt={readAt} />;
+      case "error":
+        return (
+          <ErrorState
+            title="The server sent something this app could not read"
+            description="Try again, or open Settings to check the server address."
+            detail="Unexpected token in response body (400)"
+            onRetry={() => setScenario("populated")}
+          />
+        );
+      case "conversation":
+        return <ConversationBoard adapter={adapter} viewer={{ name: "You", kind: "person" }} now={NOW} title="Conversations" subtitle="Needs you, agents on it, recently resolved" />;
+      case "settings":
+        return (
+          <SettingsShell
+            connection={connection}
+            onChangeServer={serverLabel ? () => undefined : undefined}
+            account={{ name: "you@harbour.example", onSignOut: () => undefined }}
+            colorScheme={activeTheme}
+            onColorSchemeChange={setTheme}
+            ownSection={ownSection}
+            panes={{
+              keys: (
+                <>
+                  <OneTimeTokenReveal token="ck_ro_1a2b3c4d5e6f7g8h9i0j" label="Read-only key" />
+                  <SettingsRow title="Read and write key" description="Used by the agent on this machine.">
+                    <Button size="sm">Rotate</Button>
+                  </SettingsRow>
+                </>
+              ),
+              agent: <SettingsRow title="Streamable HTTP MCP" description="Point an MCP client at the server's address with a read-only key." />,
+              desktop: (
+                <SettingsRow title="Menu bar" description="Keep the app running in the menu bar.">
+                  <InlineConfirm actionId="preview-tray" label="Enable" confirmLabel="Confirm enable" onConfirm={() => undefined} />
+                </SettingsRow>
+              ),
+            }}
+          />
+        );
+      default:
+        return (
+          <div style={{ padding: "8px 26px 24px", display: "grid", gap: 16, justifyItems: "start" }}>
+            <h1 style={{ margin: 0, fontSize: 21, fontWeight: 600, letterSpacing: "-0.01em" }}>{activePlace?.label}</h1>
+            <Card>
+              <Badge dot tone="ok">
+                Healthy
+              </Badge>
+              <p style={{ margin: "8px 0", color: "var(--color-muted)", fontSize: 13 }}>What there is to see here, and how many there are.</p>
+              <InlineConfirm actionId="preview-ack" label="Acknowledge" confirmLabel="Confirm acknowledge" onConfirm={() => undefined} />
+            </Card>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <Button variant="primary" onClick={() => setInspectorOpen(true)}>
+                Show details
               </Button>
-              <Button variant="secondary" onClick={() => setPaletteOpen(true)}>
-                Open command palette
-              </Button>
+              <Button onClick={() => setConfirmOpen(true)}>Remove</Button>
             </div>
           </div>
         );
-      break;
-  }
-
-  const width = PREVIEW_VIEWPORTS.find((v) => v.id === viewport)?.width ?? null;
-  // The phone (375px) viewport is narrower than the shell's 680px breakpoint; the
-  // frame is a CSS-sized box, so the shell would still see the host window width.
-  // Force the mobile top bar + drawer layout when the preview is emulating a phone.
-  const phoneViewport = width !== null && width <= MOBILE_BREAKPOINT_PX;
+    }
+  };
+  const main = renderScenario?.(active) ?? page();
 
   return (
     <div className="ck-preview" data-scenario={active} data-viewport={viewport}>
-      <div className="ck-preview__frame" style={{ width: width ?? "100%", maxWidth: "100%", height: "100%" }}>
+      <div className="ck-preview__frame" style={{ maxWidth: PREVIEW_VIEWPORTS.find((v) => v.id === viewport)!.width }}>
         {overlayOnly ? (
-          <div className="ck-preview__overlay" data-mode="overlay">
-            {main}
-          </div>
+          main
         ) : (
-        <AppShell
-          brand={brand}
-          groups={navGroups}
-          activeId={activeNav}
-          onSelect={setActiveNav}
-          connection={{
-            state: connectionState,
-            serverLabel: active === "offline" || active === "auth" ? "No server" : "local.example:4400",
-            lastReadAt: active === "populated" ? "Dec 22, 2026, 4:34 PM" : undefined,
-            onOpenSettings: () => setScenario("settings"),
-          }}
-          desktopChrome
-          forceMobile={phoneViewport}
-          onRefresh={() => setScenario(active)}
-          onOpenCommandPalette={() => setPaletteOpen(true)}
-          banner={
-            active === "offline" || active === "auth" || active === "error" ? (
-              <ConnectionBanner
-                state={connectionState}
-                lastReadAt={active === "offline" ? "Dec 22, 2026, 4:34 PM" : undefined}
-                serverLabel="local.example:4400"
-                onReconnect={() => setScenario("populated")}
-                onOpenSettings={() => setScenario("settings")}
-              />
-            ) : undefined
-          }
-          inspector={
-            <InspectorDrawer title="Details" subtitle="Selected item" open={inspectorOpen} onClose={() => setInspectorOpen(false)}>
-              <p style={{ margin: 0, color: "var(--color-muted)", fontSize: 13 }}>Nothing selected.</p>
-            </InspectorDrawer>
-          }
-          inspectorOpen={inspectorOpen}
-          onCloseInspector={() => setInspectorOpen(false)}
-        >
-          {main}
-        </AppShell>
+          <AppShell
+            brand={brand}
+            places={places}
+            activeId={active === "settings" ? "settings" : (activePlace?.id ?? null)}
+            onSelect={(id) => {
+              if (id === "settings") return openSettings();
+              setPlace(id);
+              if (active === "settings") setScenario("populated");
+            }}
+            connection={connection}
+            commands={commands}
+            desktopChrome={viewport !== "phone"}
+            onRefresh={() => setReadAt(new Date().toISOString())}
+            inspector={
+              <InspectorDrawer title="Details" subtitle="Selected item" open={inspectorOpen} onClose={() => setInspectorOpen(false)}>
+                <p style={{ margin: 0, color: "var(--color-muted)", fontSize: 13 }}>Nothing selected.</p>
+              </InspectorDrawer>
+            }
+            inspectorOpen={inspectorOpen}
+            onCloseInspector={() => setInspectorOpen(false)}
+          >
+            {main}
+          </AppShell>
         )}
       </div>
 
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} items={commands} />
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        actionId="preview-delete-server"
-        title="Delete this server?"
-        description="This removes the server and its stored key from this machine."
-        confirmLabel="Delete server"
-        confirmText="delete"
+        actionId="preview-remove"
+        title="Remove this?"
+        description="It is removed from this machine."
+        confirmLabel="Remove"
+        confirmText="remove"
         tone="danger"
         onConfirm={() => setConfirmOpen(false)}
       />
 
       {hideToolbar ? null : (
         <div className="ck-preview__bar" role="toolbar" aria-label="Preview controls">
-          <label className="ck-preview__field">
-            <span>Scenario</span>
-            <select value={active} onChange={(e) => setScenario(e.target.value as PreviewScenario)} aria-label="Scenario">
-              {PREVIEW_SCENARIOS.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </label>
+          {app || overlayOnly ? null : <Choice label="App" value={example} options={EXAMPLES} onChange={setExample} />}
+          <Choice label="Scenario" value={active} options={PREVIEW_SCENARIOS} onChange={setScenario} />
           <div className="ck-preview__seg" role="group" aria-label="Theme">
             {(["dark", "light"] as const).map((t) => (
               <button key={t} type="button" aria-pressed={activeTheme === t} onClick={() => setTheme(t)}>
@@ -480,9 +400,15 @@ export function PreviewHarness({
   );
 }
 
-/** Read the current viewport width helper for hosts that want their own bar. */
-export function previewWidthFor(viewport: PreviewViewport): number | null {
-  return PREVIEW_VIEWPORTS.find((v) => v.id === viewport)?.width ?? null;
+function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: readonly T[]; onChange: (value: T) => void }) {
+  return (
+    <label className="ck-preview__field">
+      <span>{label}</span>
+      <select value={value} onChange={(e) => onChange(e.target.value as T)}>
+        {options.map((o) => (
+          <option key={o}>{o}</option>
+        ))}
+      </select>
+    </label>
+  );
 }
-
-export type { ShellNavGroup };
