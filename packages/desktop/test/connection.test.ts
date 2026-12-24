@@ -777,3 +777,18 @@ test("a window that can't be told doesn't keep the others from hearing", async (
   console.error = quiet;
   expect(seen.at(-1)).toBe("in");
 });
+
+test("a kept key that is refused at launch, or allows too little, is asked for and not tried again", async () => {
+  for (const [accepts, problem, stays] of [[server(["another"]), "taken-back", false], [server(["another"], { readers: ["key-a"] }), "too-little", true]] as const) {
+    const t = setUp({ last: last(), keys: { [A]: "key-a" } });
+    t.net.at.set(A, accepts);
+    await t.connection.start();
+    expect(t.see()).toMatchObject({ at: "key", server: { id: A }, problem, trying: false });
+    // One that is right is kept: it may be allowed more by the next launch.
+    expect(t.keys.has(A)).toBe(stays);
+    const asked = t.net.asked.length;
+    await t.time.pass(600_000);
+    expect(t.net.asked.length).toBe(asked);
+    expect(t.net.asked.filter((a) => a.key === "key-a")).toHaveLength(1);
+  }
+});

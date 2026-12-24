@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONNECTION_PATH, connectionRoute, createConnection, keychainKeys, settingsStore, type OpenView } from "../src/connection/index.js";
 import { DESKTOP_SESSION_COOKIE, DesktopProxy, createKeychainStore, updateSettings } from "../src/host/index.js";
+import { madeUpTime } from "./made-up-network.js";
 
 /** Real made-up servers on this machine, each with its own key. */
 function serve(key: string, says: string, more?: (req: Request) => Response | Promise<Response> | null) {
@@ -180,4 +181,53 @@ test("what the server packed arrives as it was packed", async () => {
   proxy.stop();
   await connection.close();
   a.stop();
+});
+
+test("whatever a real socket does, it ends, and is never taken for the server", async () => {
+  const time = madeUpTime();
+  const talk = (say: (socket: { write(data: string): unknown; end(): unknown }) => void) => {
+    const listener = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: (socket) => say(socket) } });
+    return { address: `http://127.0.0.1:${listener.port}`, stop: () => listener.stop(true) };
+  };
+  const strange = {
+    silent: talk(() => {}),
+    "hangs up": talk((s) => s.end()),
+    "breaks off": talk((s) => (s.write('HTTP/1.1 200 OK\r\ncontent-length: 500\r\n\r\n{"notes": ['), s.end())),
+    "never finishes": talk((s) => s.write('HTTP/1.1 200 OK\r\ncontent-length: 500\r\n\r\n{"notes": [')),
+    "speaks something else": talk((s) => (s.write("SSH-2.0-Something\r\n"), s.end())),
+    "leads away": talk((s) => (s.write("HTTP/1.1 301 Moved\r\nlocation: http://127.0.0.1:1/\r\ncontent-length: 0\r\n\r\n"), s.end())),
+  };
+  const { store } = keychain();
+  const connection = createConnection({ defaultPort: 4400, store: { load: () => null, save: () => {} }, keys: keychainKeys(store), check, search, time });
+  await connection.start();
+  for (const [what, { address, stop }] of Object.entries(strange)) {
+    const trying = connection.act({ do: "address", address });
+    await Bun.sleep(30);
+    await time.pass(6000);
+    await trying;
+    const { at, problem, trying: still } = connection.view();
+    expect({ what, at, still, problem }).toEqual({ what, at: "choosing", still: false, problem: what === "leads away" ? "not-it" : "no-answer" });
+    stop();
+  }
+  await connection.close();
+});
+
+test("quitting while a real server is being asked hangs up on it", async () => {
+  let hungUp = () => {};
+  const over = new Promise<void>((r) => (hungUp = r));
+  const slow = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch: (req) => new Promise<Response>(() => req.signal.addEventListener("abort", () => hungUp())),
+  });
+  const { store } = keychain();
+  const saved: unknown[] = [];
+  const connection = createConnection({ defaultPort: 4400, store: { load: () => null, save: (last) => void saved.push(last) }, keys: keychainKeys(store), check, search });
+  await connection.start();
+  const trying = connection.act({ do: "address", address: `127.0.0.1:${slow.port}` });
+  await Bun.sleep(30);
+  await connection.close();
+  await Promise.all([over, trying]);
+  expect(saved).toEqual([]);
+  void slow.stop(true);
 });

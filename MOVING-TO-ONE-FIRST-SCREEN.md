@@ -27,8 +27,8 @@ Window: `<FirstScreen app mark view onAction>{the app}</FirstScreen>`. The app f
 `height: 100vh` becomes `100%` (Clearway, Watchtower). "Change server" in Settings is
 `{ do: "choose" }`, "Sign out" is `{ do: "sign-out" }`.
 
-- **With RPC:** `connection.watch((view) => rpc.proxy.send.connection(view))`, one request that calls `connection.act`,
-  and one that returns `connection.view()` for a window that has just opened.
+- **With RPC:** `connection.watch((view) => rpc.proxy.send.connection(view))`, one request that calls `connection.act`
+  and answers at once, since what comes of it is in the next view, and one that returns `connection.view()` for a window that has just opened.
 - **Behind the proxy:** `new DesktopProxy({ connection, customRoutes: { routes: { [CONNECTION_PATH]: connectionRoute(connection) } } })`.
   The window listens with `new EventSource("/_desktop/connection")` and posts actions, as JSON, to the same path.
 

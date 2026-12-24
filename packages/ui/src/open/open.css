@@ -150,6 +150,11 @@
   border-radius: var(--radius-lg);
 }
 
+/* Room for the sign that it is working, so that it doesn't grow when it is pressed. */
+.ck-first__server > .ck-btn {
+  min-width: 92px;
+}
+
 .ck-first__names {
   display: grid;
   flex: 1;
