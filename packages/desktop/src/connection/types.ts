@@ -4,7 +4,7 @@
  * A key is never part of the view.
  */
 
-/** A server as a person sees it. `id` is the address requests go to, and is what an action names. */
+/** A server as a person sees it. `id` is its address, or a way in, and is what an action names. */
 export interface ServerView {
   id: string;
   /** What it calls itself, or the first part of its address. Only a label. */
@@ -39,7 +39,7 @@ export type Problem =
   | "not-kept" // The Keychain didn't take the key.
   | "way"; // A way in failed; `said` has the app's words.
 
-/** Something a way in has to ask or say first. Without answers it only says what it is doing. */
+/** Something a way in has to ask first. */
 export interface Question {
   title?: string;
   text: string;
@@ -62,8 +62,10 @@ export interface OpenView {
   trying: boolean;
   /** Why the last try didn't work. */
   problem: Problem | null;
+  /** The words of a way in: what it is doing, or with the problem "way" what went wrong. */
   said?: string;
-  question?: Question;
+  /** Asked by a way in. Its number is what an answer names. */
+  question?: Question & { id: number };
   /** When `server` last answered, ISO 8601. */
   answeredAt?: string;
   /** Whose things are on the screen. They stay while it is away or another is chosen, and go when its key does. */
@@ -82,7 +84,7 @@ export type OpenAction =
   | { do: "address"; address: string }
   | { do: "key"; server: string; key: string }
   | { do: "way"; way: string }
-  | { do: "answer"; answer: string; text?: string }
+  | { do: "answer"; question: number; answer: string; text?: string }
   | { do: "again" }
   | { do: "choose" }
   | { do: "back" }

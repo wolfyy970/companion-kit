@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createConnection, type ConnectionOptions, type LastServer } from "../src/connection/index.js";
+import { createConnection, type ConnectionOptions, type LastServer, type Question, type Way } from "../src/connection/index.js";
 import type { Found } from "../src/discovery/index.js";
 import { gate, json, madeUpTime, memoryKeys, memoryStore, network, server, settle } from "./made-up-network.js";
 
@@ -476,4 +476,151 @@ test("plain http outside the network isn't listed, except where the person alrea
   await t.connection.act({ do: "choose" });
   await settle();
   expect(t.see().found.map((f) => f.id)).toEqual([out, "https://safe.example.com"]);
+});
+
+const HERE = "http://127.0.0.1:4777";
+
+/** Data on this Mac, with a server of its own that a test starts and stops. */
+function thisMac(net: ReturnType<typeof network>, o: { has?: boolean } = {}) {
+  const mac = { has: o.has ?? false, runs: 0, opened: [] as boolean[], closed: 0, asks: null as Question | null, fails: "", secret: "made-here" };
+  const way: Way = {
+    id: "mac",
+    label: "Use this Mac",
+    about: "Keep notes on this Mac.",
+    has: async () => mac.has,
+    open: async ({ existing, ask, say }) => {
+      mac.opened.push(existing);
+      say("Starting.");
+      if (mac.asks && (await ask(mac.asks)).answer === "no") return null;
+      if (mac.fails) throw new Error(mac.fails);
+      mac.has = true;
+      mac.runs++;
+      net.at.set(HERE, server([mac.secret]));
+      return { address: HERE, key: mac.secret };
+    },
+    close: async () => {
+      mac.closed++;
+      net.at.delete(HERE);
+    },
+  };
+  return { mac, way };
+}
+
+function setUpHere(o: Parameters<typeof setUp>[0] & { has?: boolean } = {}) {
+  const ways: Way[] = [];
+  const { has, ...more } = o;
+  const t = setUp({ ways, ...more });
+  const { mac, way } = thisMac(t.net, { has: has ?? false });
+  ways.push(way);
+  return { ...t, mac };
+}
+
+test("this Mac can be used, and is what opens at the next launch", async () => {
+  const t = setUpHere();
+  t.connection.start();
+  await settle();
+  expect(t.see().ways).toEqual([{ id: "mac", label: "Use this Mac", about: "Keep notes on this Mac.", button: "Set up" }]);
+  await t.connection.act({ do: "way", way: "mac" });
+  expect(t.see()).toMatchObject({ at: "in", open: { server: { name: "This Mac" } } });
+  expect(t.store.last).toMatchObject({ way: "mac" });
+  expect(t.keys.size).toBe(0);
+  expect((await t.connection.fetch("/v1/notes")).ok).toBe(true);
+  await t.connection.close();
+  expect(t.mac.closed).toBe(1);
+
+  const next = setUpHere({ last: t.store.last, has: true });
+  next.connection.start();
+  expect(next.see()).toMatchObject({ at: "opening", server: { name: "This Mac" } });
+  await settle();
+  expect(next.see().at).toBe("in");
+  expect(next.mac.opened).toEqual([true]);
+});
+
+test("data that is already on this Mac is offered, and never started anew", async () => {
+  const t = setUpHere({ has: true });
+  t.connection.start();
+  await settle();
+  expect(t.see().ways).toEqual([{ id: "mac", label: "Use this Mac", about: "Open the data that is already here.", button: "Open" }]);
+  await t.connection.act({ do: "way", way: "mac" });
+  expect(t.mac.opened).toEqual([true]);
+  // It came to be after the list was drawn: what counts is what is there when it is pressed.
+  const late = setUpHere();
+  late.connection.start();
+  await settle();
+  late.mac.has = true;
+  await late.connection.act({ do: "way", way: "mac" });
+  expect(late.mac.opened).toEqual([true]);
+});
+
+test("a way in can ask first, and only its own question is answered", async () => {
+  const t = setUpHere();
+  t.mac.asks = { text: "Keep a copy?", answers: [{ id: "yes", label: "Keep it" }, { id: "no", label: "Leave" }] };
+  t.connection.start();
+  await settle();
+  void t.connection.act({ do: "way", way: "mac" });
+  await settle();
+  const first = t.see().question!;
+  expect(t.see()).toMatchObject({ at: "asking", trying: false, back: true, question: { text: "Keep a copy?" } });
+  await t.connection.act({ do: "answer", question: first.id, answer: "no" });
+  await settle();
+  expect(t.see()).toMatchObject({ at: "choosing", problem: null, trying: false });
+  void t.connection.act({ do: "way", way: "mac" });
+  await settle();
+  // A window that still shows the question before.
+  await t.connection.act({ do: "answer", question: first.id, answer: "yes" });
+  expect(t.see().at).toBe("asking");
+  await t.connection.act({ do: "answer", question: t.see().question!.id, answer: "yes" });
+  await settle();
+  expect(t.see().at).toBe("in");
+});
+
+test("a way in that fails says why in the app's words, and isn't tried again by itself", async () => {
+  const t = setUpHere({ last: { way: "mac" }, has: true });
+  t.mac.fails = "The disk is full.";
+  t.connection.start();
+  await settle();
+  expect(t.see()).toMatchObject({ at: "away", problem: "way", said: "The disk is full." });
+  await t.time.pass(600_000);
+  expect(t.mac.opened).toHaveLength(1);
+  t.mac.fails = "";
+  await t.connection.act({ do: "again" });
+  expect(t.see()).toMatchObject({ at: "in", problem: null });
+  expect(t.see().said).toBeUndefined();
+});
+
+test("the server on this Mac is started again when it stopped, and closed once another works", async () => {
+  const t = setUpHere();
+  t.connection.start();
+  await t.connection.act({ do: "way", way: "mac" });
+  t.net.at.delete(HERE);
+  t.mac.secret = "made-again";
+  await expect(t.connection.fetch("/v1/notes")).rejects.toThrow();
+  await settle();
+  expect(t.see().at).toBe("in");
+  expect(t.mac.runs).toBe(2);
+  await t.connection.act({ do: "choose" });
+  await t.connection.act({ do: "address", address: B });
+  expect(t.mac.closed).toBe(0);
+  t.net.at.set(B, server());
+  await t.connection.act({ do: "address", address: B });
+  expect(t.see().open!.server.id).toBe(B);
+  expect(t.mac.closed).toBe(1);
+  expect(t.net.sentTo("made-again")).toEqual([HERE]);
+});
+
+test("going another way while this Mac starts closes it again", async () => {
+  const t = setUpHere();
+  t.mac.asks = { text: "Sure?", answers: [{ id: "yes", label: "Yes" }] };
+  t.net.at.set(B, server());
+  t.connection.start();
+  await settle();
+  const starting = t.connection.act({ do: "way", way: "mac" });
+  await settle();
+  await t.connection.act({ do: "back" });
+  expect(t.see().at).toBe("choosing");
+  await t.connection.act({ do: "address", address: B });
+  await starting;
+  expect(t.see().open!.server.id).toBe(B);
+  expect(t.mac.runs).toBe(0);
+  expect(t.mac.closed).toBeGreaterThan(0);
 });
