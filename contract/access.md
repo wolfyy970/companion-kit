@@ -13,7 +13,7 @@ Who may use an app's server, and how an agent gets in. Every app that keeps to t
 
 After the prefix come 48 random hex digits. A server keeps only a key's SHA-256, never shows a key again, and never prints one. A key is sent as `Authorization: Bearer <key>` and nowhere else. It stops at the next call after it is replaced or removed.
 
-A call may be under way when its key is stopped. It gives nothing out after that: no key is made or replaced, no request is allowed, and no report key is asked for. So look the key up again in the same step that gives something out. For a key from before this, that is up to the app.
+A call may be under way when its key is stopped. It gives nothing out after that: no key is made or replaced, no request is allowed, and no report key is asked for. So look the key up again in the same step that gives something out. That goes for keys from before this model too.
 
 ## Whose it is
 

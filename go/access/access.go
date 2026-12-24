@@ -91,6 +91,9 @@ type Older interface {
 	List() ([]Key, error)
 	Stop(id string) error // ErrNotFound when it is not one of them
 	Owners(q Querier) (int, error)
+	// Works looks a key that Who gave up again, inside q, just before something
+	// is given out on its word. ErrNoKey when it was stopped or changed since.
+	Works(q Querier, k Key) error
 }
 
 // Config is what makes this one app's.
@@ -343,11 +346,8 @@ func (s *Store) replaceKey(by Key, id string) (k Key, raw string, err error) {
 // transaction that gives something out on its word: it may have been stopped
 // since it was looked up. A key made here is known by its id, whatever else by
 // says, and its row stays when it is stopped, so it never passes for one that is
-// not from here.
-//
-// Those are the app's older keys and what the app does by itself, which has no
-// id. Only the app knows whether they still work. An older key that is stopped
-// after it was looked up is not noticed here.
+// not from here. Those are the app's older keys, which the app looks up, and
+// what the app does by itself, which has no key.
 func (s *Store) stillWorks(tx *sql.Tx, by Key) error {
 	// This comes first: the keys of a project that is being removed are stopped
 	// already, and the caller is told to try again. An app can have projects that
@@ -361,6 +361,9 @@ func (s *Store) stillWorks(tx *sql.Tx, by Key) error {
 	)
 	err := tx.QueryRow(`SELECT access, project, stopped_at IS NULL FROM access_keys WHERE id = ?`, by.ID).Scan(&access, &project, &works)
 	if errors.Is(err, sql.ErrNoRows) {
+		if by.Older && s.cfg.Older != nil {
+			return s.cfg.Older.Works(tx, by)
+		}
 		return nil
 	}
 	if err != nil {

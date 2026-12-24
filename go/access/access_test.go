@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -789,6 +790,12 @@ func (o *older) Who(raw string) (Key, error) {
 }
 func (o *older) List() ([]Key, error)        { return []Key{{ID: "old", Access: Owner, Older: true}}, nil }
 func (o *older) Owners(Querier) (int, error) { return o.owners, nil }
+func (o *older) Works(_ Querier, k Key) error {
+	if k.ID != "old" || o.owners < 1 {
+		return ErrNoKey
+	}
+	return nil
+}
 func (o *older) Stop(id string) error {
 	if id != "old" {
 		return ErrNotFound
@@ -1063,6 +1070,51 @@ func TestAnOwnerKeyThatWasStoppedGivesNothingOut(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The same goes for a key from before the kit, which only the app can look up.
+func TestAnOlderKeyThatWasStoppedGivesNothingOut(t *testing.T) {
+	for what, call := range map[string]func(w *world, by, reader Key, r Request) error{
+		"make a key": func(w *world, by, _ Key, _ Request) error {
+			_, _, err := w.makeKey(by, Owner, "", "x")
+			return err
+		},
+		"replace a key": func(w *world, by, reader Key, _ Request) error {
+			_, _, err := w.replaceKey(by, reader.ID)
+			return err
+		},
+		"allow a request": func(w *world, by, _ Key, r Request) error {
+			_, err := w.answer(by, withID(r.ID), true, "")
+			return err
+		},
+		"ask for a report key": func(w *world, by, _ Key, _ Request) error {
+			_, err := w.AllowReport(by, "backup", "Backup")
+			return err
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			o := &older{owners: 1}
+			w := open(t, func(c *Config) { c.Older = o })
+			w.must(add(w, "shop", "Shop"))
+			reader, _, err := w.MakeKey(Read, "shop", "Claude", "x")
+			w.must(err)
+			_, asked := w.ask(shop)
+			by, err := w.Who("old")
+			w.must(err)
+
+			o.owners = 0 // stopped by another call, after this one was let in
+			w.is(call(w, by, reader, asked), ErrNoKey)
+			if keys, err := w.Keys(); err != nil || !slices.ContainsFunc(keys, func(k Key) bool { return k.ID == reader.ID }) {
+				t.Errorf("the keys are %+v, %v", keys, err)
+			}
+			if waiting, err := w.Waiting(); err != nil || len(waiting) != 1 {
+				t.Errorf("waiting are %+v, %v", waiting, err)
+			}
+
+			o.owners = 1
+			w.must(call(w, by, reader, asked))
+		})
 	}
 }
 
