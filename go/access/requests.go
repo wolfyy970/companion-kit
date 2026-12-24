@@ -135,7 +135,7 @@ func (s *Store) Ask(a Ask) (secret string, r Request, err error) {
 		}
 		isNew, sameName := false, false
 		if a.Access != Owner {
-			p, err := FindProject(tx, a.Project)
+			p, err := s.openProject(tx, a.Project)
 			switch {
 			case err == nil:
 				a.Name = p.Name // what the owner called it, not what the asker says
@@ -204,7 +204,15 @@ func (s *Store) AllowReport(by Key, subject, holder string) (secret string, err 
 	now := s.cfg.Now().UTC()
 	secret = random(32)
 	r := Request{ID: "req_" + random(12), Access: Report, Holder: holder, AskedAt: now, ExpiresAt: now.Add(reportLife)}
-	if err := s.tx(func(tx *sql.Tx) error { return insertRequest(tx, secret, r, subject, Origin{}, "allowed", by.Holder) }); err != nil {
+	err = s.tx(func(tx *sql.Tx) error {
+		// The caller may have come in just before its key was stopped. An app
+		// can have projects that are not here, and they can't be removed here.
+		if _, err := s.openProject(tx, by.Project); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		return insertRequest(tx, secret, r, subject, Origin{}, "allowed", by.Holder)
+	})
+	if err != nil {
 		return "", err
 	}
 	return secret, nil

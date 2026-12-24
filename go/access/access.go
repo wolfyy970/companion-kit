@@ -35,6 +35,7 @@ var (
 	ErrNotAllowed = errors.New("this key may not do that")
 	ErrNotFound   = errors.New("not found")
 	ErrExists     = errors.New("that id is already used")
+	ErrRemoving   = errors.New("that project is being removed. Try again in a moment")
 	ErrLastOwner  = errors.New("the last owner key can't be removed")
 )
 
@@ -109,7 +110,9 @@ type Config struct {
 	Added func(tx *sql.Tx, p Project) error
 	// Removed says a project is going, its own keys already stopped. The app
 	// decides what happens to its things, and calls StopReports for each it
-	// lets go of.
+	// lets go of. Nobody is given anything for the project until this returns.
+	// After an error the project is still there, without keys, and the owner can
+	// remove it again: so this may find its work half done.
 	Removed func(project string) error
 	// Asked says that somebody is waiting for the owner.
 	Asked func(Request)
@@ -124,9 +127,10 @@ type Store struct {
 	db  *sql.DB
 	cfg Config
 
-	mu     sync.Mutex
-	polled map[string]time.Time // when each request was last asked about
-	tries  tries
+	mu       sync.Mutex
+	polled   map[string]time.Time // when each request was last asked about
+	removing map[string]bool      // the projects that are being removed: see RemoveProject
+	tries    tries
 }
 
 const schema = `
@@ -177,7 +181,7 @@ func Open(db *sql.DB, cfg Config) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("access: set up tables: %w", err)
 	}
-	return &Store{db: db, cfg: cfg, polled: map[string]time.Time{}}, nil
+	return &Store{db: db, cfg: cfg, polled: map[string]time.Time{}, removing: map[string]bool{}}, nil
 }
 
 // Every time has the same width, so that text compares as time does.
@@ -196,12 +200,19 @@ func random(bytes int) string {
 	return hex.EncodeToString(b)
 }
 
+// tx runs one step that happens as a whole or not at all, and never beside
+// another. SQLite begins a transaction without a lock unless the app has set it
+// up otherwise, and then what was read may no longer hold when it writes. So it
+// begins with a write, which changes nothing and takes the lock.
 func (s *Store) tx(do func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() // does nothing after a commit
+	if _, err := tx.Exec(`UPDATE access_projects SET id = id WHERE FALSE`); err != nil {
+		return err
+	}
 	if err := do(tx); err != nil {
 		return err
 	}
@@ -281,7 +292,7 @@ func (s *Store) MakeKey(access, project, holder, by string) (k Key, raw string, 
 	}
 	err = s.tx(func(tx *sql.Tx) (err error) {
 		if access != Owner {
-			if _, err := FindProject(tx, project); err != nil {
+			if _, err := s.openProject(tx, project); err != nil {
 				return err
 			}
 		}
@@ -435,6 +446,23 @@ func FindProject(q Querier, id string) (Project, error) {
 	return p, err
 }
 
+// openProject finds a project that something is to be given out for, inside the
+// transaction that does so, and refuses one that is being removed. No sweep fits
+// between this and what the transaction then writes: it comes after, and stops
+// that too, or came before, and then the project is refused here.
+func (s *Store) openProject(tx *sql.Tx, id string) (Project, error) {
+	p, err := FindProject(tx, id)
+	if err != nil {
+		return Project{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.removing[id] {
+		return Project{}, ErrRemoving
+	}
+	return p, nil
+}
+
 type rowsQuerier interface {
 	Query(query string, args ...any) (*sql.Rows, error)
 }
@@ -472,7 +500,7 @@ func (s *Store) AddProject(id, name string) (p Project, err error) {
 		return Project{}, err
 	}
 	err = s.tx(func(tx *sql.Tx) (err error) {
-		if _, err := FindProject(tx, id); err == nil {
+		if _, err := s.openProject(tx, id); err == nil {
 			return ErrExists
 		} else if !errors.Is(err, ErrNotFound) {
 			return err
@@ -548,7 +576,7 @@ func (s *Store) Adopt(p Project) error {
 		return refuse("the project %s has to say when it was added. Without that it can't be told from another that had its id", p.ID)
 	}
 	return s.tx(func(tx *sql.Tx) error {
-		here, err := FindProject(tx, p.ID)
+		here, err := s.openProject(tx, p.ID)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
@@ -560,8 +588,17 @@ func (s *Store) Adopt(p Project) error {
 }
 
 // RemoveProject stops a project's keys, lets the app deal with its things, and
-// forgets it.
+// forgets it. From before the keys stop until the project is gone, nothing is
+// given out for it, so that none is left when the app is done.
+//
+// If the app can't let go, or the server dies in between, the project is still
+// there, without keys, and can be removed again. That it was being removed is
+// not in the database: a server that starts has nothing in hand.
 func (s *Store) RemoveProject(id string) error {
+	if !s.startRemoving(id) {
+		return ErrRemoving
+	}
+	defer s.doneRemoving(id)
 	err := s.tx(func(tx *sql.Tx) error {
 		if _, err := FindProject(tx, id); err != nil {
 			return err
@@ -576,14 +613,25 @@ func (s *Store) RemoveProject(id string) error {
 			return err
 		}
 	}
-	return s.tx(func(tx *sql.Tx) error {
-		// Somebody may have got a key while the app was busy.
-		if err := s.endProject(tx, id); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`DELETE FROM access_projects WHERE id = ?`, id)
-		return err
-	})
+	_, err = s.db.Exec(`DELETE FROM access_projects WHERE id = ?`, id)
+	return err
+}
+
+// startRemoving reports false when somebody is removing the project already.
+func (s *Store) startRemoving(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.removing[id] {
+		return false
+	}
+	s.removing[id] = true
+	return true
+}
+
+func (s *Store) doneRemoving(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.removing, id)
 }
 
 // ---- what people and agents type ----

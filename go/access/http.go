@@ -158,7 +158,7 @@ func (s *Store) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	a.From = s.origin(r)
 	secret, req, err := s.Ask(a)
-	if err != nil && !errors.Is(err, ErrTooMany) {
+	if err != nil && !errors.Is(err, ErrTooMany) && !errors.Is(err, ErrRemoving) { // these are no guesses
 		s.tries.add(s.origin(r).Asker, s.cfg.Now())
 	}
 	answer(w, http.StatusOK, map[string]any{
@@ -291,7 +291,7 @@ func answer(w http.ResponseWriter, status int, body any, err error) {
 		fail(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, ErrNotFound):
 		fail(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, ErrExists), errors.Is(err, ErrLastOwner):
+	case errors.Is(err, ErrExists), errors.Is(err, ErrRemoving), errors.Is(err, ErrLastOwner):
 		fail(w, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrTooMany):
 		fail(w, http.StatusTooManyRequests, err.Error())
