@@ -76,6 +76,7 @@ jobs:
             import * as ui from "./packages/ui/dist/index.js";
             import * as conv from "./packages/ui/dist/conversation/index.js";
             import * as prev from "./packages/ui/dist/preview/index.js";
+            import * as conn from "./packages/desktop/dist/connection/index.js";
             import * as disc from "./packages/desktop/dist/discovery/index.js";
             import * as host from "./packages/desktop/dist/host/index.js";
             import * as lint from "./packages/lint/dist/index.js";
@@ -88,11 +89,13 @@ jobs:
               ["@companion/ui ProgressTracker", ui.ProgressTracker],
               ["@companion/ui/conversation TopicBoard", conv.TopicBoard],
               ["@companion/ui/preview PreviewHarness", prev.PreviewHarness],
-              ["@companion/desktop/discovery discoverServers", disc.discoverServers],
+              ["@companion/ui FirstScreen", ui.FirstScreen],
+              ["@companion/desktop/connection createConnection", conn.createConnection],
+              ["@companion/desktop/discovery createLanDiscovery", disc.createLanDiscovery],
               ["@companion/desktop/host createKeychainStore", host.createKeychainStore],
               ["@companion/desktop/host createSyncKeychainStore", host.createSyncKeychainStore],
               ["@companion/desktop/host createSseNotificationBridge", host.createSseNotificationBridge],
-              ["@companion/desktop/host HubSupervisor", host.HubSupervisor],
+              ["@companion/desktop/host DesktopProxy", host.DesktopProxy],
               ["@companion/lint lintCompanionRepo", lint.lintCompanionRepo],
             ];
             for (const [name, value] of need) {
@@ -151,12 +154,14 @@ jobs:
           cat > smoke.mjs <<'JS'
           import * as ui from "@companion/ui";
           import * as prev from "@companion/ui/preview";
+          import * as conn from "@companion/desktop/connection";
           import * as disc from "@companion/desktop/discovery";
           import * as host from "@companion/desktop/host";
           if (!ui.AppShell || !ui.Dialog || !ui.CodeBlock || !ui.ProgressTracker) throw new Error("ui exports missing");
           if (!prev.PreviewHarness) throw new Error("preview export missing");
-          if (!disc.discoverServers) throw new Error("discovery export missing");
-          if (!host.createKeychainStore || !host.createSyncKeychainStore || !host.createSseNotificationBridge || !host.HubSupervisor) throw new Error("host exports missing");
+          if (!conn.createConnection || !ui.FirstScreen) throw new Error("first screen exports missing");
+          if (!disc.createLanDiscovery) throw new Error("discovery export missing");
+          if (!host.createKeychainStore || !host.createSyncKeychainStore || !host.createSseNotificationBridge || !host.DesktopProxy) throw new Error("host exports missing");
           console.log("Bun tarball smoke passed.");
           JS
           bun smoke.mjs
@@ -181,12 +186,14 @@ jobs:
           cat > smoke.mjs <<'JS'
           import * as ui from "@companion/ui";
           import * as prev from "@companion/ui/preview";
+          import * as conn from "@companion/desktop/connection";
           import * as disc from "@companion/desktop/discovery";
           import * as host from "@companion/desktop/host";
           if (!ui.AppShell || !ui.Dialog || !ui.CodeBlock || !ui.ProgressTracker) throw new Error("ui exports missing");
           if (!prev.PreviewHarness) throw new Error("preview export missing");
-          if (!disc.discoverServers) throw new Error("discovery export missing");
-          if (!host.createKeychainStore || !host.createSyncKeychainStore || !host.createSseNotificationBridge || !host.HubSupervisor) throw new Error("host exports missing");
+          if (!conn.createConnection || !ui.FirstScreen) throw new Error("first screen exports missing");
+          if (!disc.createLanDiscovery) throw new Error("discovery export missing");
+          if (!host.createKeychainStore || !host.createSyncKeychainStore || !host.createSseNotificationBridge || !host.DesktopProxy) throw new Error("host exports missing");
           console.log("Node 22 tarball smoke passed.");
           JS
           node smoke.mjs

@@ -342,8 +342,3 @@ export function createLanDiscovery(config: DiscoveryConfig) {
     switchOffer,
   };
 }
-
-/** Kept for the check of the published package in .github/workflows. Nothing else uses it. */
-export function discoverServers(config: DiscoveryConfig, hints: string[] = []): Promise<DiscoveredServer[]> {
-  return createLanDiscovery(config).discover(hints);
-}
