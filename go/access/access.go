@@ -347,7 +347,8 @@ func (s *Store) replaceKey(by Key, id string) (k Key, raw string, err error) {
 // since it was looked up. A key made here is known by its id, whatever else by
 // says, and its row stays when it is stopped, so it never passes for one that is
 // not from here. Those are the app's older keys, which the app looks up, and
-// what the app does by itself, which has no key.
+// what the app does by itself, which has no id. An id that nobody knows opens
+// nothing: that is also a key whose Older.Who forgot to say that it is older.
 func (s *Store) stillWorks(tx *sql.Tx, by Key) error {
 	// This comes first: the keys of a project that is being removed are stopped
 	// already, and the caller is told to try again. An app can have projects that
@@ -361,10 +362,13 @@ func (s *Store) stillWorks(tx *sql.Tx, by Key) error {
 	)
 	err := tx.QueryRow(`SELECT access, project, stopped_at IS NULL FROM access_keys WHERE id = ?`, by.ID).Scan(&access, &project, &works)
 	if errors.Is(err, sql.ErrNoRows) {
-		if by.Older && s.cfg.Older != nil {
+		switch {
+		case by.Older && s.cfg.Older != nil:
 			return s.cfg.Older.Works(tx, by)
+		case by.ID == "":
+			return nil
 		}
-		return nil
+		return ErrNoKey
 	}
 	if err != nil {
 		return err

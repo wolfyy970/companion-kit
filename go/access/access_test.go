@@ -758,6 +758,29 @@ type limited struct{ older }
 
 func (limited) Who(string) (Key, error) { return Key{ID: "old", Holder: "bot", Older: true}, nil }
 
+// forgetful gives up older keys without saying that they are.
+type forgetful struct{ older }
+
+func (forgetful) Who(string) (Key, error) {
+	return Key{ID: "old", Access: Owner, Holder: "Phone"}, nil
+}
+
+func TestAnOlderKeyThatIsNotSaidToBeOneGivesNothingOut(t *testing.T) {
+	w := open(t, func(c *Config) { c.Older = &forgetful{older{owners: 1}} })
+	k, err := w.Who("old")
+	w.must(err)
+	_, err = w.AllowReport(k, "backup", "Backup")
+	w.is(err, ErrNoKey)
+	k.Older = true
+	_, err = w.AllowReport(k, "backup", "Backup")
+	w.must(err)
+
+	// Nor does one from an app that has no older keys.
+	w = open(t, nil)
+	_, err = w.AllowReport(k, "backup", "Backup")
+	w.is(err, ErrNoKey)
+}
+
 func TestOnlySoManyWait(t *testing.T) {
 	w := open(t, nil)
 	first, _ := w.ask(shop)
