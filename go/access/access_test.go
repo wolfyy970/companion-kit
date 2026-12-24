@@ -424,7 +424,7 @@ func TestAProjectFromBeforeIsTakenIn(t *testing.T) {
 	for range 2 { // at every start
 		w.must(w.Adopt(Project{ID: "shop", Name: long, AddedAt: before}))
 		w.must(w.Adopt(Project{ID: "twin", Name: long, AddedAt: before}))
-		w.must(w.Adopt(Project{ID: "shop", Name: "Another name", AddedAt: w.now}))
+		w.must(w.Adopt(Project{ID: "shop", Name: "Another name", AddedAt: before}))
 	}
 	projects, err := w.Projects()
 	w.must(err)
@@ -446,6 +446,105 @@ func TestAProjectFromBeforeIsTakenIn(t *testing.T) {
 	var input *InputError
 	if err := w.Adopt(Project{ID: "Not an id", Name: "x"}); !errors.As(err, &input) {
 		t.Errorf("a project nobody could ask for: %v", err)
+	}
+}
+
+// An owner who goes back to an older version of the app, removes a project there
+// and adds another under its id, leaves the kit with the first. Nobody who was
+// let into that one gets into the second.
+func TestAProjectInTheIDOfAnotherHasNoneOfItsKeys(t *testing.T) {
+	var gone []string
+	w := open(t, func(c *Config) { c.Removed = func(id string) error { gone = append(gone, id); return nil } })
+	key := func(access, project string) string {
+		_, raw, err := w.MakeKey(access, project, "Claude", "Owner")
+		w.must(err)
+		return raw
+	}
+	first, mail := Project{"shop", "Shop", w.now}, Project{"mail", "Mail", w.now}
+	for _, p := range []Project{first, mail} {
+		w.must(w.Adopt(p))
+	}
+	stop, keep := []string{key(Write, "shop"), key(Read, "shop")}, []string{key(Write, "mail"), key(Owner, "")}
+	allowed, r := w.ask(shop)
+	_, err := w.Answer(r.ID, true, "", "Owner")
+	w.must(err)
+	waiting, seen := w.ask(shop)
+	_, other := w.ask(Ask{Project: "mail", Access: Read, Holder: "x"})
+	works := func(raws []string, want error) {
+		t.Helper()
+		for _, raw := range raws {
+			_, err := w.Key(raw)
+			w.is(err, want)
+		}
+	}
+
+	w.now = w.now.Add(time.Minute)
+	second := Project{"shop", "Another shop", w.now}
+	// It is one step: when the last of it fails, nothing has changed.
+	_, err = w.db.Exec(`CREATE TRIGGER broken BEFORE UPDATE ON access_projects BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`)
+	w.must(err)
+	if err := w.Adopt(second); err == nil {
+		t.Error("it could not be taken in, and nobody was told")
+	}
+	works(stop, nil)
+	_, err = w.db.Exec(`DROP TRIGGER broken`)
+	w.must(err)
+
+	w.must(w.Adopt(second))
+	works(stop, ErrNoKey)
+	works(keep, nil)
+	for _, secret := range []string{allowed, waiting} {
+		_, _, err := w.Collect(secret)
+		w.is(err, ErrNoKey)
+	}
+	_, err = w.Answer(seen.ID, true, "", "Owner")
+	w.is(err, ErrNotFound)
+	if left, err := w.Waiting(); err != nil || len(left) != 1 || left[0].ID != other.ID {
+		t.Errorf("the owner is asked about %+v, %v", left, err)
+	}
+	if projects, err := w.Projects(); err != nil || len(projects) != 2 || projects[0] != second {
+		t.Errorf("taken in as %+v, %v", projects, err)
+	}
+	if len(gone) != 0 {
+		t.Errorf("the app was told to let go of %v, which is the second one's now", gone)
+	}
+
+	again := []string{key(Write, "shop")}
+	w.must(w.Adopt(second)) // at the next start
+	works(again, nil)
+}
+
+// An app may write the time down in its own way, with fewer digits or in
+// another zone, or not have it.
+func TestAProjectThatIsTheSameKeepsItsKeys(t *testing.T) {
+	at := time.Date(2026, 3, 4, 9, 41, 7, 987654321, time.UTC)
+	for what, written := range map[string]time.Time{
+		"as it is":            at,
+		"in another zone":     at.In(time.FixedZone("x", -5*3600)),
+		"in microseconds":     at.Truncate(time.Microsecond),
+		"in milliseconds":     at.Truncate(time.Millisecond),
+		"in seconds":          at.Truncate(time.Second),
+		"rounded to a second": at.Round(time.Second),
+		"not at all":          {},
+	} {
+		for _, turned := range []bool{false, true} { // the kit has it from the app
+			w := open(t, nil)
+			here, there := at, written
+			if turned {
+				here, there = written, at
+			}
+			w.must(w.Adopt(Project{"shop", "Shop", here}))
+			_, raw, err := w.MakeKey(Write, "shop", "Claude", "Owner")
+			w.must(err)
+			secret, _ := w.ask(shop)
+			w.must(w.Adopt(Project{"shop", "Shop", there}))
+			if _, err := w.Key(raw); err != nil {
+				t.Errorf("%s, turned=%v: the key stopped: %v", what, turned, err)
+			}
+			if _, _, err := w.Collect(secret); !errors.Is(err, ErrPending) {
+				t.Errorf("%s, turned=%v: the request went: %v", what, turned, err)
+			}
+		}
 	}
 }
 
@@ -632,6 +731,47 @@ func TestRemovingAProjectTakesItsRequestsToo(t *testing.T) {
 		t.Errorf("the app was told of %v", gone)
 	}
 	w.is(w.RemoveProject("shop"), ErrNotFound)
+}
+
+// The app may take a while to let go of a project's things, and somebody may
+// ask for a key in the meantime.
+func TestNoKeyOutlivesItsProject(t *testing.T) {
+	var made, allowed, late string
+	var w *world
+	w = open(t, func(c *Config) {
+		c.Removed = func(string) error {
+			var err error
+			_, made, err = w.MakeKey(Write, "shop", "Claude", "Owner")
+			w.must(err)
+			var r Request
+			allowed, r = w.ask(shop)
+			_, err = w.Answer(r.ID, true, "", "Owner")
+			w.must(err)
+			late, _ = w.ask(shop)
+			return nil
+		}
+	})
+	_, err := w.AddProject("shop", "Shop")
+	w.must(err)
+	w.must(w.RemoveProject("shop"))
+	_, err = w.AddProject("shop", "Another shop")
+	w.must(err)
+	_, err = w.Key(made)
+	w.is(err, ErrNoKey)
+	for _, secret := range []string{allowed, late} {
+		_, _, err := w.Collect(secret)
+		w.is(err, ErrNoKey)
+	}
+
+	// An earlier version could leave a key behind like that.
+	_, made, err = w.MakeKey(Write, "shop", "Claude", "Owner")
+	w.must(err)
+	_, err = w.db.Exec(`DELETE FROM access_projects`)
+	w.must(err)
+	_, err = w.AddProject("shop", "A third shop")
+	w.must(err)
+	_, err = w.Key(made)
+	w.is(err, ErrNoKey)
 }
 
 func (w *world) post(h http.Handler, path, body string, headers ...string) (int, string) {

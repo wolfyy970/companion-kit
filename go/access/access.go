@@ -491,7 +491,7 @@ func (s *Store) addProject(tx *sql.Tx, id, name string) (Project, error) {
 		return Project{}, err
 	}
 	p := Project{ID: id, Name: name, AddedAt: s.cfg.Now().UTC()}
-	if _, err := tx.Exec(`INSERT INTO access_projects (id, name, added_at) VALUES (?, ?, ?)`, p.ID, p.Name, stamp(p.AddedAt)); err != nil {
+	if err := s.insertProject(tx, p); err != nil {
 		return Project{}, err
 	}
 	if s.cfg.Added != nil {
@@ -502,16 +502,66 @@ func (s *Store) addProject(tx *sql.Tx, id, name string) (Project, error) {
 	return p, nil
 }
 
+// insertProject writes a new project down. A key left over under its id is not
+// its own, so it stops.
+func (s *Store) insertProject(tx *sql.Tx, p Project) error {
+	if err := s.stopProject(tx, p.ID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO access_projects (id, name, added_at) VALUES (?, ?, ?)`, p.ID, p.Name, stamp(p.AddedAt))
+	return err
+}
+
+// stopProject stops a project's keys.
+func (s *Store) stopProject(tx *sql.Tx, id string) error {
+	_, err := tx.Exec(`UPDATE access_keys SET stopped_at = ? WHERE project = ? AND stopped_at IS NULL`, stamp(s.cfg.Now()), id)
+	return err
+}
+
+// endProject stops a project's keys and drops its requests.
+func (s *Store) endProject(tx *sql.Tx, id string) error {
+	if err := s.stopProject(tx, id); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`DELETE FROM access_requests WHERE project = ?`, id)
+	return err
+}
+
 // Adopt takes in a project the app had before this, so that keys can be asked
 // for and its older ones are shown with it. Its owner knows it by its name, so
 // that stays as it is, even if a new project could not have it. A project that
 // is here already is left alone, so an app may do this at every start.
+//
+// One that was added at another time is another project, which took the id while
+// an older version of the app ran. The keys and requests of the one that was
+// here end, and the app is not told: what it has under the id is the new one's.
+// Report keys go by their subject, so the app calls StopReports for each that
+// is gone.
 func (s *Store) Adopt(p Project) error {
 	if !ValidID(p.ID) {
 		return refuse("project must be an id: %s", IDRule)
 	}
-	_, err := s.db.Exec(`INSERT OR IGNORE INTO access_projects (id, name, added_at) VALUES (?, ?, ?)`, p.ID, p.Name, stamp(p.AddedAt))
-	return err
+	return s.tx(func(tx *sql.Tx) error {
+		here, err := FindProject(tx, p.ID)
+		if errors.Is(err, ErrNotFound) {
+			return s.insertProject(tx, p)
+		}
+		if err != nil || sameTime(here.AddedAt, p.AddedAt) {
+			return err
+		}
+		if err := s.endProject(tx, p.ID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE access_projects SET name = ?, added_at = ? WHERE id = ?`, p.Name, stamp(p.AddedAt), p.ID)
+		return err
+	})
+}
+
+// sameTime reports whether an app and the kit wrote down the same moment. The
+// app may keep it to the second, cut off or rounded, and nobody adds a project,
+// removes it and adds another within one. A time that is not known tells nothing.
+func sameTime(a, b time.Time) bool {
+	return a.IsZero() || b.IsZero() || a.Sub(b).Abs() < time.Second
 }
 
 // RemoveProject stops a project's keys, lets the app deal with its things, and
@@ -521,11 +571,7 @@ func (s *Store) RemoveProject(id string) error {
 		if _, err := FindProject(tx, id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE access_keys SET stopped_at = ? WHERE project = ? AND stopped_at IS NULL`, stamp(s.cfg.Now()), id); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`DELETE FROM access_requests WHERE project = ?`, id)
-		return err
+		return s.endProject(tx, id)
 	})
 	if err != nil {
 		return err
@@ -535,8 +581,14 @@ func (s *Store) RemoveProject(id string) error {
 			return err
 		}
 	}
-	_, err = s.db.Exec(`DELETE FROM access_projects WHERE id = ?`, id)
-	return err
+	return s.tx(func(tx *sql.Tx) error {
+		// Somebody may have got a key while the app was busy.
+		if err := s.endProject(tx, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM access_projects WHERE id = ?`, id)
+		return err
+	})
 }
 
 // ---- what people and agents type ----

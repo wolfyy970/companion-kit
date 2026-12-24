@@ -19,6 +19,8 @@ Things belong to a project or to the owner. A refusal to change another's thing 
 
 What a project added for itself goes with it. What the owner gave it is the owner's again.
 
+A project is the one that was added then, not whichever has its id now. One that comes under the id of another that is gone has none of its keys and none of its requests, however the other went.
+
 A project's id is a lower-case letter or digit, then up to 63 lower-case letters, digits, dots, hyphens or underscores. Its name is 1 to 80 characters in any alphabet, on one line, with nothing in it that can't be seen or that reorders the words around it. The owner goes by the name, so a name that a person could take for another project's is refused: compare what is left after Unicode's list of lookalikes (UTS #39), without regard to capitals.
 
 Keys an app gave out before this keep exactly the powers they had. They are listed as `older`, with what they `can` do in words, and with their project if they have one. One that is none of the four has an empty `access` and opens none of the calls here but `GET /v1/me`. Projects from before keep the names their owner knows them by.
