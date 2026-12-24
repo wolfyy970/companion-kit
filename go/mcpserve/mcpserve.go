@@ -163,7 +163,7 @@ func (s *Server[C]) handler(caller C, t Tool[C]) mcp.ToolHandler {
 		if err != nil && out == nil {
 			out = map[string]string{"error": s.Text(err)}
 		}
-		text, encodeErr := json.Marshal(out)
+		text, encodeErr := plain(out)
 		if encodeErr != nil {
 			return nil, encodeErr
 		}
@@ -173,6 +173,15 @@ func (s *Server[C]) handler(caller C, t Tool[C]) mcp.ToolHandler {
 			IsError:           err != nil,
 		}, nil
 	}
+}
+
+// plain is JSON as an agent reads it, with <, > and & left as they are.
+func plain(v any) ([]byte, error) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	err := e.Encode(v)
+	return bytes.TrimRight(b.Bytes(), "\n"), err
 }
 
 func refuse(w http.ResponseWriter, status int, id json.RawMessage, code int, text string) {

@@ -133,6 +133,10 @@ func TestTheOfficialClient(t *testing.T) {
 	if err != nil || out.IsError || len(out.Content) != 1 {
 		t.Fatalf("look: %+v, %v", out, err)
 	}
+	out, err = c.CallTool(ctx, &mcp.CallToolParams{Name: "look", Arguments: map[string]any{"at": "a > b & <c>"}})
+	if text, _ := out.Content[0].(*mcp.TextContent); err != nil || text == nil || text.Text != `{"args":{"at":"a > b & <c>"},"who":"read"}` {
+		t.Errorf("what an agent reads: %+v, %v", out.Content[0], err)
+	}
 	if _, err := c.CallTool(ctx, &mcp.CallToolParams{Name: "change"}); err == nil {
 		t.Error("a read key changed something")
 	}
