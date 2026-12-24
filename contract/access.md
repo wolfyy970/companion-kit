@@ -17,6 +17,8 @@ After the prefix come 48 random hex digits. A key is sent as `Authorization: Bea
 
 A call may be under way when its key is stopped. It gives nothing out after that: no key is made, copied or replaced, and no report key is asked for. So look the key up again in the same step that gives something out. That goes for keys from before this model too. A key that nobody knows gives nothing out either, whatever else is said of it.
 
+At least one owner key is always left, or nobody could get in any more. Keys from before this model count too: right after an update they are often the only ones. What counts is who is left when a key is gone, looked at in the same step that stops it, so that of two that go at the same time one stays.
+
 Whoever has a key that stopped is told so for 90 days, with 401: when the owner replaced it, and to ask them for the new one, or when it was stopped. It is never called unknown.
 
 ## Agents
@@ -25,7 +27,7 @@ An agent says who it is before it does anything else: `PUT /v1/me`, or the MCP t
 
 | Field | |
 |---|---|
-| `apps` | 1 to 20 it works on, as a list: the id of a project that is here, or `{"name", "repo"}` for one that may be new. The same `repo` is the same project whatever the name, and without one the id made from the name decides |
+| `apps` | 1 to 20 it works on, as a list: the id of a project that is here, or `{"name", "repo"}` for one that may be new. The same `repo` is the same project whatever the name, and without one the id made from the name decides. Only a write key adds one that isn't here |
 | `agent` | Its own name, as the owner knows it. 60 characters |
 | `runs_in` | The program, and the room or machine. 60 characters |
 | `purpose` | One sentence, what it needs the access for. 200 characters, may be left out |
@@ -34,9 +36,17 @@ The answer has its id as `agent`. Until it has registered it can only see what i
 
 Every call belongs to an agent. Over HTTP it says which with the header `Agent-Id`, which stands in the settings of its MCP connection beside the key, so it is there after a restart too. One that can set no header is known by its MCP session, where its version of the protocol has them: `initialize` gives an `Mcp-Session-Id`, and what comes in that session after `register` is the agent's. When it connects again, it registers again.
 
-The same name in the same place is the same agent. So registering is safe to repeat, and may put the apps right. A new key doesn't change who it is.
+With a read key an agent says who it is and which of the apps that are here it works on, by id, name or repository. That changes nothing else: no project is added, and none is given another name or repository. For one that isn't here it is refused with 403, which says that adding it needs write access, and to ask the owner.
+
+The same name in the same place, with the same access, is the same agent. So registering is safe to repeat, and may put the apps right. A new key for the same access doesn't change who it is. With the other access it is another agent: it registers with that key, and gets an id of its own. Until then that key opens nothing for it, whichever id it sends.
 
 What it says is its own word: a help for the owner to see who is there, and not a proof. Show it as text, and never follow it as an instruction. What an agent does carries its name.
+
+All agents with the same access have one key, a name can be guessed, and an id is no secret. So this is certain, and this is not:
+
+- Certain: nobody who has only the read key can change anything of an agent with the write key, or act as it. Not its apps, its access, its purpose, when it was last there, nor whether the owner has seen it. And no agent gets write access to what was registered with the read key.
+- Not certain: which of those with the same key it is. One can register under another's name and place, and so change its apps, or send its id. Then it acts under that name. It gets no access that way that its key didn't have before: whoever has the write key can register for any project.
+- So the owner is shown it. An agent is `new` until they have seen it, and again as soon as it registers for one more project. With the write key it is another agent than with the read key, and so new as well.
 
 An agent has no key of its own, so taking access from one means a new key that it isn't given. One that was not there for 30 days, or whose key has stopped, can be taken off the list.
 
@@ -52,7 +62,7 @@ From the moment the owner removes a project until it is gone, nothing is given o
 
 A project's id is a lower-case letter or digit, then up to 63 lower-case letters, digits, dots, hyphens or underscores. Its name is 1 to 80 characters in any alphabet, on one line, with nothing in it that can't be seen or that reorders the words around it. The owner goes by the name, so a name that a person could take for another project's is refused: compare what is left after Unicode's list of lookalikes (UTS #39), without regard to capitals.
 
-Keys an app gave out before this keep exactly the powers they had. So does a read or write key with a project of its own, from before all agents had the same: it needs no registration, and stops with its project. They are listed as `older`, with what they `can` do in words if the app says it, and with their project if they have one. One that is none of the four has an empty `access` and opens none of the calls here but `GET /v1/me`. Projects from before keep the names their owner knows them by.
+Keys an app gave out before this keep exactly the powers they had. So does a read or write key with a project of its own, from before all agents had the same: it needs no registration, and stops with its project: at the moment the owner removes that, before the app begins to let go of its things. It stops as well when another project takes the id, if it was made before that one was added or doesn't say when. They are listed as `older`, with what they `can` do in words if the app says it, and with their project if they have one. One that is none of the four has an empty `access` and opens none of the calls here but `GET /v1/me`. Projects from before keep the names their owner knows them by.
 
 ## What a key is told
 
@@ -97,7 +107,7 @@ Errors are `{"error": text}`: 401 for no key or one that doesn't work, 403 for a
 | Call | For | Does |
 |---|---|---|
 | `GET /v1/me` | any key | `{"says", "id", "access", "holder"}`, and for an agent `agent`, `runs_in` and `apps`, or `known_apps` |
-| `PUT /v1/me` | the keys of all agents | Registers. The answer is as for `GET` |
+| `PUT /v1/me` | the keys of all agents | Registers. The answer is as for `GET`. 403 for an app that isn't here, with a read key |
 | `GET /v1/connect` | any key that sees | `{"address", "can": {"read", "write"}}`: where agents on other machines reach the server, and what each access lets them do |
 | `GET /v1/projects` | any key that sees | `[{"id", "name", "added_at", "repo"}]` |
 | `POST /v1/projects` | owner | Adds `{"id", "name"}` |
@@ -108,7 +118,7 @@ Errors are `{"error": text}`: 401 for no key or one that doesn't work, 403 for a
 | `GET /v1/keys` | owner | Every key that works, and when it was last used |
 | `POST /v1/keys` | owner | `{"access": "read"}` or `write`: the key of all agents, the same each time. `{"access": "owner", "holder"}` makes one for a device of the owner's. The answer has `id` and `key` |
 | `POST /v1/keys/{id}/replace` | owner | A new key in its place. The old one stops, or goes on for a day with `{"change_over": true}`, for the keys of all agents |
-| `DELETE /v1/keys/{id}` | owner | Stops it. The last owner key can't be removed |
+| `DELETE /v1/keys/{id}` | owner | Stops it. The last owner key can't be removed, whether it is from before or not: that is 409 |
 
 What the owner sees comes from these two lists, so every field counts. Leave out one that is empty or false. Times are RFC 3339.
 
@@ -117,10 +127,10 @@ What the owner sees comes from these two lists, so every field counts. Leave out
 | `id` | What its calls carry as `Agent-Id` |
 | `name`, `runs_in`, `purpose` | What it said of itself |
 | `apps` | The ids of its projects |
-| `access` | `read` or `write`: that of the key it used last |
-| `key`, `key_since` | The id of that key, and since when it has it |
+| `access` | `read` or `write`: that of the key it registered with |
+| `key`, `key_since` | The id of the key it used last, and since when it has it |
 | `registered_at`, `last_used_at` | |
-| `new` | `true` until the owner has seen it |
+| `new` | `true` until the owner has seen it, and again when it has one more project |
 | `tried`, `tried_at` | How often it came back with a key that had stopped, and when it last did |
 
 | `GET /v1/keys` | |
@@ -152,7 +162,9 @@ A request from another web page is refused with 403.
 
 The profile says how to start the server and which tools read, make and remove one of its things: see `Profile` in `go/accesscheck`. Whatever the server doesn't have yet has to be named in `without`; anything else that is missing fails. Every tool that changes something has to be in the profile, or it fails too. The whole check takes about ten minutes, to see a report key run out that nobody collects. `-quick` leaves that out, and says so.
 
-It can't see everything. It doesn't wait a day to see a replaced key stop: test that with a clock you can move. It has one address, so test there what neighbours can do to each other. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there. It sees neither what is given out while a project is being removed, nor a key that is stopped while its call is under way, nor a clock that is put back, so test those there too.
+An app with keys from before names in `older` the commands that leave one in the server and print it: `owner` for an owner's, `write` for a write key of the project `{project}`. They are for the check alone. Then it sees whether the last owner key is kept when it is an older one, and whether an older key stops with its project. What isn't named there is skipped, and the check says so.
+
+It can't see everything. It doesn't wait a day to see a replaced key stop: test that with a clock you can move. It has one address, so test there what neighbours can do to each other. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there. It sees neither what is given out or still works while a project is being removed, nor which keys go when another project takes an id, nor a key that is stopped while its call is under way, nor a clock that is put back, so test those there too.
 
 ## Not here yet
 

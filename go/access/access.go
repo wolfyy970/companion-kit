@@ -149,9 +149,9 @@ type Config struct {
 	// part of the same transaction: an error leaves the project out.
 	Added func(tx *sql.Tx, p Project) error
 	// Removed says a project is going, its own keys already stopped, those in
-	// Older too. The app
-	// decides what happens to its things, and calls StopReports for each it
-	// lets go of. Nobody is given anything for the project until this returns.
+	// Older too. The app decides what happens to its things, and calls
+	// StopReports for each it lets go of. Nobody is given anything for the
+	// project until this returns.
 	// After an error the project is still there, without keys, and the owner can
 	// remove it again: so this may find its work half done.
 	Removed func(project string) error

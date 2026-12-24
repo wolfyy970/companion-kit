@@ -15,8 +15,10 @@ First the server, then the app: an app from before goes on with a new server, bu
 5. Where the app refuses a key itself, return `store.NotAllowed(key, access.Write)`, and send its text. For an `ErrNoKey` send `access.Refusal(err)`.
 6. An owner key for a device is `store.MakeOwnerKey(holder, by)`. `MakeKey`, `Ask`, `Waiting`, `Answer`, `AllowPhrase` and `Request` are gone.
 7. `AllowReport` takes the key as `Caller` gave it. One without an id gets `ErrNoKey`: it no longer counts as the app itself.
-8. An app with keys from before the kit has them in `Older`. `Who` has to set `Older: true` on each: without that the key opens nothing. `Works` looks it up again, in the transaction it is given.
-9. In the profile, `owner` is a command that prints a first owner key, in place of `allow`, where the server leaves none in a file.
+8. An app with keys from before the kit has them in `Older`. `Who` has to set `Older: true` on each: without that the key opens nothing. `Works` looks it up again, in the transaction it is given. `Stop` is now `Stop(tx *sql.Tx, id string) error`: it stops the key in the transaction it is given, and takes out its own `Begin` and `Commit`. Used beside that transaction, the app's database would wait for itself. The kit looks after it whether an owner is left, so `Stop` needn't. It also stops the older keys of a project that is removed, before it calls `Removed`, and those of one whose id another project takes. It finds them by `Project` in `List`, and tells the two projects apart by `MadeAt`: a key without that ends when another takes the id.
+9. In the profile, `owner` is a command that prints a first owner key, in place of `allow`, where the server leaves none in a file. `older` has the commands that leave an owner key from before in the server, and a write key of one project if the app gave out such keys. They can be in a program for tests only. Without them that part is skipped.
+10. An agent with the read key can only register for projects that are here. So the app takes in its own projects with `Adopt` when it starts, before it answers anybody. A new one is added by an agent with the write key, or by the owner with `POST /v1/projects`. No screen of the kit does that yet, so an app whose agents mostly read shows a way to add one.
+11. An agent that goes from the read key to the write key registers again and gets another id, which goes into its settings in place of the first. The owner sees both, and the first can be taken off the list after 30 days. What the app writes down under `Holder` goes on, since that is the name. Something it keeps by `Agent` would not.
 
 **The keys that were given out go on working**, with the powers they had, and need no registration. They are in the list under Who has access as older keys, each with its project if it has one, until the owner stops them there or removes their project. Agents come along when they are handed the new key: nothing has to happen on the day of the update. The two new keys are made when the owner copies them for the first time.
 
@@ -141,6 +143,7 @@ The same app in a browser (Watchtower, MailKit) has no `FirstScreen` and makes `
 | `brand.subtitle` | `brand.open`: what is open, never a role or a status |
 | `banner={<ConnectionBanner/>}`, and the app's own strip about the server or an offer | Gone, and the component is the kit's own now. The shell shows it from `connection` |
 | `onOpenCommandPalette`, `<CommandPalette>` and its open state | Gone in the same way: `commands` and `searchPlaceholder`. Places, Settings, Refresh and the sidebar are in it already, with their keys |
+| `formatShortcut("Meta+K")`, and `label` in `SHORTCUTS`, were "Cmd+K" on a Mac | They are "⌘K". Elsewhere it is "Ctrl+K", as before |
 | Search, Refresh and the connection in the strip and the foot | At the top of the sidebar, drawn by the kit |
 | `accessRequests`, or `<AccessRequests>` in `banner` | Gone. No agent asks an app for access any more |
 | Times written out | `<When iso>` on a page: "8 min ago", "9:41 AM". `clock` from `@companion/ui/conversation` is the time alone |
@@ -193,7 +196,7 @@ A real `href` is now only for a new tab: a plain press calls `onSelect` and noth
 
 ## Atlas
 
-**The server** (0.1.0, kit v0.3.0): step 1, all of it. It opens the kit in `internal/store/access.go`. `KeysThroughProxy` is now only about machines, of which it has none: drop the option. `atlas allow` goes. The first owner has the `owner-key` file, as before. What compares `Project` when a write comes in becomes `MayChange`, and the tools that make something take the project. The keys it gave out were each for one project and stay so, as older keys.
+**The server** (0.1.0, kit v0.3.0): step 1, all of it. It opens the kit in `internal/store/access.go`. `olderKeys.Stop` loses its transaction and its look at the last owner. `olderKey` sets `MadeAt` to the project's `added`: those keys were made with it, and without a time they would end when an older version has put another project in its place. `KeysThroughProxy` is now only about machines, of which it has none: drop the option. `atlas allow` goes. The first owner has the `owner-key` file, as before. What compares `Project` when a write comes in becomes `MayChange`, and the tools that make something take the project. The keys it gave out were each for one project and stay so, as older keys.
 
 **The connection**
 
@@ -248,7 +251,7 @@ From v0.4.2 (`01d5d49`), which already keeps each password under the address it 
 
 ## Watchtower
 
-**The server** (0.7.0, kit v0.2.0): step 1, all of it, and `Older.Works`, which is from v0.3.0. `AccessAsked`, `FormatAccessRequest` and the event `access_request` go, and so does `watchtower allow`: the first owner has the bootstrap proof, and one who lost every key `watchtower token mint --owner`. Its own list of calls in `discovery.go` changes with them. The keys its machines report with stay as they are: `AllowReport`, `report_key_request`, `POST /v1/connect/key` and `--keys-through-proxy`. So does pairing a machine, which has a phrase of its own. Both kinds of keys it gave out, its own from before the kit and the kit's with a project each, go on as older keys.
+**The server** (0.7.0, kit v0.2.0): step 1, all of it, and `Older.Works`, which is from v0.3.0. `olderKeys.Stop` can't call `RevokeTokenSafe` any more, which begins a transaction of its own: it sets `revoked_at` in the one it is given, and is `ErrNotFound` when that changes no row. The command line can go on with `RevokeTokenSafe`, or call `RemoveKey`. `AccessAsked`, `FormatAccessRequest` and the event `access_request` go, and so does `watchtower allow`: the first owner has the bootstrap proof, and one who lost every key `watchtower token mint --owner`. Its own list of calls in `discovery.go` changes with them. The keys its machines report with stay as they are: `AllowReport`, `report_key_request`, `POST /v1/connect/key` and `--keys-through-proxy`. So does pairing a machine, which has a phrase of its own. Both kinds of keys it gave out, its own from before the kit and the kit's with a project each, go on as older keys.
 
 **The connection** (`desktop/src`)
 
