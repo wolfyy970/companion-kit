@@ -491,7 +491,7 @@ func (s *Store) addProject(tx *sql.Tx, id, name string) (Project, error) {
 		return Project{}, err
 	}
 	p := Project{ID: id, Name: name, AddedAt: s.cfg.Now().UTC()}
-	if err := s.insertProject(tx, p); err != nil {
+	if err := s.putProject(tx, p); err != nil {
 		return Project{}, err
 	}
 	if s.cfg.Added != nil {
@@ -502,33 +502,28 @@ func (s *Store) addProject(tx *sql.Tx, id, name string) (Project, error) {
 	return p, nil
 }
 
-// insertProject writes a new project down. Nothing from before it is its own. A
-// key left over under its id stops. Whoever still waits for that id asked for
-// another project, and the owner may have that one on the screen, so their
-// request has run out. They can ask again, and are then shown as this one's.
-func (s *Store) insertProject(tx *sql.Tx, p Project) error {
-	if err := s.stopProject(tx, p.ID); err != nil {
+// putProject writes down a project that is new, in place of any that had its id.
+func (s *Store) putProject(tx *sql.Tx, p Project) error {
+	if err := s.endProject(tx, p.ID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE access_requests SET expires_at = asked_at WHERE project = ? AND state IN ('waiting', 'allowed')`, p.ID); err != nil {
-		return err
-	}
-	_, err := tx.Exec(`INSERT INTO access_projects (id, name, added_at) VALUES (?, ?, ?)`, p.ID, p.Name, stamp(p.AddedAt))
+	_, err := tx.Exec(`INSERT INTO access_projects (id, name, added_at) VALUES (?, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET name = excluded.name, added_at = excluded.added_at`, p.ID, p.Name, stamp(p.AddedAt))
 	return err
 }
 
-// stopProject stops a project's keys.
-func (s *Store) stopProject(tx *sql.Tx, id string) error {
-	_, err := tx.Exec(`UPDATE access_keys SET stopped_at = ? WHERE project = ? AND stopped_at IS NULL`, stamp(s.cfg.Now()), id)
-	return err
-}
-
-// endProject stops a project's keys and drops its requests.
+// endProject ends all that anybody holds for an id: the keys stop, and the
+// requests have run out. It is the end of a project that goes, and comes before
+// one that is new: whoever still waits for the id then asked for another
+// project, and the owner may have that one on the screen. They can ask again,
+// and the owner is shown the project that is there.
 func (s *Store) endProject(tx *sql.Tx, id string) error {
-	if err := s.stopProject(tx, id); err != nil {
+	now := stamp(s.cfg.Now())
+	if _, err := tx.Exec(`UPDATE access_keys SET stopped_at = ? WHERE project = ? AND stopped_at IS NULL`, now, id); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`DELETE FROM access_requests WHERE project = ?`, id)
+	// They ran out when they were made, so that a clock put back can't revive one.
+	_, err := tx.Exec(`UPDATE access_requests SET expires_at = MIN(asked_at, ?) WHERE project = ?`, now, id)
 	return err
 }
 
@@ -548,17 +543,13 @@ func (s *Store) Adopt(p Project) error {
 	}
 	return s.tx(func(tx *sql.Tx) error {
 		here, err := FindProject(tx, p.ID)
-		if errors.Is(err, ErrNotFound) {
-			return s.insertProject(tx, p)
-		}
-		if err != nil || sameTime(here.AddedAt, p.AddedAt) {
+		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		if err := s.endProject(tx, p.ID); err != nil {
-			return err
+		if err == nil && sameTime(here.AddedAt, p.AddedAt) {
+			return nil
 		}
-		_, err = tx.Exec(`UPDATE access_projects SET name = ?, added_at = ? WHERE id = ?`, p.Name, stamp(p.AddedAt), p.ID)
-		return err
+		return s.putProject(tx, p)
 	})
 }
 

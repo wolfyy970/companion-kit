@@ -600,7 +600,7 @@ func TestAProjectInTheIDOfAnotherHasNoneOfItsKeys(t *testing.T) {
 	works(keep, nil)
 	for _, secret := range []string{allowed, waiting} {
 		_, _, err := w.Collect(secret)
-		w.is(err, ErrNoKey)
+		w.is(err, ErrExpired)
 	}
 	_, err = w.Answer(seen.ID, true, "", "Owner")
 	w.is(err, ErrNotFound)
@@ -865,7 +865,7 @@ func TestNoKeyOutlivesItsProject(t *testing.T) {
 	w.is(err, ErrNoKey)
 	for _, secret := range []string{allowed, late} {
 		_, _, err := w.Collect(secret)
-		w.is(err, ErrNoKey)
+		w.is(err, ErrExpired)
 	}
 
 	// An earlier version could leave a key behind like that.
