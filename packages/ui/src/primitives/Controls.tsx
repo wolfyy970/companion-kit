@@ -16,10 +16,12 @@ export interface SegmentedControlProps<T extends string> {
   size?: "sm" | "md";
   /** Stretch to the width of the container and share the width across options. */
   fullWidth?: boolean;
+  disabled?: boolean;
 }
 
-/** A quiet radio group drawn as buttons: --color-well track, --color-surface active. */
-export function SegmentedControl<T extends string>({ value, options, onChange, label, className, size = "md", fullWidth = false }: SegmentedControlProps<T>) {
+/** A quiet radio group drawn as buttons: --color-well track, --color-surface active. The arrow keys choose, as in any radio group. */
+export function SegmentedControl<T extends string>({ value, options, onChange, label, className, size = "md", fullWidth = false, disabled = false }: SegmentedControlProps<T>) {
+  const at = options.findIndex((o) => o.value === value);
   return (
     <div
       className={["ck-segmented", className].filter(Boolean).join(" ")}
@@ -28,7 +30,7 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
       data-size={size}
       data-full-width={fullWidth || undefined}
     >
-      {options.map((opt) => {
+      {options.map((opt, i) => {
         const active = opt.value === value;
         return (
           <button
@@ -38,8 +40,18 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
             aria-checked={active}
             className="ck-segmented__item"
             data-active={active || undefined}
+            disabled={disabled}
+            tabIndex={active || (at < 0 && i === 0) ? 0 : -1}
             onClick={() => {
               if (!active) onChange(opt.value);
+            }}
+            onKeyDown={(e) => {
+              const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+              if (!step) return;
+              e.preventDefault();
+              const to = (i + step + options.length) % options.length;
+              (e.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus();
+              onChange(options[to]!.value);
             }}
           >
             {opt.icon}

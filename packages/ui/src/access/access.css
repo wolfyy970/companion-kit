@@ -1,152 +1,112 @@
-/* Who may use the server: requests, projects and their keys. */
-.ck-ask {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-md) var(--space-xl);
-  padding: var(--space-md) var(--space-lg);
-  background: var(--color-surface);
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-lg);
+/* The page "Agents": connecting one, and who has access. */
+.ck-agents {
+  display: grid;
+  gap: var(--space-lg);
   color: var(--color-ink);
   font-size: 13px;
   line-height: 1.5;
 }
 
-.ck-ask__text {
-  flex: 1 1 320px;
-  min-width: 0;
-}
-
-.ck-ask__title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.ck-ask__about,
-.ck-ask__phrase {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.ck-ask__about {
-  color: var(--color-muted);
-}
-
-.ck-ask__phrase strong {
-  font-size: 14px;
-  white-space: nowrap;
-}
-
-.ck-ask__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-sm);
-}
-
-.ck-keys-stack {
+.ck-agents__card {
   display: grid;
-  gap: var(--space-lg);
-  font-size: 13px;
-}
-
-.ck-keys {
+  justify-items: start;
+  gap: var(--space-md);
+  min-width: 0;
+  padding: var(--space-lg);
   background: var(--color-surface);
   border: 1px solid var(--color-hairline);
   border-radius: var(--radius-lg);
 }
 
-.ck-keys > .ck-keys__empty {
-  padding: 0 var(--space-lg) var(--space-md);
-}
-
-.ck-keys__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-  min-height: 44px;
-  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-lg);
-}
-
-.ck-keys__title {
+.ck-agents__title,
+.ck-agents__step {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
 }
 
-.ck-keys__holds {
-  flex: 1;
-  color: var(--color-muted);
+.ck-agents__step {
+  margin-top: var(--space-sm);
+  font-size: 13px;
 }
 
-.ck-keys__list {
+.ck-agents__connect {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-sm);
+  width: 100%;
+  min-width: 0;
+}
+
+.ck-agents__note {
+  margin: 0;
+  color: var(--color-muted);
+  overflow-wrap: anywhere;
+}
+
+.ck-agents__list {
+  width: 100%;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.ck-keys__row {
+.ck-agents__row {
   display: grid;
-  grid-template-columns: 1.3fr 1.5fr 1fr 80px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 80px;
   align-items: center;
   gap: var(--space-md);
-  min-height: 40px;
-  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-lg);
+  min-height: 44px;
+  padding-block: var(--space-sm);
+}
+
+.ck-agents__row + .ck-agents__row {
   border-top: 1px solid var(--color-hairline);
 }
 
-.ck-keys__row > :last-child {
+.ck-agents__row > .ck-btn,
+.ck-agents__row > .ck-badge {
   justify-self: end;
 }
 
-.ck-keys__holder {
-  overflow-wrap: anywhere;
-}
-
-.ck-keys__may,
-.ck-keys__used,
-.ck-keys__empty {
-  margin: 0;
-  color: var(--color-muted);
-}
-
-.ck-connect {
+.ck-agents__who,
+.ck-agents__state {
   display: grid;
-  gap: var(--space-sm);
-  font-size: 13px;
 }
 
-.ck-connect p {
+.ck-agents__apps {
+  overflow-wrap: anywhere;
+}
+
+.ck-agents__hits {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.ck-agents__hits p,
+.ck-agents__hits ul {
   margin: 0;
 }
 
-.ck-connect__say {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  padding: var(--space-md) var(--space-lg);
-  background: var(--color-well);
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-lg);
-  overflow-wrap: anywhere;
+.ck-agents__hits ul {
+  max-height: 240px;
+  padding-left: var(--space-lg);
+  overflow: auto;
 }
 
 @media (max-width: 680px) {
-  .ck-keys__row {
-    grid-template-columns: 1fr auto;
+  .ck-agents__row {
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-xxs) var(--space-md);
-    padding-block: var(--space-sm);
   }
 
-  .ck-keys__may,
-  .ck-keys__used {
+  .ck-agents__row > .ck-agents__note {
     grid-column: 1;
   }
 
-  .ck-keys__row > :last-child {
+  .ck-agents__row > .ck-btn,
+  .ck-agents__row > .ck-badge {
     grid-column: 2;
-    grid-row: 1 / span 2;
+    grid-row: 1;
   }
 }

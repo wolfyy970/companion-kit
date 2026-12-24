@@ -4,8 +4,7 @@
 //	access-check [-quick] profile.json
 //
 // It takes about ten minutes, to see a report key run out that nobody collects.
-// -quick leaves that part out. A request for any other key waits a day for the
-// owner, so that one is always left out.
+// -quick leaves that part out.
 package main
 
 import (
@@ -86,8 +85,8 @@ func check(path string, quick bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	command := func(args []string, phrase string) *exec.Cmd {
-		r := strings.NewReplacer("{data}", data, "{port}", strconv.Itoa(port), "{phrase}", phrase)
+	command := func(args []string) *exec.Cmd {
+		r := strings.NewReplacer("{data}", data, "{port}", strconv.Itoa(port))
 		filled := make([]string, len(args))
 		for i, a := range args {
 			filled[i] = r.Replace(a)
@@ -101,7 +100,7 @@ func check(path string, quick bool) (bool, error) {
 	}
 
 	var log output
-	server := command(p.Start, "")
+	server := command(p.Start)
 	server.Stdout, server.Stderr = &log, &log
 	if err := server.Start(); err != nil {
 		return false, fmt.Errorf("start the server: %w", err)
@@ -116,12 +115,12 @@ func check(path string, quick bool) (bool, error) {
 	if err := up(base+p.Health, ended); err != nil {
 		return false, fmt.Errorf("%w. It printed:\n%s", err, log.String())
 	}
-	owner, err := firstOwner(p, base, data, command)
+	owner, err := firstOwner(p, data, command)
 	if err != nil {
 		return false, fmt.Errorf("get the first owner key: %w", err)
 	}
 
-	target := accesscheck.Target{Base: base, OwnerKey: owner, DataDir: data, Log: log.String, Wait: time.Sleep, Patience: time.Hour}
+	target := accesscheck.Target{Base: base, OwnerKey: owner, DataDir: data, Log: log.String, Wait: time.Sleep}
 	if quick {
 		target.Wait = nil
 	}
@@ -179,37 +178,21 @@ func up(url string, ended <-chan error) error {
 }
 
 // firstOwner gets the first owner key as a person would: out of the file the
-// server left, or by asking and allowing it on the server's own machine.
-func firstOwner(p accesscheck.Profile, base, data string, command func([]string, string) *exec.Cmd) (string, error) {
+// server left, or from a command on the server's own machine.
+func firstOwner(p accesscheck.Profile, data string, command func([]string) *exec.Cmd) (string, error) {
 	if p.OwnerFile != "" {
 		raw, err := os.ReadFile(filepath.Join(data, p.OwnerFile))
 		return strings.TrimSpace(string(raw)), err
 	}
-	post := func(path string, body any, into any) error {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return err
-		}
-		resp, err := http.Post(base+path, "application/json", bytes.NewReader(raw))
-		if err != nil {
-			return err
-		}
-		defer func() { _ = resp.Body.Close() }()
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("POST %s: %s", path, resp.Status)
-		}
-		return json.NewDecoder(resp.Body).Decode(into)
+	if len(p.Owner) == 0 {
+		return "", errors.New("the profile has neither owner_file nor owner")
 	}
-	var asked struct{ Request, Phrase string }
-	if err := post("/v1/connect", map[string]string{"access": "owner", "holder": "access-check"}, &asked); err != nil {
-		return "", err
+	var wrong bytes.Buffer
+	cmd := command(p.Owner)
+	cmd.Stderr = &wrong
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", err, &wrong)
 	}
-	if out, err := command(p.Allow, asked.Phrase).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("%w: %s", err, out)
-	}
-	var got struct{ Key string }
-	if err := post("/v1/connect/key", map[string]string{"request": asked.Request}, &got); err != nil {
-		return "", err
-	}
-	return got.Key, nil
+	return strings.TrimSpace(string(out)), nil
 }

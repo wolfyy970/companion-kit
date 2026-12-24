@@ -7,7 +7,7 @@ imports, zero `fetch(` calls, zero Affect UI Pro components, zero
 
 ## Exports
 
-- `@companion/ui` - tokens controller, primitives, AppShell, SettingsShell, ConfirmDialog, InlineConfirm, status screens, FirstScreen for opening an app (its state comes from `createConnection` in `@companion/desktop/connection`) and `shellConnection` for the same state in AppShell, `When` for times, and AccessRequests, ProjectKeys and ConnectAgent for `contract/access.md`.
+- `@companion/ui` - tokens controller, primitives, AppShell, SettingsShell, ConfirmDialog, InlineConfirm, status screens, FirstScreen for opening an app (its state comes from `createConnection` in `@companion/desktop/connection`) and `shellConnection` for the same state in AppShell, `When` for times, CopyBox, and Agents, the page of that name in Settings, for `contract/access.md`.
 - `@companion/ui/tokens.css` - `--ck-*` backing vars (dark `:root`, light under `[data-theme="light"]` and `prefers-color-scheme`) mapped to public `--color-*`, `--font-*`, `--radius-*`, `--space-*`, `--rail-width`, `--inspector-width`, `--titlebar-height`, `--shadow-modal`.
 - `@companion/ui/tokens-tailwind.css` - Tailwind v4 `@theme inline` adapter mapped straight to `--ck-*` (no self-referential `var(--color-*)`). It declares only `--color-*`, `--font-*`, `--radius-*` and `--shadow-modal`; it deliberately declares no `--spacing-*` key, because Tailwind v4 shares that namespace with `max-w-xs/sm/md/lg/xl` and a `--spacing-md` key would shrink `.max-w-md` from `28rem` to `var(--ck-space-md)` (`12px`). Use Tailwind's numeric scale (`p-4`, `gap-2`) in markup, and `--space-*` / `--ck-space-*` from `tokens.css` in hand-written CSS.
 - `@companion/ui/styles.css` - every style in one import.
