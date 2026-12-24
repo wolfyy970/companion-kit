@@ -74,8 +74,12 @@ if (result.violations.length > 0) {
 ### `kit`
 An app takes the kit as it is. The kit itself turns this rule off.
 - `kit-class`: fails on a style for the kit's own classes (`.ck-...`), in a stylesheet, a Tailwind
-  variant or a string, and on setting `--rail-width`, `--inspector-width` or `--titlebar-height`.
-- `own-settings`: fails on a place called Settings or Preferences. The shell adds Settings itself.
+  variant or a string.
+- `kit-token`: fails on setting one of the kit's tokens (`--ck-...`, `--rail-width`,
+  `--inspector-width`, `--titlebar-height`), in a stylesheet, a style object, a Tailwind class or
+  through `setProperty`. Reading them is fine. A rule is one finding, however many it sets.
+- `own-settings`: fails on a place called Settings or Preferences, or with the id `settings`. The
+  shell adds Settings itself.
 - `kit-version`: fails if a `package.json` asks for another release of `@companion/ui`,
   `@companion/desktop` or `@companion/lint` than this check is from. They are released together,
   so one of them is older than it should be. That a newer release exists can't be known here
@@ -85,6 +89,16 @@ A real exception says why, on the same line or in a comment just above it:
 
 ```css
 /* companion-lint-allow kit-class: this page is printed, and paper has no sidebar */
+```
+
+For `kit-token` one reason stands for the whole rule, inside its braces above the first token:
+
+```css
+:root {
+  /* companion-lint-allow kit-token: a website with a brand of its own, and the kit's parts in it */
+  --ck-canvas: var(--brand-canvas);
+  --ck-ink: var(--brand-ink);
+}
 ```
 
 In a `package.json`: `"//": "companion-lint-allow kit-version: the reason"`. Without a reason it
