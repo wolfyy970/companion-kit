@@ -21,7 +21,8 @@ export interface WaitingForOwner {
 
 /** A place to go in the app. Three to five of them, in the order of Cmd+1 to 9. Settings isn't one: the shell adds it. */
 export interface ShellPlace<Id extends string = string> {
-  id: Id;
+  /** Any of the app's own ids. The type of those may have "settings" in it, and a place still can't be that. */
+  id: Exclude<Id, "settings">;
   label: string;
   icon: IconSvgElement;
   waiting?: WaitingForOwner;
@@ -30,10 +31,20 @@ export interface ShellPlace<Id extends string = string> {
   testId?: string;
 }
 
+/** One thing that was picked, with its details beside the page. The shell draws the pane and closes it on Esc. */
+export interface ShellInspector {
+  title: string;
+  subtitle?: string;
+  /** Quiet buttons beside the title, such as a `CopyButton`. */
+  actions?: ReactNode;
+  content: ReactNode;
+  onClose: () => void;
+}
+
 export interface ShellBrand {
   /** What people call the app. Always this, and never what is open in it. */
   name: string;
-  /** The app's mark, 20px. */
+  /** The app's mark, 20px. A picture without a size, or with a larger one, is drawn at that. */
   mark: ReactNode;
   /** What is open, such as a product or a map, if there can be more than one. */
   open?: string;

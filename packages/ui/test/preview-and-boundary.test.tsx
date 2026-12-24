@@ -34,6 +34,7 @@ describe("PreviewHarness", () => {
     expect(show({ scenario: "readonly" })).toContain("Read only");
     expect(show({ scenario: "settings" })).toContain("Server & Connection");
     expect(show({ scenario: "conversation" })).toContain("Needs you");
+    expect(show({ scenario: "request" })).toContain("Harbour Books wants to look at Mail");
   });
 
   it("shows what was last read when offline, that nothing was when nothing was, and neither with a refused key", () => {

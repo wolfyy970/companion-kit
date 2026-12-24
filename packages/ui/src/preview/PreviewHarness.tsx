@@ -15,9 +15,9 @@ import {
   UserMultiple02Icon,
   WifiOff01Icon,
 } from "@hugeicons/core-free-icons";
+import type { AccessRequest } from "../access/AccessScreens.js";
 import { AppShell } from "../shell/AppShell.js";
 import type { ConnectionState, ShellBrand, ShellPlace } from "../shell/types.js";
-import { InspectorDrawer } from "../shell/InspectorDrawer.js";
 import { SettingsShell, SettingsRow, type SettingsShellProps } from "../shell/SettingsShell.js";
 import type { CommandItem } from "../command/CommandPalette.js";
 import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
@@ -31,7 +31,7 @@ import { Button } from "../primitives/Button.js";
 import { Icon } from "../primitives/Icon.js";
 import type { ColorSchemePreference } from "../tokens/color-scheme.js";
 
-export const PREVIEW_SCENARIOS = ["populated", "readonly", "empty", "loading", "offline", "unread", "auth", "error", "conversation", "settings"] as const;
+export const PREVIEW_SCENARIOS = ["populated", "readonly", "empty", "loading", "offline", "unread", "auth", "error", "request", "conversation", "settings"] as const;
 export type PreviewScenario = (typeof PREVIEW_SCENARIOS)[number];
 export type PreviewViewport = "desktop" | "compact" | "phone";
 
@@ -118,6 +118,9 @@ export interface PreviewHarnessProps {
 }
 
 const NOW = new Date("2026-12-22T17:05:00Z");
+
+/** An agent that asks to be let in. */
+const REQUEST: AccessRequest = { id: "request", phrase: "amber-cedar-41", access: "read", project: "harbour-books", project_name: "Harbour Books", holder: "Claude" };
 
 /** Where a scenario isn't "live". "unread" is offline as well, with nothing read before. */
 const CONNECTION: Partial<Record<PreviewScenario, ConnectionState>> = { offline: "offline", unread: "offline", auth: "unauthorized", loading: "unknown", error: "reconnecting" };
@@ -337,6 +340,7 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
     }
   };
   const main = renderScenario?.(active) ?? page();
+  const macWindow = viewport !== "phone";
 
   return (
     <div className="ck-preview" data-scenario={active} data-viewport={viewport}>
@@ -355,19 +359,24 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
             }}
             connection={connection}
             commands={commands}
-            desktopChrome={viewport !== "phone"}
+            accessRequests={active === "request" ? { requests: [REQUEST], onAnswer: () => setScenario("populated") } : undefined}
+            desktopChrome={macWindow}
             onRefresh={() => setReadAt(new Date().toISOString())}
             inspector={
-              <InspectorDrawer title="Details" subtitle="Selected item" open={inspectorOpen} onClose={() => setInspectorOpen(false)}>
-                <p style={{ margin: 0, color: "var(--color-muted)", fontSize: 13 }}>Nothing selected.</p>
-              </InspectorDrawer>
+              inspectorOpen
+                ? {
+                    title: "Details",
+                    subtitle: "What was picked",
+                    content: <p style={{ margin: 0, color: "var(--color-muted)", fontSize: 13 }}>Everything there is to know about it.</p>,
+                    onClose: () => setInspectorOpen(false),
+                  }
+                : null
             }
-            inspectorOpen={inspectorOpen}
-            onCloseInspector={() => setInspectorOpen(false)}
           >
             {main}
           </AppShell>
         )}
+        {macWindow && !overlayOnly ? <MacButtons /> : null}
       </div>
 
       <ConfirmDialog
@@ -402,6 +411,22 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The window's three buttons, which macOS draws and no app does: whatever lies under them
+ * can't be read or pressed. They stand where a real window of the kit has them. AppKit puts
+ * the first at 9, 9 with 14px across, Electrobun 2.0.8 adds the kit's `trafficLightOffset`
+ * of 10, 10 and puts one every 20px: from 19 to 73px across, and from 19 to 33px down.
+ */
+function MacButtons() {
+  return (
+    <div className="ck-preview__buttons" aria-hidden="true">
+      <span />
+      <span />
+      <span />
     </div>
   );
 }

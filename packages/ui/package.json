@@ -36,7 +36,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p tsconfig.types.json",
     "test": "bun test test/access.test.tsx test/command-confirm.test.tsx test/conversation.test.tsx test/preview-and-boundary.test.tsx test/shell.test.tsx test/ssr.test.tsx test/tailwind-tokens.test.ts && bun test test/interaction.test.tsx"
   },
   "peerDependencies": {

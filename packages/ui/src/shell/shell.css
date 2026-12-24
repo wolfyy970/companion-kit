@@ -90,6 +90,11 @@
   pointer-events: none;
 }
 
+/* A narrow window's drawer and inspector fill it. They start below the lane, and the lane stays above them. */
+.ck-shell[data-narrow] .ck-titlebar {
+  z-index: 61;
+}
+
 .ck-titlebar__drag {
   height: 100%;
   pointer-events: auto;
@@ -113,6 +118,11 @@
 
 .ck-rail[data-collapsed] {
   width: 56px;
+}
+
+/* The Mac's three buttons lie on it, from 19 to 73px, and its icons stand under their middle. */
+.ck-shell[data-desktop-chrome] .ck-rail[data-collapsed] {
+  width: 92px;
 }
 
 .ck-rail__brand {
@@ -139,6 +149,12 @@
   border-radius: var(--radius-md);
   background: var(--color-well);
   color: var(--color-ink);
+}
+
+/* One without a size of its own would be as large as the browser likes. */
+.ck-rail__mark :is(svg, img) {
+  max-width: 20px;
+  max-height: 20px;
 }
 
 .ck-rail__brand-text {
@@ -407,11 +423,6 @@
   app-region: no-drag;
 }
 
-/* The Mac's three buttons reach past the collapsed sidebar. */
-.ck-shell[data-desktop-chrome][data-collapsed] .ck-topstrip {
-  padding-left: 20px;
-}
-
 .ck-shell__status {
   color: var(--color-muted);
   font-size: 12.5px;
@@ -437,6 +448,11 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
+}
+
+/* Below a bar or a request the page starts as far down as it does below the empty strip. */
+.ck-shell:not([data-narrow]) .ck-shell__main:has(> [role="status"] > .ck-banner, > .ck-shell__asks) .ck-shell__content {
+  padding-top: 40px;
 }
 
 /* ---------- narrow: a top bar and a drawer ---------- */
@@ -503,11 +519,7 @@
   line-height: 30px;
 }
 
-/* ---------- inspector drawer ---------- */
-.ck-inspector-backdrop {
-  display: none;
-}
-
+/* ---------- inspector ---------- */
 .ck-inspector {
   flex: none;
   display: flex;
@@ -568,6 +580,10 @@
   width: 100%;
 }
 
+.ck-shell[data-desktop-chrome][data-narrow] .ck-inspector {
+  padding-top: var(--titlebar-height);
+}
+
 /* ---------- settings ---------- */
 .ck-settings {
   max-width: 920px;
@@ -589,22 +605,13 @@
   gap: var(--space-xl);
 }
 
-/* Twice the class, to win over `.ck-tabs` further down. */
-.ck-settings__tabs.ck-settings__tabs {
+.ck-settings__tabs[aria-orientation="vertical"] {
   flex: 0 0 200px;
-  flex-direction: column;
-  gap: 0;
-  border-bottom: 0;
 }
 
-.ck-settings__tabs .ck-tabs__tab {
-  width: 100%;
-  border-bottom: 0;
-  border-left: 2px solid transparent;
-}
-
-.ck-settings__tabs .ck-tabs__tab[data-active] {
-  border-left-color: var(--color-accent);
+.ck-settings__tabs[aria-orientation="horizontal"] {
+  flex: 1 1 100%;
+  overflow-x: auto;
 }
 
 .ck-settings__pane {
@@ -667,24 +674,6 @@
 
 .ck-shell[data-narrow] .ck-settings {
   padding: var(--space-md) var(--space-md) 56px;
-}
-
-.ck-shell[data-narrow] .ck-settings__tabs.ck-settings__tabs {
-  flex: 1 1 100%;
-  flex-direction: row;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--color-hairline);
-}
-
-.ck-shell[data-narrow] .ck-settings__tabs .ck-tabs__tab {
-  width: auto;
-  border-left: 0;
-  border-bottom: 2px solid transparent;
-  white-space: nowrap;
-}
-
-.ck-shell[data-narrow] .ck-settings__tabs .ck-tabs__tab[data-active] {
-  border-bottom-color: var(--color-accent);
 }
 
 /* ---------- buttons ---------- */
@@ -830,15 +819,9 @@
   white-space: nowrap;
 }
 
-.ck-badge--accent {
+.ck-badge:is([data-tone="accent"], [data-tone="info"]) {
   background: var(--color-accent-wash);
   color: var(--color-accent);
-}
-
-.ck-badge--warn,
-.ck-badge--danger,
-.ck-badge--ok {
-  color: var(--color-muted);
 }
 
 .ck-dot {
@@ -1081,12 +1064,29 @@
   font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
 }
 
 .ck-tabs__tab[data-active] {
   color: var(--color-ink);
   border-bottom-color: var(--color-accent);
+}
+
+.ck-tabs[aria-orientation="vertical"] {
+  flex-direction: column;
+  gap: 0;
+  border-bottom: 0;
+}
+
+.ck-tabs[aria-orientation="vertical"] .ck-tabs__tab {
+  border-bottom: 0;
+  border-left: 2px solid transparent;
+  white-space: normal;
+}
+
+.ck-tabs[aria-orientation="vertical"] .ck-tabs__tab[data-active] {
+  border-left-color: var(--color-accent);
 }
 
 .ck-tooltip {
@@ -1701,6 +1701,33 @@
   background: var(--color-canvas);
 }
 
+/* The Mac's own buttons lie over whatever the window shows, so here too. */
+.ck-preview__buttons {
+  position: absolute;
+  top: 19px;
+  left: 19px;
+  z-index: 100;
+  display: flex;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.ck-preview__buttons > span {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  color: var(--color-status-danger);
+  background: currentColor;
+}
+
+.ck-preview__buttons > span:nth-child(2) {
+  color: var(--color-status-warn);
+}
+
+.ck-preview__buttons > span:nth-child(3) {
+  color: var(--color-status-ok);
+}
+
 .ck-preview__bar {
   position: fixed;
   bottom: var(--space-md);
@@ -1758,12 +1785,7 @@
   color: var(--color-ink);
 }
 
-/* ---------- badge info tone, card sub-parts, segmented size/fullWidth ---------- */
-.ck-badge--info {
-  background: var(--color-accent-wash);
-  color: var(--color-accent);
-}
-
+/* ---------- card sub-parts, segmented size/fullWidth ---------- */
 .ck-card__header {
   display: flex;
   align-items: flex-start;

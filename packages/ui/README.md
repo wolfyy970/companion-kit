@@ -51,7 +51,11 @@ const connection: ShellConnection = { state: "live", serverLabel: "basil.lan", r
 The shell draws the sidebar, Settings in it, the search (Cmd+K), the number keys and what
 is wrong with the connection from these facts. There is no slot for an app's own layout:
 if a fact is missing, it is added here, for every app. `view` is one of the places or
-`"settings"`, and with its type known a second Settings among the places does not compile.
+`"settings"`. A second Settings among the places does not compile, also where the app's own type
+for `view` has it, unless that type is any string.
+
+The details of one picked thing are facts as well: `inspector={{ title, subtitle, actions, content, onClose }}`,
+and nothing while none is picked. The shell draws the pane beside the page and closes it on Esc.
 
 When the server doesn't answer (`offline`), go on trying and leave the page and the numbers as
 they were last read: the shell says how old they are, from `lastReadAt`. When it refuses the

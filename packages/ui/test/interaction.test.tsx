@@ -79,6 +79,7 @@ const { InlineConfirm } = await import("../src/confirm/InlineConfirm.js");
 const { ConversationBoard } = await import("../src/conversation/ConversationBoard.js");
 const { DashboardSquare01Icon } = await import("@hugeicons/core-free-icons");
 const { Dialog } = await import("../src/primitives/Dialog.js");
+const { Tabs } = await import("../src/primitives/Controls.js");
 const { AccessRequests, ProjectKeys } = await import("../src/access/index.js");
 
 const host = () => {
@@ -210,11 +211,104 @@ describe("AppShell in the DOM", () => {
     close();
   });
 
-  it("closes the inspector on Esc", () => {
-    const { did, close } = open({ inspector: <aside>Inspector</aside>, inspectorOpen: true, onCloseInspector: () => did.push("closed") });
-    key(win, "Escape");
-    expect(did).toEqual(["closed"]);
-    close();
+  describe("with something picked", () => {
+    const { useState } = React;
+    /** An app as the real ones are: `onClose` is another function at every render. */
+    function App({ did, title = "nightly-backup" }: { did: string[]; title?: string }) {
+      const [picked, setPicked] = useState(false);
+      return (
+        <AppShell
+          brand={{ name: "Kit", mark: null }}
+          places={[]}
+          activeId={null}
+          onSelect={() => undefined}
+          connection={{ state: "live" }}
+          inspector={picked ? { title, content: <input aria-label="Name" />, onClose: () => (did.push("closed"), setPicked(false)) } : null}
+        >
+          <button onClick={() => setPicked(true)}>Pick</button>
+        </AppShell>
+      );
+    }
+    function pick() {
+      const did: string[] = [];
+      const { root } = render(<App did={did} />);
+      const one = (selector: string) => win.document.querySelector(selector) as unknown as HTMLElement | null;
+      const button = [...win.document.querySelectorAll("button")].find((b) => b.textContent === "Pick") as unknown as HTMLElement;
+      button.focus();
+      act(() => button.click());
+      const focused = () => win.document.activeElement as unknown as HTMLElement;
+      return { did, root, one, button, focused, close: () => act(() => root.unmount()) };
+    }
+
+    it("closes once on Esc, wherever the focus is, and gives it back", () => {
+      for (const from of ["window", "field"] as const) {
+        const { did, one, button, focused, close } = pick();
+        expect(focused()).toBe(one(".ck-inspector")!);
+        if (from === "field") one("input")!.focus();
+        key(from === "field" ? one("input")! : win, "Escape");
+        expect(did).toEqual(["closed"]);
+        expect(one(".ck-inspector")).toBeNull();
+        expect(focused()).toBe(button);
+        close();
+      }
+    });
+
+    it("leaves the focus in its field while the app draws itself again", () => {
+      const { did, root, one, focused, close } = pick();
+      one("input")!.focus();
+      act(() => root.render(<App did={did} title="weekly-backup" />));
+      expect(one("h2")!.textContent).toBe("weekly-backup");
+      expect(focused()).toBe(one("input")!);
+      close();
+    });
+
+    it("stays when something in it has taken the key", () => {
+      const { did, one, close } = pick();
+      one("input")!.addEventListener("keydown", (e) => e.preventDefault());
+      key(one("input")!, "Escape");
+      expect(did).toEqual([]);
+      close();
+    });
+  });
+});
+
+describe("Tabs in the DOM", () => {
+  /** Goes through three tabs with the keys, and says which was open and focused after each. */
+  function press(node: (value: string, onChange: (v: string) => void) => React.ReactNode, keys: string[]) {
+    const { root } = render(<Held>{node}</Held>);
+    const said = keys.map((k) => {
+      key(win.document.activeElement === (win.document.body as unknown) ? selected() : (win.document.activeElement as unknown as HTMLElement), k);
+      expect(win.document.activeElement as unknown as HTMLElement).toBe(selected());
+      return selected().textContent;
+    });
+    act(() => root.unmount());
+    return said;
+  }
+  const selected = () => win.document.querySelector('[role="tab"][aria-selected="true"]') as unknown as HTMLElement;
+  function Held({ children }: { children: (value: string, onChange: (v: string) => void) => React.ReactNode }) {
+    const [value, setValue] = React.useState("a");
+    return children(value, setValue);
+  }
+  const tabs = ["a", "b", "c"].map((value) => ({ value, label: value.toUpperCase() }));
+
+  it("go with Left and Right in a row, and with Up and Down in a column, and take the focus along", () => {
+    const row = (value: string, onChange: (v: string) => void) => <Tabs label="Row" value={value} tabs={tabs} onChange={onChange} />;
+    const column = (value: string, onChange: (v: string) => void) => <Tabs label="Column" orientation="vertical" value={value} tabs={tabs} onChange={onChange} />;
+    expect(press(row, ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft"])).toEqual(["B", "C", "A", "C"]);
+    expect(press(column, ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp"])).toEqual(["B", "C", "A", "C"]);
+  });
+
+  it("stand in a column in Settings, and in a row where the shell is narrow", () => {
+    for (const [width, orientation] of [[1200, "vertical"], [375, "horizontal"]] as const) {
+      Object.defineProperty(win.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => width });
+      const { root } = render(
+        <AppShell brand={{ name: "Kit", mark: null }} places={[]} activeId="settings" onSelect={() => undefined} connection={{ state: "live" }}>
+          <SettingsShell connection={{ state: "live" }} account={null} colorScheme="dark" onColorSchemeChange={() => undefined} />
+        </AppShell>,
+      );
+      expect(win.document.querySelector('[role="tablist"]')!.getAttribute("aria-orientation")).toBe(orientation);
+      act(() => root.unmount());
+    }
   });
 });
 

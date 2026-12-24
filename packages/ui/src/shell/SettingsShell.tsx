@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { ComputerDesk01Icon, Key01Icon, Plug01Icon, ServerStack01Icon, Sun03Icon } from "@hugeicons/core-free-icons";
+import { NarrowContext } from "./narrow.js";
 import { STATE_WORDS, type ShellConnection } from "./types.js";
 import type { ColorSchemePreference } from "../tokens/color-scheme.js";
 import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
@@ -96,6 +97,7 @@ function ServerRows({ connection, onChangeServer, account }: Pick<SettingsShellP
  */
 export function SettingsShell({ section, onSectionChange, defaultSection = "server", connection, onChangeServer, account, colorScheme, onColorSchemeChange, panes: given = {}, ownSection: givenSection }: SettingsShellProps) {
   const [inner, setInner] = useState<SettingsSectionId>(defaultSection);
+  const narrow = useContext(NarrowContext);
   const refused = connection.state === "unauthorized";
   const panes: typeof given = refused ? { desktop: given.desktop } : given;
   const ownSection = refused ? undefined : givenSection;
@@ -137,6 +139,7 @@ export function SettingsShell({ section, onSectionChange, defaultSection = "serv
         <Tabs
           label="Settings sections"
           className="ck-settings__tabs"
+          orientation={narrow ? "horizontal" : "vertical"}
           value={open.id}
           onChange={(next) => {
             setInner(next);

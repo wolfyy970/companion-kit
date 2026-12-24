@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import {
   Cancel01Icon,
   Key01Icon,
@@ -9,7 +9,9 @@ import {
   SidebarLeftIcon,
   WifiOff01Icon,
 } from "@hugeicons/core-free-icons";
-import { STATE_WORDS, type ConnectionState, type ShellBrand, type ShellConnection, type ShellPlace, type WaitingForOwner } from "./types.js";
+import { Inspector } from "./Inspector.js";
+import { NarrowContext, useNarrow } from "./narrow.js";
+import { STATE_WORDS, type ConnectionState, type ShellBrand, type ShellConnection, type ShellInspector, type ShellPlace, type WaitingForOwner } from "./types.js";
 import { AccessRequests, type AccessRequestsProps } from "../access/AccessScreens.js";
 import { CommandPalette, type CommandItem } from "../command/CommandPalette.js";
 import { detectPlatform, dispatchShortcut, formatShortcut, isEditableTarget } from "../command/shortcuts.js";
@@ -37,30 +39,9 @@ export interface AppShellProps<Id extends string> {
   onRefresh?: () => void;
   /** The shell is a Mac app's window without a title bar: it fills the window, and keeps clear of its buttons. */
   desktopChrome?: boolean;
-  /** Optional 380px right-hand InspectorDrawer. */
-  inspector?: ReactNode;
-  inspectorOpen?: boolean;
-  onCloseInspector?: () => void;
+  /** The details of one thing, beside the page. Nothing while none is picked. */
+  inspector?: ShellInspector | null;
   children: ReactNode;
-}
-
-/** The width of the shell itself, not of the window, at which the sidebar becomes a drawer. */
-const NARROW_PX = 680;
-
-function useNarrow(ref: RefObject<HTMLElement | null>): boolean {
-  // The first render is the wide one everywhere, so that the server and the browser agree.
-  const [narrow, setNarrow] = useState(false);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const measure = () => setNarrow(el.clientWidth > 0 && el.clientWidth <= NARROW_PX);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [ref]);
-  return narrow;
 }
 
 const waitingWords = (w: WaitingForOwner) => `${w.count} to ${w.todo}`;
@@ -200,8 +181,6 @@ function Frame<Id extends string>({
   onRefresh,
   desktopChrome = false,
   inspector,
-  inspectorOpen = false,
-  onCloseInspector,
   children,
 }: AppShellProps<Id>) {
   const shellRef = useRef<HTMLDivElement>(null);
@@ -216,7 +195,7 @@ function Frame<Id extends string>({
 
   const collapsed = railCollapsed && !narrow;
   const drawer = drawerOpen && narrow;
-  // The types refuse a place called "settings" where the app's ids are known. This is for where they aren't.
+  // The types refuse a place called "settings" unless an id is any string. This is for there.
   const places = useMemo(() => given.filter((p) => (p.id as string) !== "settings"), [given]);
 
   const select = useCallback(
@@ -250,16 +229,17 @@ function Frame<Id extends string>({
     return () => window.removeEventListener("keydown", handler);
   }, [onRefresh, openSettings, places, select, toggleRail]);
 
-  // Esc closes the drawer first, then the inspector.
+  // Esc closes the drawer first, then the inspector. A dialog or a menu that took the key keeps it.
+  const closeInspector = inspector?.onClose;
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       if (drawer) setDrawerOpen(false);
-      else if (inspectorOpen) onCloseInspector?.();
+      else closeInspector?.();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [drawer, inspectorOpen, onCloseInspector]);
+  }, [drawer, closeInspector]);
 
   // While the drawer is open the focus is in it and the page behind it stays put. Afterwards both are as before.
   useEffect(() => {
@@ -327,16 +307,13 @@ function Frame<Id extends string>({
   const quiet = connection.state === "reconnecting" || connection.state === "unknown";
   const notice = quiet ? STATE_WORDS[connection.state] : connection.readOnly ? "Read only" : null;
   const status = notice && (narrow || collapsed) ? <span className="ck-shell__status">{notice}</span> : null;
-  const showInspector = inspectorOpen && Boolean(inspector);
 
   return (
     <div
       ref={shellRef}
       className="ck-shell"
-      data-collapsed={collapsed || undefined}
       data-narrow={narrow || undefined}
       data-desktop-chrome={desktopChrome || undefined}
-      data-inspector-open={showInspector || undefined}
     >
       {desktopChrome ? (
         <div className="ck-titlebar">
@@ -382,8 +359,10 @@ function Frame<Id extends string>({
           </div>
         ) : null}
         <div className="ck-shell__body">
-          <main className="ck-shell__content">{children}</main>
-          {showInspector ? inspector : null}
+          <main className="ck-shell__content">
+            <NarrowContext.Provider value={narrow}>{children}</NarrowContext.Provider>
+          </main>
+          {inspector ? <Inspector {...inspector} /> : null}
         </div>
       </div>
       <CommandPalette open={searching} onOpenChange={setSearching} items={found} placeholder={searchPlaceholder} />

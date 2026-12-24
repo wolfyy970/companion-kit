@@ -1,67 +1,36 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { IconButton } from "../primitives/Button.js";
-
-export interface InspectorDrawerProps {
-  title: string;
-  subtitle?: string;
-  open: boolean;
-  onClose: () => void;
-  /** Quiet actions in the header, e.g. a CopyButton or a menu trigger. */
-  actions?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}
+import type { ShellInspector } from "./types.js";
 
 /**
- * The standard 380px right-hand detail pane. Esc closes it (the shell also
- * listens, but the pane handles its own focus first). On phones it becomes a
- * full-height sheet over the content.
+ * The pane on the right with the details of one thing, 380px wide, and the whole window
+ * where that is narrow. The shell draws it from the app's facts and closes it on Esc.
+ * While it is open the focus is in it, and afterwards where it was.
  */
-export function InspectorDrawer({ title, subtitle, open, onClose, actions, children, className }: InspectorDrawerProps) {
+export function Inspector({ title, subtitle, actions, content, onClose }: ShellInspector) {
   const ref = useRef<HTMLElement>(null);
-  const titleId = `ck-inspector-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+  const titleId = useId();
 
   useEffect(() => {
-    if (!open) return;
-    const prev = document.activeElement as HTMLElement | null;
+    const before = document.activeElement as HTMLElement | null;
     ref.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    ref.current?.addEventListener("keydown", onKey);
-    return () => {
-      ref.current?.removeEventListener("keydown", onKey);
-      prev?.focus?.();
-    };
-  }, [open, onClose]);
+    return () => before?.focus?.();
+  }, []);
 
-  if (!open) return null;
   return (
-    <>
-      <div className="ck-inspector-backdrop" onClick={onClose} />
-      <aside
-        ref={ref}
-        className={["ck-inspector", className].filter(Boolean).join(" ")}
-        role="complementary"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-      >
-        <header className="ck-inspector__head">
-          <div className="ck-inspector__titles">
-            <h2 id={titleId} className="ck-inspector__title">
-              {title}
-            </h2>
-            {subtitle ? <p className="ck-inspector__subtitle">{subtitle}</p> : null}
-          </div>
-          {actions ? <div className="ck-inspector__actions">{actions}</div> : null}
-          <IconButton label="Close inspector" icon={Cancel01Icon} size="sm" onClick={onClose} />
-        </header>
-        <div className="ck-inspector__body">{children}</div>
-      </aside>
-    </>
+    <aside ref={ref} className="ck-inspector" aria-labelledby={titleId} tabIndex={-1}>
+      <header className="ck-inspector__head">
+        <div className="ck-inspector__titles">
+          <h2 id={titleId} className="ck-inspector__title">
+            {title}
+          </h2>
+          {subtitle ? <p className="ck-inspector__subtitle">{subtitle}</p> : null}
+        </div>
+        {actions ? <div className="ck-inspector__actions">{actions}</div> : null}
+        <IconButton label="Close details" icon={Cancel01Icon} size="sm" onClick={onClose} />
+      </header>
+      <div className="ck-inspector__body">{content}</div>
+    </aside>
   );
 }

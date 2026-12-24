@@ -9,7 +9,6 @@ import {
 import { AppShell, type AppShellProps } from "../src/shell/AppShell";
 import type { ShellConnection, ShellPlace } from "../src/shell/types";
 import { When } from "../src/time";
-import { InspectorDrawer } from "../src/shell/InspectorDrawer";
 import { SettingsShell } from "../src/shell/SettingsShell";
 import { ConnectionBanner } from "../src/status/ConnectionBanner";
 import { EmptyState, ErrorState, OneTimeTokenReveal } from "../src/status/States";
@@ -85,6 +84,12 @@ describe("AppShell", () => {
     expect(renderToStaticMarkup(shell())).not.toContain("electrobun-webkit-app-region-drag");
   });
 
+  it("draws the inspector from what was picked, and nothing while nothing is", () => {
+    const picked = { title: "nightly-backup", subtitle: "Schedule", actions: <button>Copy</button>, content: <p>Runs at 03:00</p>, onClose: noop };
+    for (const part of ["nightly-backup", "Schedule", "Copy", "Runs at 03:00"]) expect(words(shell({ inspector: picked }))).toContain(part);
+    for (const inspector of [undefined, null]) expect(renderToStaticMarkup(shell({ inspector }))).not.toContain("<aside");
+  });
+
   it("puts agents that ask to be let in above the page, under the app's name", () => {
     const request = { id: "r", phrase: "amber-cedar-41", access: "read" as const, project: "shop", project_name: "Shop", holder: "Claude" };
     expect(words(shell({ accessRequests: { requests: [request], onAnswer: noop } }))).toContain("Shop wants to look at Kit");
@@ -96,10 +101,9 @@ describe("AppShell", () => {
       brand: { name: "Kit", mark: null, open: "Harbour Books" },
       settings: { waiting: { count: 2, todo: "approve" } },
       accessRequests: { requests: [request], onAnswer: noop },
-      inspector: <aside>Details</aside>,
-      inspectorOpen: true,
+      inspector: { title: "nightly-backup", content: "Runs at 03:00", onClose: noop },
     };
-    const WHAT_WAS_READ = ["Page", "Harbour Books", "1 to answer", "2 to approve", "Shop wants", "Details"];
+    const WHAT_WAS_READ = ["Page", "Harbour Books", "1 to answer", "2 to approve", "Shop wants", "nightly-backup", "Runs at 03:00"];
     const said = (state: ShellConnection["state"], more: Partial<AppShellProps<string>> = {}) => words(shell({ ...read, connection: { state, serverLabel: "basil.lan", lastReadAt: ago(8) }, ...more }));
 
     it("offline keeps everything that was read, and says how old it is above the page and in the foot", () => {
@@ -215,13 +219,6 @@ describe("SettingsShell", () => {
   });
 });
 
-describe("InspectorDrawer", () => {
-  it("is there only when open", () => {
-    expect(renderToStaticMarkup(<InspectorDrawer title="Details" open={false} onClose={noop}>x</InspectorDrawer>)).toBe("");
-    expect(words(<InspectorDrawer title="Details" subtitle="Selected" open onClose={noop}>x</InspectorDrawer>)).toContain("Details");
-  });
-});
-
 describe("primitives", () => {
   it("Button variants and states", () => {
     expect(renderToStaticMarkup(<Button variant="primary">Save</Button>)).toContain("ck-btn--primary");
@@ -234,7 +231,7 @@ describe("primitives", () => {
   });
 
   it("Badge, Card, StatusDot, Spinner", () => {
-    expect(renderToStaticMarkup(<Badge tone="accent" dot>Live</Badge>)).toContain("ck-badge--accent");
+    expect(renderToStaticMarkup(<Badge tone="accent" dot>Live</Badge>)).toContain('data-tone="accent"');
     expect(renderToStaticMarkup(<Card>Body</Card>)).toContain("ck-card--surface");
     expect(renderToStaticMarkup(<StatusDot tone="warn" label="Stale" />)).toContain('data-tone="warn"');
     expect(renderToStaticMarkup(<Spinner />)).toContain('role="status"');
@@ -269,7 +266,6 @@ describe("primitives", () => {
 
   it("Badge info tone, CardHeader and CardContent", () => {
     const info = renderToStaticMarkup(<Badge tone="info">Updated</Badge>);
-    expect(info).toContain("ck-badge--info");
     expect(info).toContain('data-tone="info"');
     const card = renderToStaticMarkup(
       <Card padded={false}>
