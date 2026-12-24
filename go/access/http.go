@@ -49,22 +49,27 @@ func (s *Store) Handle(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/connect", s.connect)
 	mux.HandleFunc("POST /v1/connect/key", s.connectKey)
 
-	mux.HandleFunc("GET /v1/connect", s.as(Key.Sees, func(w http.ResponseWriter, r *http.Request, _ Key) {
-		reply(w, http.StatusOK, map[string]string{"address": s.Address(r)})
+	mux.HandleFunc("GET /v1/connect", s.as(Read, func(w http.ResponseWriter, r *http.Request, _ Key) {
+		reply(w, http.StatusOK, map[string]any{
+			"address": s.Address(r),
+			"can":     map[string]string{Read: s.cfg.Can.Read, Write: s.cfg.Can.Write},
+		})
 	}))
-	mux.HandleFunc("GET /v1/me", s.as(anyKey, func(w http.ResponseWriter, _ *http.Request, k Key) {
+	mux.HandleFunc("GET /v1/me", s.as(anyAccess, func(w http.ResponseWriter, _ *http.Request, k Key) {
 		k, err := s.placed(k)
 		if err != nil {
 			answer(w, 0, nil, err)
 			return
 		}
-		reply(w, http.StatusOK, map[string]any{"id": k.ID, "access": k.Access, "project": k.Project, "holder": k.Holder, "subject": k.Subject})
+		reply(w, http.StatusOK, map[string]any{
+			"says": s.Says(k), "id": k.ID, "access": k.Access, "project": k.Project, "holder": k.Holder, "subject": k.Subject,
+		})
 	}))
-	mux.HandleFunc("GET /v1/projects", s.as(Key.Sees, func(w http.ResponseWriter, _ *http.Request, _ Key) {
+	mux.HandleFunc("GET /v1/projects", s.as(Read, func(w http.ResponseWriter, _ *http.Request, _ Key) {
 		out, err := s.Projects()
 		answer(w, http.StatusOK, out, err)
 	}))
-	mux.HandleFunc("POST /v1/projects", s.as(isOwner, func(w http.ResponseWriter, r *http.Request, _ Key) {
+	mux.HandleFunc("POST /v1/projects", s.as(Owner, func(w http.ResponseWriter, r *http.Request, _ Key) {
 		var body struct{ ID, Name string }
 		if !read(w, r, &body) {
 			return
@@ -72,15 +77,15 @@ func (s *Store) Handle(mux *http.ServeMux) {
 		p, err := s.AddProject(body.ID, body.Name)
 		answer(w, http.StatusCreated, map[string]any{"project": p}, err)
 	}))
-	mux.HandleFunc("DELETE /v1/projects/{id}", s.as(isOwner, func(w http.ResponseWriter, r *http.Request, _ Key) {
+	mux.HandleFunc("DELETE /v1/projects/{id}", s.as(Owner, func(w http.ResponseWriter, r *http.Request, _ Key) {
 		answer(w, http.StatusOK, done, s.RemoveProject(r.PathValue("id")))
 	}))
 
-	mux.HandleFunc("GET /v1/requests", s.as(isOwner, func(w http.ResponseWriter, _ *http.Request, _ Key) {
+	mux.HandleFunc("GET /v1/requests", s.as(Owner, func(w http.ResponseWriter, _ *http.Request, _ Key) {
 		out, err := s.Waiting()
 		answer(w, http.StatusOK, out, err)
 	}))
-	mux.HandleFunc("POST /v1/requests/{id}", s.as(isOwner, func(w http.ResponseWriter, r *http.Request, k Key) {
+	mux.HandleFunc("POST /v1/requests/{id}", s.as(Owner, func(w http.ResponseWriter, r *http.Request, k Key) {
 		var body struct {
 			Allow  *bool  `json:"allow"`
 			Access string `json:"access"`
@@ -100,11 +105,11 @@ func (s *Store) Handle(mux *http.ServeMux) {
 		Key
 		Raw string `json:"key"`
 	}
-	mux.HandleFunc("GET /v1/keys", s.as(isOwner, func(w http.ResponseWriter, _ *http.Request, _ Key) {
+	mux.HandleFunc("GET /v1/keys", s.as(Owner, func(w http.ResponseWriter, _ *http.Request, _ Key) {
 		out, err := s.Keys()
 		answer(w, http.StatusOK, out, err)
 	}))
-	mux.HandleFunc("POST /v1/keys", s.as(isOwner, func(w http.ResponseWriter, r *http.Request, k Key) {
+	mux.HandleFunc("POST /v1/keys", s.as(Owner, func(w http.ResponseWriter, r *http.Request, k Key) {
 		var body struct{ Access, Project, Holder string }
 		if !read(w, r, &body) {
 			return
@@ -112,22 +117,22 @@ func (s *Store) Handle(mux *http.ServeMux) {
 		key, raw, err := s.makeKey(k, body.Access, body.Project, body.Holder)
 		answer(w, http.StatusCreated, made{key, raw}, err)
 	}))
-	mux.HandleFunc("POST /v1/keys/{id}/replace", s.as(isOwner, func(w http.ResponseWriter, r *http.Request, k Key) {
+	mux.HandleFunc("POST /v1/keys/{id}/replace", s.as(Owner, func(w http.ResponseWriter, r *http.Request, k Key) {
 		key, raw, err := s.replaceKey(k, r.PathValue("id"))
 		answer(w, http.StatusCreated, made{key, raw}, err)
 	}))
-	mux.HandleFunc("DELETE /v1/keys/{id}", s.as(isOwner, func(w http.ResponseWriter, r *http.Request, _ Key) {
+	mux.HandleFunc("DELETE /v1/keys/{id}", s.as(Owner, func(w http.ResponseWriter, r *http.Request, _ Key) {
 		answer(w, http.StatusOK, done, s.RemoveKey(r.PathValue("id")))
 	}))
 }
 
 var done = map[string]bool{"ok": true}
 
-func anyKey(Key) bool    { return true }
-func isOwner(k Key) bool { return k.Access == Owner }
+const anyAccess = "" // what a call needs that every key may make
 
-// as runs a call for a key that may make it.
-func (s *Store) as(may func(Key) bool, next func(http.ResponseWriter, *http.Request, Key)) http.HandlerFunc {
+// as runs a call for a key that may make it: every key, one that sees, or the
+// owner's.
+func (s *Store) as(needs string, next func(http.ResponseWriter, *http.Request, Key)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		raw, ok := Bearer(r)
 		if !ok {
@@ -135,8 +140,8 @@ func (s *Store) as(may func(Key) bool, next func(http.ResponseWriter, *http.Requ
 			return
 		}
 		k, err := s.Who(raw)
-		if err == nil && !may(k) {
-			err = ErrNotAllowed
+		if err == nil && (needs == Read && !k.Sees() || needs == Owner && k.Access != Owner) {
+			err = s.NotAllowed(k, needs)
 		}
 		if err != nil {
 			answer(w, 0, nil, err)
@@ -204,7 +209,7 @@ func (s *Store) mayAsk(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if !s.cfg.ThroughProxy && proxied(r) {
-		fail(w, http.StatusForbidden, "keys are only given out on the server's own network. Use its local address")
+		fail(w, http.StatusForbidden, "keys are only given out on the server's own network, and not through this address. An agent goes on with \"If you can't ask for a key here\" in /llms.txt")
 		return false
 	}
 	// Only what this one address did counts, so nobody can shut out another.

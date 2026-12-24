@@ -197,7 +197,7 @@ func makeRoom(tx *sql.Tx, from Origin, now time.Time) error {
 // not with whoever had it made.
 func (s *Store) AllowReport(by Key, subject, holder string) (secret string, err error) {
 	if !by.Changes() || subject == "" {
-		return "", ErrNotAllowed
+		return "", s.NotAllowed(by, Write)
 	}
 	if holder, err = CheckName("holder", holder); err != nil {
 		return "", err

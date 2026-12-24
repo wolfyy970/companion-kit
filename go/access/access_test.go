@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -729,12 +730,23 @@ func TestTheAppIsToldOfANewProject(t *testing.T) {
 }
 
 func TestTheGuideSaysWhereToKeepTheKey(t *testing.T) {
-	if g := open(t, nil).Guide("http://notes"); !strings.Contains(g, "mkdir -p ~/.notes\n") || !strings.Contains(g, "-o ~/.notes/shop.key") {
+	if g := open(t, nil).Guide("http://notes"); !strings.Contains(g, "mkdir -p ~/.notes\n") || !strings.Contains(g, "-o ~/.notes/shop-read.key") {
 		t.Errorf("without a folder: %s", g)
 	}
 	g := open(t, func(c *Config) { c.Folder = "~/.notes-keys" }).Guide("http://notes")
-	if strings.Contains(g, "~/.notes/") || strings.Contains(g, "{") && strings.Contains(g, "{folder}") || strings.Count(g, "~/.notes-keys/shop.key") != 3 {
+	if strings.Contains(g, "~/.notes/") || !strings.Contains(g, "-o ~/.notes-keys/shop-read.key") {
 		t.Errorf("with one: %s", g)
+	}
+	if left := regexp.MustCompile(`\{(app|base|folder|key_env|can_[a-z]+)\}`).FindString(g); left != "" {
+		t.Errorf("%s was not filled in", left)
+	}
+}
+
+func TestTheKeyHasOneNameInEveryEnvironment(t *testing.T) {
+	for app, want := range map[string]string{"Notes": "NOTES_KEY", "Shop-list 2": "SHOP_LIST_2_KEY"} {
+		if got := keyEnv(app); got != want {
+			t.Errorf("%s: got %s, want %s", app, got, want)
+		}
 	}
 }
 

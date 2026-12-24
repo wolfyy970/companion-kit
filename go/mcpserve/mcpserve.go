@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -36,13 +37,18 @@ type Tool[C any] struct {
 type Server[C any] struct {
 	Name, Version string
 	Tools         []Tool[C]
-	// Who reads the caller's key. access.ErrNoKey and access.ErrNotAllowed
-	// refuse it.
+	// Who reads the caller's key. access.ErrNoKey refuses it, and so does
+	// access.ErrNotAllowed, in the error's own words: Store.NotAllowed has the
+	// right ones.
 	Who func(*http.Request) (C, error)
 	// May says whether a caller may use a tool. It decides what is listed and
 	// what is run.
 	May func(C, Tool[C]) bool
-	// Instructions is what a connecting agent is told first.
+	// Says is the line that tells a caller which access they have:
+	// Store.Says. A connecting agent is told it before anything else, and an
+	// agent that is refused a tool is told it again.
+	Says func(C) string
+	// Instructions is what a connecting agent is told after that, about the app.
 	Instructions func(C) string
 	// Text puts an error in words that are safe to send.
 	Text    func(error) string
@@ -61,7 +67,7 @@ func (s *Server[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnauthorized, nil, -32001, access.ErrNoKey.Error())
 		return
 	case errors.Is(err, access.ErrNotAllowed):
-		refuse(w, http.StatusForbidden, nil, -32003, "this key may not use MCP")
+		refuse(w, http.StatusForbidden, nil, -32003, err.Error())
 		return
 	case err != nil:
 		log.Printf("mcp: read key: %v", err)
@@ -103,7 +109,7 @@ func (s *Server[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: s.Name, Version: s.Version}, &mcp.ServerOptions{
-		Instructions: s.Instructions(caller),
+		Instructions: strings.TrimSpace(s.Says(caller) + "\n\n" + s.Instructions(caller)),
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
 	for _, t := range s.Tools {
@@ -113,7 +119,11 @@ func (s *Server[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: t.ReadOnly},
 			}, s.handler(caller, t))
 		} else if call.Method == "tools/call" && call.Params != nil && call.Params.Name == t.Name {
-			refuse(w, http.StatusForbidden, call.ID, -32003, "this key may not use that tool")
+			needs := access.Write
+			if t.ReadOnly {
+				needs = access.Read
+			}
+			refuse(w, http.StatusForbidden, call.ID, -32003, access.Needs(t.Name, needs, s.Says(caller)))
 			return
 		}
 	}

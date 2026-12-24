@@ -209,6 +209,7 @@ func start(t *testing.T, fault string) accesscheck.Target {
 		May: func(k access.Key, t mcpserve.Tool[access.Key]) bool {
 			return t.ReadOnly || k.Access == access.Write || n.is("a read key writes") && k.Access == access.Read
 		},
+		Says:         n.access.Says,
 		Instructions: func(access.Key) string { return "" },
 		Text:         func(err error) string { return err.Error() },
 	})

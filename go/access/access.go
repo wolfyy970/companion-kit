@@ -102,6 +102,9 @@ type Config struct {
 	// Folder is where the guide has an agent keep its key: ~/.<app> when
 	// empty. An app whose server keeps its own data there needs another.
 	Folder string
+	// Can is what a key may do here, in the app's own words. Agents and the
+	// owner read them, in Says, in the guide and in the prompts to copy.
+	Can Can
 	// Whose says which project a report key's subject belongs to now. Empty is
 	// the owner. A subject that moves takes its keys with it.
 	Whose func(subject string) (project string, err error)
@@ -177,6 +180,10 @@ func Open(db *sql.DB, cfg Config) (*Store, error) {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	var err error
+	if cfg.Can, err = cfg.Can.filled(); err != nil {
+		return nil, err
 	}
 	if _, err := db.Exec(schema); err != nil {
 		return nil, fmt.Errorf("access: set up tables: %w", err)

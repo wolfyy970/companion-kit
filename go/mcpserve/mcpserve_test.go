@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,14 +23,15 @@ func server() *Server[string] {
 			case "read", "write":
 				return raw, nil
 			case "report":
-				return "", access.ErrNotAllowed
+				return "", fmt.Errorf("sees nothing: %w", access.ErrNotAllowed)
 			case "broken":
 				return "", errors.New("a private detail")
 			}
 			return "", access.ErrNoKey
 		},
 		May:          func(who string, t Tool[string]) bool { return t.ReadOnly || who == "write" },
-		Instructions: func(who string) string { return "hello " + who },
+		Says:         func(who string) string { return "You have " + who + "." },
+		Instructions: func(string) string { return "This keeps notes." },
 		Text:         func(error) string { return "safe words" },
 		MaxBody:      1000,
 		Tools: []Tool[string]{
@@ -67,16 +69,17 @@ func TestWhatCallersHaveAlwaysSent(t *testing.T) {
 		has        string // somewhere in the answer
 	}{
 		{"no key", `{}`, nil, 401, "-32001"},
-		{"a report key", `{}`, as("report"), 403, "-32003"},
+		{"a report key", `{}`, as("report"), 403, "sees nothing"},
 		{"a key that can't be looked up", `{}`, as("broken"), 500, "could not be checked"},
 		{"a tool with no arguments", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"look"}}`, as("read"), 200, `"args":{}`},
 		{"a tool with null arguments", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"look","arguments":null}}`, as("read"), 200, `"args":{}`},
 		{"a content type of its own", `{"jsonrpc":"2.0","id":1,"method":"ping"}`, append(as("read"), "Content-Type", "text/plain"), 200, `"result":{}`},
 		{"a tool it may not use", `{"jsonrpc":"2.0","id":"abc","method":"tools/call","params":{"name":"change"}}`, as("read"), 403, `"id":"abc"`},
+		{"why it may not use it", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"change"}}`, as("read"), 403, "change needs WRITE access. You have read."},
 		{"a tool nobody has", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nothing"}}`, as("write"), 200, "-32602"},
 		{"a tool that fails", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"change"}}`, as("write"), 200, `"structuredContent":{"error":"safe words"}`},
 		{"a tool that fails and says more", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"taken"}}`, as("write"), 200, `"structuredContent":{"by":"someone"}`},
-		{"a handshake without params", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`, as("read"), 200, "hello read"},
+		{"a handshake without params", `{"jsonrpc":"2.0","id":1,"method":"initialize"}`, as("read"), 200, `"instructions":"You have read.\n\nThis keeps notes."`},
 		{"a notification", `{"jsonrpc":"2.0","method":"notifications/initialized"}`, as("read"), 202, ""},
 		{"something that isn't JSON", `hello`, as("read"), 400, ""},
 		{"far too much", strings.Repeat(" ", 1001), as("read"), 413, "too large"},
