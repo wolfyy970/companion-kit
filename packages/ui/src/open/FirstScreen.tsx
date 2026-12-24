@@ -66,10 +66,11 @@ function Screen({ app, mark, view, onAction, keyHint }: { app: string; mark: Rea
   const title = !view ? `Open ${app}` : view.at === "away" ? awayWords(view, app).title : (view.question?.title ?? `Open ${app}`);
   const heading = useRef<HTMLHeadingElement>(null);
   const place = `${view?.at} ${view?.at === "key" ? view.server?.id : ""}`;
-  const before = useRef(place);
+  const before = useRef(view?.open ? null : place); // With something open it came in place of the app.
   useEffect(() => {
-    // What had the focus is gone: whoever uses the keyboard or a screen reader goes on from the new heading.
-    if (before.current !== place && (!document.activeElement || document.activeElement === document.body)) heading.current?.focus();
+    // What had the focus is gone or out of sight: whoever uses the keyboard or a screen reader goes on from the new heading.
+    const on = document.activeElement;
+    if (before.current !== place && (!on || on === document.body || on.closest("[hidden]"))) heading.current?.focus();
     before.current = place;
   }, [place]);
   const part = view && { app, view, onAction };

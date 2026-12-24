@@ -12,8 +12,6 @@ Object.assign(g, { document: page.document, window: page, requestAnimationFrame:
 const { act, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { FirstScreen, shellConnection } = await import("../src/open/index.js");
-const { AppShell } = await import("../src/shell/index.js");
-const { Activity01Icon } = await import("@hugeicons/core-free-icons");
 
 const attic = { id: "http://attic.local:4400", name: "attic", address: "attic.local" };
 const basil = { id: "http://basil.lan:4400", name: "basil", address: "basil.lan" };
@@ -244,8 +242,11 @@ describe("the app itself", () => {
     await s.draw({ at: "away", problem: "no-answer" });
     // Nothing is said here: that is the shell's.
     expect(s.holder.textContent).toBe("Pressed 1");
+    s.button("Pressed 1").focus();
     await s.draw({ at: "choosing", back: true, server: null, problem: null });
     expect(s.holder.querySelector("[hidden]")!.textContent).toBe("Pressed 1");
+    // Whoever uses the keyboard goes on from its heading.
+    expect(document.activeElement?.tagName).toBe("H1");
     await s.press("Back");
     await s.draw({ at: "in" });
     s.button("Pressed 1");
@@ -291,37 +292,6 @@ describe("the shell of the app", () => {
   it("knows what others could read along", () => {
     const at = (id: string) => say({ open: { server: { ...attic, id }, turn: 1 } }).unencrypted;
     expect(["http://attic.local:4400", "https://attic.local", "http://localhost:4400", "http://127.0.0.1:4400"].map(at)).toEqual([true, false, false, false]);
-  });
-
-  it("is the one that says that the server is away, once, and leads on from there", async () => {
-    const did: string[] = [];
-    const actions: OpenAction[] = [];
-    const app = (more: Partial<OpenView> = {}) => (
-      <AppShell
-        brand={{ name: "Notes", mark: "N" }}
-        places={[{ id: "notes", label: "All notes", icon: Activity01Icon }]}
-        activeId="notes"
-        onSelect={(id) => did.push(id)}
-        connection={shellConnection({ app: "Notes", view: { ...view, ...more }, onAction: (a) => actions.push(a) })}
-      >
-        A note
-      </AppShell>
-    );
-    const away = { at: "away", problem: "no-answer", answeredAt: new Date(Date.now() - 8 * 60_000).toISOString() } as const;
-    const s = await show({ ...view, ...away }, app(away));
-    expect(s.holder.textContent!.match(/Can't reach attic/g)).toHaveLength(1);
-    expect(s.holder.textContent).toContain("Can't reach attic. Last read 8 min ago.");
-    expect(s.holder.textContent).toContain("A note");
-    await s.press("Try again");
-    await s.press("Choose another");
-    expect(actions).toEqual([{ do: "again" }, { do: "choose" }]);
-
-    // Its keys do nothing while it is out of sight.
-    const press = () => act(async () => void page.dispatchEvent(new page.KeyboardEvent("keydown", { key: "1", code: "Digit1", metaKey: true, bubbles: true })));
-    await press();
-    await s.draw({ at: "choosing", server: null, problem: null, back: true });
-    await press();
-    expect(did).toEqual(["notes"]);
   });
 });
 

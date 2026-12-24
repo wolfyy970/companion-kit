@@ -4,22 +4,20 @@ import {
   Key01Icon,
   Menu01Icon,
   RefreshIcon,
-  Search01Icon,
   Settings01Icon,
   SidebarLeftIcon,
-  ViewIcon,
-  WifiOff01Icon,
 } from "@hugeicons/core-free-icons";
 import { Inspector } from "./Inspector.js";
 import { NarrowContext, useNarrow } from "./narrow.js";
-import { STATE_WORDS, type ConnectionState, type ShellBrand, type ShellConnection, type ShellInspector, type ShellPlace, type WaitingForOwner } from "./types.js";
+import type { ShellBrand, ShellConnection, ShellInspector, ShellPlace, WaitingForOwner } from "./types.js";
 import { CommandPalette, type CommandItem } from "../command/CommandPalette.js";
 import { detectPlatform, dispatchShortcut, formatShortcut, isEditableTarget } from "../command/shortcuts.js";
-import { Icon, type IconSvgElement } from "../primitives/Icon.js";
+import { Icon } from "../primitives/Icon.js";
 import { IconButton } from "../primitives/Button.js";
+import { SearchButton } from "../primitives/SearchButton.js";
 import { ConnectionBanner } from "../status/ConnectionBanner.js";
+import { ServerState } from "../status/ServerState.js";
 import { EmptyState } from "../status/States.js";
-import { When } from "../time.js";
 
 export interface AppShellProps<Id extends string> {
   brand: ShellBrand;
@@ -95,36 +93,6 @@ function Row({ place, active, collapsed, onSelect }: { place: ShellPlace; active
         </a>
       ) : null}
     </div>
-  );
-}
-
-const STATE_ICON: Record<Exclude<ConnectionState, "live">, IconSvgElement> = {
-  reconnecting: RefreshIcon,
-  offline: WifiOff01Icon,
-  unauthorized: Key01Icon,
-  unknown: RefreshIcon,
-};
-
-/**
- * How it is with the server, in one line: "Live, read just now". A dot while all is well, and otherwise a glyph with a
- * shape of its own. Where there is no room for the words they are read out, and shown on hover.
- */
-function State({ connection: { state, serverLabel, readOnly, lastReadAt } }: { connection: ShellConnection }) {
-  const live = state === "live";
-  const words = `${STATE_WORDS[state]}${live && readOnly ? ", read only" : ""}`;
-  const icon = live ? (readOnly ? ViewIcon : null) : STATE_ICON[state];
-  return (
-    <span className="ck-rail__state" data-state={state} title={serverLabel ? `${words}: ${serverLabel}` : words}>
-      {icon ? <Icon icon={icon} size={14} /> : <span className="ck-dot" data-tone="ok" aria-hidden="true" />}
-      <span className="ck-rail__state-words">
-        {words}
-        {lastReadAt && state !== "unauthorized" && !(live && readOnly) ? (
-          <>
-            , read <When iso={lastReadAt} />
-          </>
-        ) : null}
-      </span>
-    </span>
   );
 }
 
@@ -205,7 +173,7 @@ function Frame<Id extends string>({
     [onSelect],
   );
   const openSettings = useCallback(() => select("settings"), [select]);
-  const search = () => {
+  const openSearch = () => {
     setDrawerOpen(false);
     setSearching(true);
   };
@@ -284,6 +252,8 @@ function Frame<Id extends string>({
   }, [collapsed, commands, onRefresh, openSettings, places, select, toggleRail]);
 
   const refresh = onRefresh ? <IconButton label="Refresh" icon={RefreshIcon} size="sm" onClick={onRefresh} /> : null;
+  const shortcut = formatShortcut("Meta+K", platform);
+  const search = <SearchButton iconOnly={collapsed} shortcut={shortcut} onClick={openSearch} />;
   const rail = (
     <nav id="ck-rail" className="ck-rail" data-collapsed={collapsed || undefined} aria-label="Main">
       <div className="ck-rail__brand">
@@ -297,14 +267,11 @@ function Frame<Id extends string>({
         {narrow ? <IconButton label="Close navigation" icon={Cancel01Icon} size="sm" onClick={() => setDrawerOpen(false)} /> : null}
       </div>
       <div className="ck-rail__status">
-        <State connection={connection} />
+        <ServerState connection={connection} iconOnly={collapsed} />
         {refresh}
+        {collapsed ? search : null}
       </div>
-      <button type="button" className="ck-rail__search" title={collapsed ? "Search" : undefined} onClick={search}>
-        <Icon icon={Search01Icon} />
-        <span className="ck-rail__label">Search</span>
-        <kbd className="ck-kbd">{formatShortcut("Meta+K", platform)}</kbd>
-      </button>
+      {collapsed ? null : <div className="ck-rail__search">{search}</div>}
       <ul className="ck-rail__places">
         {places.map((p) => (
           <li key={p.id}>
@@ -347,9 +314,9 @@ function Frame<Id extends string>({
               {brand.mark}
             </span>
             <span className="ck-rail__brand-name">{brand.name}</span>
-            <State connection={connection} />
+            <ServerState connection={connection} iconOnly />
             {refresh}
-            <IconButton label="Search" icon={Search01Icon} size="sm" onClick={search} />
+            <SearchButton iconOnly shortcut={shortcut} onClick={openSearch} />
           </header>
         ) : (
           <div className="ck-topstrip">

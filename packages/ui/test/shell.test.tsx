@@ -71,7 +71,7 @@ describe("AppShell", () => {
   it("says under its name how it is with the server, and when it was read", () => {
     const line = (connection: ShellConnection) => {
       const html = renderToStaticMarkup(shell({ connection }));
-      return text(/class="ck-rail__status">(.*?)<button/.exec(html)![1]!);
+      return text(/class="ck-rail__status">(.*?)<div class="ck-rail__search">/.exec(html)![1]!);
     };
     expect(line({ state: "live", serverLabel: "basil", lastReadAt: ago(0) })).toBe("Live, read just now");
     expect(line({ state: "live" })).toBe("Live");
@@ -85,10 +85,10 @@ describe("AppShell", () => {
 
   it("has the state, Refresh and Search at the top of the sidebar, in this order, and Settings once at its end", () => {
     const html = renderToStaticMarkup(shell({ onRefresh: noop }));
-    const at = ["ck-rail__brand-name", "ck-rail__state", 'aria-label="Refresh"', "ck-rail__search", "Queue", ">Settings<", "ck-shell__main"].map((part) => html.indexOf(part));
+    const at = ["ck-rail__brand-name", "ck-server", 'aria-label="Refresh"', "ck-input ck-searchbtn", "Queue", ">Settings<", "ck-shell__main"].map((part) => html.indexOf(part));
     expect(at.every((n) => n > 0)).toBe(true);
     expect([...at].sort((x, y) => x - y)).toEqual(at);
-    for (const part of ['aria-label="Refresh"', 'class="ck-rail__search"', ">Settings<"]) expect(html.split(part)).toHaveLength(2);
+    for (const part of ['aria-label="Refresh"', 'ck-searchbtn"', ">Settings<"]) expect(html.split(part)).toHaveLength(2);
     expect(html).not.toContain("ck-banner");
   });
 

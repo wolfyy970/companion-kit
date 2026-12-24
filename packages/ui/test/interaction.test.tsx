@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { OpenAction, OpenView } from "../src/open/types.js";
 
 /**
  * DOM interaction tests for the stateful pieces: AppShell's keys, links and
@@ -72,6 +73,7 @@ g.IS_REACT_ACT_ENVIRONMENT = true;
 const React = await import("react");
 const { createRoot: mount } = await import("react-dom/client");
 const { AppShell } = await import("../src/shell/AppShell.js");
+const { FirstScreen, shellConnection } = await import("../src/open/index.js");
 const { SettingsShell } = await import("../src/shell/SettingsShell.js");
 const { CommandPalette, rankCommands } = await import("../src/command/CommandPalette.js");
 const { ConfirmDialog } = await import("../src/confirm/ConfirmDialog.js");
@@ -146,7 +148,7 @@ describe("AppShell in the DOM", () => {
     const next = open({ connection: { state: "live", readOnly: true } });
     expect(next.named("Expand the sidebar")).toBeTruthy();
     // There is no room for words then, so they are on hover.
-    expect(next.all(".ck-rail__state")[0]!.title).toBe("Live, read only");
+    expect(next.all(".ck-server")[0]!.title).toBe("Live, read only");
     act(() => next.named("Expand the sidebar").click());
     next.close();
   });
@@ -208,9 +210,9 @@ describe("AppShell in the DOM", () => {
     expect(did).toEqual(["fleet"]);
     expect(all('[role="dialog"]')).toHaveLength(0);
     // The top bar has the state, Refresh and Search as well, and Search in the drawer closes it.
-    for (const part of [".ck-rail__state", '[aria-label="Refresh"]', '[aria-label="Search"]']) expect(all(`.ck-topbar ${part}`)).toHaveLength(1);
+    for (const part of [".ck-server", '[aria-label="Refresh"]', '[aria-label="Search"]']) expect(all(`.ck-topbar ${part}`)).toHaveLength(1);
     act(() => named("Open navigation").click());
-    act(() => all(".ck-rail__search")[0]!.click());
+    act(() => all(".ck-drawer .ck-searchbtn")[0]!.click());
     expect(all(".ck-drawer")).toHaveLength(0);
     expect(all('[role="option"]').length).toBeGreaterThan(0);
     close();
@@ -274,6 +276,47 @@ describe("AppShell in the DOM", () => {
       expect(did).toEqual([]);
       close();
     });
+  });
+});
+
+describe("AppShell in the first screen", () => {
+  const server = { id: "http://attic.local:4400", name: "attic", address: "attic.local" };
+  const open: OpenView = { at: "in", server, trying: false, problem: null, open: { server, turn: 1 }, back: false, found: [], search: "done", ways: [] };
+
+  it("is the one that says that the server is away, once, and its keys do nothing while it is out of sight", () => {
+    const did: unknown[] = [];
+    const app = (view: OpenView) => {
+      const opening = { app: "Notes", view, onAction: (a: OpenAction) => void did.push(a.do) };
+      return (
+        <FirstScreen {...opening} mark="N">
+          <AppShell
+            brand={{ name: "Notes", mark: "N" }}
+            places={[{ id: "notes", label: "All notes", icon: DashboardSquare01Icon }]}
+            activeId="notes"
+            onSelect={(id) => did.push(id)}
+            connection={shellConnection(opening)}
+          >
+            A note
+          </AppShell>
+        </FirstScreen>
+      );
+    };
+    const { root, container } = render(app({ ...open, at: "away", problem: "no-answer", answeredAt: new Date(Date.now() - 8 * 60_000).toISOString() }));
+    expect(container.textContent!.match(/Can't reach attic/g)).toHaveLength(1);
+    for (const part of ["Can't reach attic. Last read 8 min ago.", "Offline, read 8 min ago", "A note"]) expect(container.textContent).toContain(part);
+    const press = (name: string) => act(() => [...container.querySelectorAll("button")].find((b) => b.textContent === name)!.click());
+    press("Try again");
+    press("Choose another");
+    expect(did).toEqual(["again", "choose"]);
+
+    act(() => root.render(app({ ...open, at: "choosing", server: null, back: true })));
+    expect(container.querySelector("[hidden]")!.textContent).toContain("A note");
+    key(win, "1", { metaKey: true, code: "Digit1" });
+    expect(did).toHaveLength(2);
+    act(() => root.render(app(open)));
+    key(win, "1", { metaKey: true, code: "Digit1" });
+    expect(did).toEqual(["again", "choose", "notes"]);
+    act(() => root.unmount());
   });
 });
 

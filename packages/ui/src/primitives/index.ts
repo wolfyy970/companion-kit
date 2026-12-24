@@ -6,6 +6,7 @@ export { SegmentedControl, Switch, Tabs, Tooltip, type SegmentedOption, type Seg
 export { Dialog, type DialogProps } from "./Dialog.js";
 export { CodeBlock, type CodeBlockProps } from "./CodeBlock.js";
 export { Kbd, type KbdProps } from "./Kbd.js";
+export { SearchButton, type SearchButtonProps } from "./SearchButton.js";
 export { Separator, type SeparatorProps } from "./Separator.js";
 export { ProgressTracker, type ProgressStep, type ProgressStepStatus, type ProgressTrackerProps } from "./ProgressTracker.js";
 export { Toast, ToastRegion, useToastQueue, type ToastItem, type ToastRegionProps } from "./Toast.js";
