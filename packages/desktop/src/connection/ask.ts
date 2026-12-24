@@ -47,3 +47,23 @@ export function askServer(o: { send: Send; origin: string; authorization: string
     }
   };
 }
+
+/** The rest of an answer, for as long as the server it came from is the one that is open. */
+export function until(signal: AbortSignal, body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(to) {
+        const { done, value } = await reader.read();
+        if (signal.aborted) {
+          void reader.cancel().catch(() => {});
+          throw signal.reason;
+        }
+        if (done) to.close();
+        else to.enqueue(value);
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
+  );
+}

@@ -35,6 +35,7 @@ export type Problem =
   | "wrong-key"
   | "too-little" // The key is right, and doesn't allow enough.
   | "taken-back" // The key that used to work is refused.
+  | "keychain" // The Keychain didn't give the key.
   | "not-kept" // The Keychain didn't take the key.
   | "way"; // A way in failed; `said` has the app's words.
 

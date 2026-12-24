@@ -1,10 +1,11 @@
 import { fetchWithCurlFallback } from "../discovery/discovery.js";
 import { readAddress, serverAt } from "./address.js";
-import { askServer, NotOpened, onServer, type Ask, type Send } from "./ask.js";
+import { askServer, NotOpened, onServer, until, type Ask, type Send } from "./ask.js";
 import type { OpenAction, OpenView, Problem, ServerView } from "./types.js";
 
 /** The keys, each under the address it was entered for. */
 export interface ConnectionKeys {
+  /** Null when there is none. It fails when that can't be told, such as with a locked Keychain. */
   get(server: string): Promise<string | null>;
   /** False when it couldn't be kept. */
   set(server: string, key: string): Promise<boolean>;
@@ -89,6 +90,8 @@ export function createConnection(o: ConnectionOptions) {
   let turn = 0;
   let calledOff = new AbortController();
   let offTimer = () => {};
+  /** How often in a row the server used last didn't answer. */
+  let failures = 0;
 
   /** Starts a new turn: the one before is over, with its requests, its timer and any answer still on its way. */
   function begin(next: Partial<Now>): number {
@@ -111,7 +114,7 @@ export function createConnection(o: ConnectionOptions) {
       ...now,
       ...(about && last?.server?.id === about.id && last.at ? { answeredAt: last.at } : {}),
       open: opened && { server: opened.server, turn: opened.turn },
-      back: now.at === "choosing" || now.at === "key" ? Boolean(opened ?? last) || now.at === "key" : false,
+      back: now.at === "key" || (now.at === "choosing" && last !== null),
       found: [],
       search: "looking",
       ways: [],
@@ -132,27 +135,34 @@ export function createConnection(o: ConnectionOptions) {
     }
   }
 
-  /** Tries a server: without a key, and only if it wants one, with the one typed for it or kept for it. */
-  async function open(server: ServerView, typed: string | null, from: "opening" | "choosing" | "key" | "away"): Promise<void> {
+  /**
+   * Tries a server: without a key, and only if it wants one, with the one typed for it or kept for it. `from` is where
+   * the person is meanwhile: with "in", what is open stays in use unless this says otherwise.
+   */
+  async function open(server: ServerView, typed: string | null, from: OpenView["at"]): Promise<void> {
     const mine = begin({ at: from, server, trying: true, ...(from === "away" ? {} : { problem: null }) });
     const { signal } = calledOff;
-    const over = () => mine !== turn || closed;
+    const over = () => mine !== turn;
 
     let key: string | null = null;
     let header: string | null = null;
     let why = await lets(server, null, signal);
     if (over()) return;
     if (why === "needs-key") {
-      key = typed ?? (await o.keys.get(server.id));
+      try {
+        key = typed ?? (await o.keys.get(server.id));
+      } catch {
+        return over() ? undefined : notNow(server, from, "keychain");
+      }
       if (over()) return;
       if (!key) return become({ at: "key", trying: false, problem: null });
       try {
         header = authorization(key);
         new Headers({ authorization: header });
-        why = await lets(server, header, signal);
       } catch {
-        why = "wrong-key"; // It can't even be written down, so it isn't a key.
+        return refused(server, key, typed !== null, "wrong-key"); // It can't even be written down, so it isn't a key.
       }
+      why = await lets(server, header, signal);
       if (over()) return;
     }
     if (why === "wrong-key" || why === "too-little") return refused(server, key!, typed !== null, why);
@@ -160,34 +170,50 @@ export function createConnection(o: ConnectionOptions) {
 
     if (typed && !(await o.keys.set(server.id, typed))) return over() ? undefined : become({ at: "key", trying: false, problem: "not-kept" });
     if (over()) return;
-    opened?.over.abort();
-    opened = { server, key, authorization: header, turn: mine, over: new AbortController() };
+    // The same server with the same key: whatever is under way with it goes on.
+    if (opened?.server.id !== server.id || opened.key !== key) {
+      forget();
+      opened = { server, key, authorization: header, turn: mine, over: new AbortController() };
+    }
     last = { server: { id: server.id, name: server.name }, at: stamp() };
     o.store.save(last);
     become({ at: "in", trying: false, problem: null });
   }
 
-  /** The key was turned down. Nothing is tried again until the person does something. */
+  /** A key was turned down. Nothing is tried again until the person does something. */
   async function refused(server: ServerView, key: string, typed: boolean, why: "wrong-key" | "too-little"): Promise<void> {
     if (opened?.server.id === server.id) forget();
     become({ at: "key", server, trying: false, problem: why === "wrong-key" && !typed ? "taken-back" : why });
-    // Only the one that was turned down: another may have been kept since.
-    if (why === "wrong-key" && !typed && (await o.keys.get(server.id)) === key) await o.keys.delete(server.id);
+    if (why === "wrong-key" && !typed) await drop(server.id, key);
   }
 
-  /** It didn't open for a reason that may pass. The server used last is tried again; another only when asked to. */
-  function notNow(server: ServerView, from: string, why: Problem): void {
+  /** Forgets a key that was turned down, unless another has been kept in its place since. */
+  async function drop(id: string, key: string): Promise<void> {
+    if ((await o.keys.get(id).catch(() => null)) === key) await o.keys.delete(id);
+  }
+
+  /** What is open answered a request with "401": it goes at once, whatever the person is doing. */
+  async function turnedDown(was: Opened): Promise<void> {
+    if (opened !== was) return;
+    forget();
+    if (now.at !== "in" && now.at !== "away") {
+      become({});
+      return was.key ? drop(was.server.id, was.key) : undefined;
+    }
+    const mine = begin({ at: "key", server: was.server, trying: false, problem: was.key ? "taken-back" : null });
+    const kept = await o.keys.get(was.server.id).catch(() => null);
+    if (kept && kept !== was.key) return mine === turn ? open(was.server, null, "opening") : undefined;
+    if (was.key) await drop(was.server.id, was.key);
+  }
+
+  /** It didn't open for a reason that may pass. The server used last is tried again by itself; another isn't. */
+  function notNow(server: ServerView, from: OpenView["at"], why: Problem): void {
     if (from === "choosing" || from === "key") return become({ trying: false, problem: why });
+    if (now.at === "in") o.store.save(last); // With the time it last answered.
+    failures = from === "away" ? failures + 1 : 0;
     become({ at: "away", trying: false, problem: why });
-    again(server, 0);
-  }
-
-  function again(server: ServerView, n: number): void {
-    const mine = turn;
-    offTimer = time.after(AGAIN_AFTER_MS[Math.min(n, AGAIN_AFTER_MS.length - 1)]!, async () => {
-      if (mine !== turn || closed) return;
-      await open(server, null, "away");
-    });
+    const wait = AGAIN_AFTER_MS[Math.min(failures, AGAIN_AFTER_MS.length - 1)]!;
+    offTimer = time.after(wait, () => void open(server, null, "away"));
   }
 
   function forget(): void {
@@ -213,9 +239,15 @@ export function createConnection(o: ConnectionOptions) {
       case "choose":
         return void begin({ at: "choosing", server: null, trying: false, problem: null });
       case "back":
-        if (now.at === "key" && now.server?.id !== last?.server?.id && !opened) return act({ do: "choose" });
-        if (opened) return void begin({ at: "in", server: opened.server, trying: false, problem: null });
-        return last?.server ? open(serverAt(last.server.id, o.defaultPort, last.server.name), null, "opening") : act({ do: "choose" });
+        return last?.server && (opened || now.at === "choosing") ? open(serverAt(last.server.id, o.defaultPort, last.server.name), null, opened ? "in" : "opening") : act({ do: "choose" });
+      case "sign-out": {
+        const id = opened?.server.id;
+        forget();
+        last = null;
+        o.store.save(null);
+        begin({ at: "choosing", server: null, trying: false, problem: null });
+        if (id) await o.keys.delete(id);
+      }
     }
   }
 
@@ -230,21 +262,40 @@ export function createConnection(o: ConnectionOptions) {
       else void act({ do: "choose" });
     },
 
-    /** A request to the server that is open, with its key. It fails when that server is closed before it answers. */
+    /**
+     * A request to the server that is open, with its key. Once another server is open, or the key is refused, it fails,
+     * and so does reading the rest of an answer that had already begun.
+     */
     async fetch(path: string, init: RequestInit = {}): Promise<Response> {
       const to = opened;
-      if (!to) throw new Error("Nothing is open");
+      if (!to) throw new Error("No server is open");
       const headers = new Headers(init.headers);
       headers.delete("authorization");
       if (to.authorization) headers.set("authorization", to.authorization);
-      const signal = init.signal ? AbortSignal.any([init.signal, to.over.signal]) : to.over.signal;
-      return send(onServer(to.server.id, path), { ...init, headers, redirect: "manual", signal });
+      const { signal } = to.over;
+      let response: Response;
+      const url = onServer(to.server.id, path);
+      try {
+        response = await send(url, { ...init, headers, redirect: "manual", signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal });
+      } catch (error) {
+        // Whether it is the server or only this request is for a look at the server to say.
+        if (opened === to && now.at === "in" && !now.trying) void open(to.server, null, "in");
+        throw error;
+      }
+      signal.throwIfAborted();
+      last!.at = stamp();
+      if (response.status === 401) {
+        void turnedDown(to);
+        return new Response(null, { status: 401, headers: response.headers });
+      }
+      return new Response(response.body && until(signal, response.body), { status: response.status, statusText: response.statusText, headers: response.headers });
     },
 
     /** The app is quitting: nothing goes on and nothing more is said. */
     async close(): Promise<void> {
-      begin({});
       closed = true;
+      begin({});
+      if (last) o.store.save(last);
       forget();
     },
   };
