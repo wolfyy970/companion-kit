@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createConnection } from "../src/connection/index.js";
-import { lan, madeUpTime, memoryKeys, memoryStore, network, server, settle, type Answer } from "./made-up-network.js";
+import { gate, lan, madeUpTime, memoryKeys, memoryStore, network, server, settle, type Answer } from "./made-up-network.js";
 
 /** The list as a person sees it, from the kit's own search on a made-up network: what a server says decides nothing. */
 
@@ -182,6 +182,22 @@ test("the address that was used last is the one that stays, and its key goes now
     expect(t.connection.view()).toMatchObject({ at: "key", server: { id: other } });
     expect(t.net.sentTo("key-b")).toEqual([last]);
   }
+});
+
+test("the address used last may answer after the other, and is still the only row", async () => {
+  const t = tunnelled({ last: TUNNEL, keys: { [TUNNEL]: "key-b" } });
+  const seen = new Set<string>();
+  t.connection.watch((v) => v.found.forEach((f) => seen.add(f.id)));
+  await t.connection.start();
+  const slow = gate();
+  const good = t.net.at.get(TUNNEL)!;
+  t.net.at.set(TUNNEL, async (req, key) => (await slow.shut, good(req, key)));
+  await t.connection.act({ do: "choose" });
+  await settle();
+  expect(t.rows()).toEqual([]);
+  slow.open();
+  await t.time.pass(30_000);
+  expect([...seen]).toEqual([TUNNEL]);
 });
 
 test("a key that is kept for the tunnel alone keeps it on the list", async () => {
