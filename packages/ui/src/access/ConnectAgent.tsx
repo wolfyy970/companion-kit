@@ -3,7 +3,8 @@
  * agents have the same two keys. The page never has one in it but on its way to
  * the clipboard.
  */
-import { useId, useState } from "react";
+import { useState } from "react";
+import { Button } from "../primitives/Button.js";
 import { SegmentedControl } from "../primitives/Controls.js";
 import { CopyBox } from "../primitives/CopyBox.js";
 
@@ -13,78 +14,86 @@ export interface AccessCan {
   write: string;
 }
 
+export type AgentAccess = keyof AccessCan;
+
 export interface ConnectAgentProps {
   app: string;
-  base: string;
+  /** Where agents on other machines reach the server. */
+  address: string;
   can: AccessCan;
-  access: keyof AccessCan;
-  onAccess: (access: keyof AccessCan) => void;
-  onFetchKey: (access: keyof AccessCan) => Promise<string>;
+  access: AgentAccess;
+  onAccess: (access: AgentAccess) => void;
+  onFetchKey: (access: AgentAccess) => Promise<string>;
+  /** Null while there is no key yet that another could take the place of. */
+  onNewKey: (() => void) | null;
   onCopy?: (text: string) => void | Promise<void>;
+  /** What needs the server can't be done now. */
   disabled: boolean;
 }
 
-/** The environment variable the key goes in, the same as in the server's guide: NOTES_KEY for Notes. */
-function keyEnv(app: string): string {
-  return `${[...app].map((c) => (/[a-zA-Z0-9]/.test(c) ? c.toUpperCase() : "_")).join("")}_KEY`;
-}
+const IN_SHORT: AccessCan = {
+  read: "Sees everything, changes nothing",
+  write: "Sees everything, changes what belongs to its apps",
+};
 
 /** What an agent that knows nothing yet is told. The server's guide holds the steps. */
-function agentPrompt(app: string, base: string, access: keyof AccessCan, can: string): string {
-  const then = access === "write" ? ", and set up there what your work needs, as that page says" : "";
+function agentPrompt(app: string, address: string, access: AgentAccess, can: string): string {
   return [
-    `Connect to ${app}. You get ${access.toUpperCase()} access: you can ${can}.`,
-    `Open ${base.replace(/\/+$/, "")}/llms.txt first. It says how to connect. Ask me for the key through your environment's own form for secrets, under the name ${keyEnv(app)}. Never ask for it in the chat, and never write it there.`,
-    `Register with it: which app or apps you work on, and who you are. Then tell me which access ${app} says you have${then}. If you can't open that address, stop and tell me why.`,
+    `You get ${access.toUpperCase()} access to ${app}. With it you can ${can}.`,
+    `Open ${address.replace(/\/+$/, "")}/llms.txt first. Then ask me for the key through your form for secrets, never in the chat. Register with it: which app or apps you work on, and who you are. Then tell me which access you have.`,
   ].join("\n\n");
 }
 
-function onlyHere(base: string): boolean {
+function onlyHere(address: string): boolean {
   try {
-    return /^(localhost|127\.[\d.]+|\[::1\])$/.test(new URL(base).hostname);
+    return /^(localhost|127\.[\d.]+|\[::1\])$/.test(new URL(address).hostname);
   } catch {
     return false;
   }
 }
 
-export function ConnectAgent({ app, base, can, access, onAccess, onFetchKey, onCopy, disabled }: ConnectAgentProps) {
+export function ConnectAgent({ app, address, can, access, onAccess, onFetchKey, onNewKey, onCopy, disabled }: ConnectAgentProps) {
   const [busy, setBusy] = useState(false);
-  const id = useId();
   const host = onCopy ? { onCopy } : {};
   return (
-    <div className="ck-agents__connect">
-      <SegmentedControl
-        label="Access"
-        value={access}
-        disabled={busy}
-        options={[
-          { value: "read", label: "Read" },
-          { value: "write", label: "Write" },
-        ]}
-        onChange={onAccess}
-      />
-      <p className="ck-agents__note">Your agent can {can[access]}.</p>
+    <>
+      <div className="ck-agents__access">
+        <SegmentedControl
+          label="Access"
+          value={access}
+          disabled={busy} // Or the key for read would come as the one for write.
+          options={[
+            { value: "read", label: "Read" },
+            { value: "write", label: "Write" },
+          ]}
+          onChange={onAccess}
+        />
+        <span className="ck-agents__note">{IN_SHORT[access]}</span>
+      </div>
 
-      <h4 className="ck-agents__step">1. Copy the prompt</h4>
-      <CopyBox label="Copy the prompt" value={agentPrompt(app, base, access, can[access])} {...host} />
-      {onlyHere(base) ? <p className="ck-agents__note">This address only works for agents on the server's own machine.</p> : null}
+      <div className="ck-agents__step">
+        <p className="ck-agents__line">
+          <strong>1. Copy the prompt</strong> and give it to your agent
+        </p>
+        <CopyBox label="Copy the prompt" value={agentPrompt(app, address, access, can[access])} {...host} />
+        {onlyHere(address) ? <p className="ck-agents__note">This address only works for agents on the server's own machine.</p> : null}
+      </div>
 
-      <h4 className="ck-agents__step">2. Copy the key</h4>
-      <CopyBox
-        key={access}
-        label="Copy the key"
-        value={() => onFetchKey(access)}
-        busyLabel="Fetching the key…"
-        onBusy={setBusy}
-        disabled={disabled}
-        aria-describedby={id}
-        {...host}
-      >
-        <span aria-hidden="true">{"•".repeat(24)}</span>
-      </CopyBox>
-      <p id={id} className="ck-agents__note">
-        Paste it into the form for secrets where your agent runs, never into a chat. All agents with {access} access have the same key, and you can copy it again at any time.
-      </p>
-    </div>
+      <div className="ck-agents__step">
+        <div className="ck-agents__line">
+          <p>
+            <strong>2. Copy the {access} key</strong> when your agent asks for it. The same one for all agents
+          </p>
+          {onNewKey ? (
+            <Button size="sm" variant="quiet" aria-label={`New ${access} key`} disabled={disabled || busy} onClick={onNewKey}>
+              New key
+            </Button>
+          ) : null}
+        </div>
+        <CopyBox key={access} label={`Copy the ${access} key`} value={() => onFetchKey(access)} busyLabel="Fetching the key…" onBusy={setBusy} disabled={disabled} {...host}>
+          <span aria-hidden="true">{"•".repeat(16)}</span>
+        </CopyBox>
+      </div>
+    </>
   );
 }

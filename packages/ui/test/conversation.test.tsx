@@ -62,6 +62,7 @@ describe("words (time)", () => {
     const now = local(2026, 12, 22, 12, 5);
     expect(at(local(2026, 12, 22, 11, 34), now)).toBe("11:34 AM");
     expect(at(local(2026, 12, 21, 13, 3), now)).toBe("1:03 PM yesterday");
+    expect(at(local(2026, 12, 23, 14, 40), now)).toBe("2:40 PM tomorrow");
     expect(at(local(2026, 12, 20, 19, 22), now)).toBe("7:22 PM Dec 20");
     expect(dayLabel(local(2026, 12, 22, 8, 0), now)).toBe("Today");
     expect(dayLabel(local(2026, 12, 21, 23, 59), now)).toBe("Yesterday");

@@ -13,3 +13,4 @@ export { Toast, ToastRegion, useToastQueue, type ToastItem, type ToastRegionProp
 export { CopyBox, type CopyBoxProps } from "./CopyBox.js";
 export { CopyButton, type CopyButtonProps } from "./CopyButton.js";
 export { DataTable, FilterSelect, ListPager, type DataColumn, type DataTableProps, type FilterSelectProps, type ListPagerProps } from "./DataTable.js";
+export { useOutOfSight } from "./out-of-sight.js";

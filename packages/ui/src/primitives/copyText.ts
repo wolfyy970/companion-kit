@@ -1,3 +1,5 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
 /**
  * Writes text to the clipboard, through the host where it has a way of its own.
  *
@@ -13,3 +15,22 @@ export async function copyText(text: string | Promise<string>, onCopy?: (text: s
   if (typeof clipboard?.writeText !== "function") throw new Error("Clipboard is unavailable in this environment");
   return clipboard.writeText(await text);
 }
+
+/** Whether something was copied just now: for two seconds after it is set. */
+export function useCopied(): [copied: boolean, set: (copied: boolean) => void] {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stop = () => {
+    if (timer.current) clearTimeout(timer.current);
+  };
+  useEffect(() => stop, []);
+  const set = useCallback((next: boolean) => {
+    stop();
+    setCopied(next);
+    if (next) timer.current = setTimeout(() => setCopied(false), 2000);
+  }, []);
+  return [copied, set];
+}
+
+/** What is said when the clipboard doesn't take it. */
+export const NOT_COPIED = "It couldn't be copied. Select the text to copy it.";

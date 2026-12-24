@@ -41,11 +41,12 @@ export function clock(ms: number): string {
   return `${h % 12 || 12}:${String(mi).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 }
 
-function dayWord(ms: number, nowMs: number): "today" | "yesterday" | "other" {
+function dayWord(ms: number, nowMs: number): "today" | "yesterday" | "tomorrow" | "other" {
   const n = localDay(ms);
   const k = localDay(nowMs);
   if (n === k) return "today";
   if (n === k - 1) return "yesterday";
+  if (n === k + 1) return "tomorrow";
   return "other";
 }
 
@@ -86,15 +87,15 @@ export function ago(ms: number, nowMs: number): string {
 }
 
 /**
- * A time in something read from top to bottom, such as a conversation: the clock time today, "1:03 PM yesterday",
- * "7:22 PM Dec 21" (with the year when it is not this year).
+ * A time in something read from top to bottom, such as a conversation, or one that is still to come: the clock time
+ * today, "1:03 PM yesterday", "2:40 PM tomorrow", "7:22 PM Dec 21" (with the year when it is not this year).
  */
 export function at(ms: number, nowMs: number): string {
   if (!Number.isFinite(ms)) return "";
   const c = clock(ms);
   const w = dayWord(ms, nowMs);
   if (w === "today") return c;
-  if (w === "yesterday") return `${c} yesterday`;
+  if (w === "yesterday" || w === "tomorrow") return `${c} ${w}`;
   const p = localParts(ms);
   const nowYear = localParts(nowMs).y;
   const date = `${MONTHS[p.mo]} ${p.d}`;

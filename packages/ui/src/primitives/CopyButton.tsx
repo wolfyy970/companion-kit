@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback } from "react";
 import { Tick01Icon, Copy01Icon } from "@hugeicons/core-free-icons";
 import { Button, type ButtonProps } from "./Button.js";
-import { copyText } from "./copyText.js";
+import { copyText, useCopied } from "./copyText.js";
 
 export interface CopyButtonProps extends Omit<ButtonProps, "onClick" | "icon" | "children" | "onCopy"> {
   /** The exact text to copy. */
@@ -16,24 +16,17 @@ export interface CopyButtonProps extends Omit<ButtonProps, "onClick" | "icon" | 
 
 /** Copies text and flips to "Copied" for two seconds. No transport lives here. */
 export function CopyButton({ value, label = "Copy", copiedLabel = "Copied", onCopy, onCopied, onError, variant = "secondary", size = "sm", ...rest }: CopyButtonProps) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
-  }, []);
+  const [copied, setCopied] = useCopied();
 
   const copy = useCallback(async () => {
     try {
       await copyText(value, onCopy);
       setCopied(true);
       onCopied?.();
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => setCopied(false), 2000);
     } catch (err) {
       onError?.(err);
     }
-  }, [value, onCopy, onCopied, onError]);
+  }, [value, onCopy, onCopied, onError, setCopied]);
 
   return (
     <Button

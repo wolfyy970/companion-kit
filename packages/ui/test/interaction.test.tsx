@@ -2,6 +2,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { AgentsData } from "../src/access/index.js";
 import type { OpenAction, OpenView } from "../src/open/types.js";
 
 /**
@@ -675,13 +676,15 @@ describe("CopyBox and SegmentedControl in the DOM", () => {
     await act(async () => button.click());
     expect(copied).toEqual(["Connect."]);
     expect(status()).toBe("Copied");
-    await act(async () => (container.querySelector("pre") as unknown as HTMLElement).click());
+    await act(async () => (container.querySelector(".ck-copybox__text") as unknown as HTMLElement).click());
     expect(copied.length).toBe(2);
     const real = win.getSelection.bind(win);
     (win as unknown as { getSelection: () => unknown }).getSelection = () => ({ toString: () => "nect" });
     await act(async () => box().click());
-    (win as unknown as { getSelection: unknown }).getSelection = real;
     expect(copied.length).toBe(2);
+    await act(async () => button.click()); // A press on the button is for all of it, whatever is marked.
+    (win as unknown as { getSelection: unknown }).getSelection = real;
+    expect(copied.length).toBe(3);
     act(() => root.unmount());
   });
 
@@ -731,7 +734,7 @@ describe("CopyBox and SegmentedControl in the DOM", () => {
 
 describe("the page Agents in the DOM", () => {
   const KEY = "nt_ro_0123456789abcdef";
-  type Props = Parameters<typeof Agents>[0];
+  type Props = Omit<Parameters<typeof Agents>[0], "data"> & AgentsData;
   const now = new Date("2026-03-04T14:45:00");
   const at = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
   const agent = (o: Partial<Props["agents"][number]>): Props["agents"][number] => ({
@@ -752,13 +755,12 @@ describe("the page Agents in the DOM", () => {
     const calls: unknown[][] = [];
     const copied: string[] = [];
     const note = (what: string) => (...args: unknown[]) => void calls.push([what, ...args]);
-    const node = (more: Partial<Props> = {}) => (
-      <Agents
+    const node = (more: Partial<Props> = {}) => {
+      const { connect = { address: "http://192.0.2.10:8090/" }, projects = [{ id: "shop", name: "Shop" }, { id: "mail", name: "Mail" }], agents = [], keys = shared, ...rest } = { ...o, ...more };
+      return <Agents
         app="Notes"
-        base="http://192.0.2.10:8090/"
-        projects={[{ id: "shop", name: "Shop" }, { id: "mail", name: "Mail" }]}
-        agents={[]}
-        keys={shared}
+        connection={{ state: "live", serverLabel: "basil" }}
+        data={{ connect, projects, agents, keys }}
         now={now}
         onFetchKey={async (access) => (calls.push(["fetch", access]), KEY)}
         onNewKey={note("new")}
@@ -766,32 +768,29 @@ describe("the page Agents in the DOM", () => {
         onSeen={note("seen")}
         onForget={note("forget")}
         onCopy={(t) => void copied.push(t)}
-        {...o}
-        {...more}
-      />
-    );
+        {...rest}
+      />;
+    };
     const { root } = render(node());
     return { root, calls, copied, now: (more: Partial<Props>) => act(async () => root.render(node(more))) };
   }
 
   it("copies the prompt and the key for the access that is chosen, read at first", async () => {
-    const { root, calls, copied } = page({ can: { read: "read every note", write: "read every note, and write your own" } });
+    const { root, calls, copied } = page({ connect: { address: "http://192.0.2.10:8090/", can: { read: "read every note", write: "read every note, and write your own" } } });
     expect(win.document.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe("Read");
-    expect(text()).toContain("Your agent can read every note.");
+    expect(text()).toContain("Sees everything, changes nothing");
     expect(calls).toEqual([]); // no key is fetched before he copies it
     await press("Copy the prompt");
-    await press("Copy the key");
+    await press("Copy the read key");
     expect(copied).toEqual([
-      "Connect to Notes. You get READ access: you can read every note.\n\n" +
-        "Open http://192.0.2.10:8090/llms.txt first. It says how to connect. Ask me for the key through your environment's own form for secrets, under the name NOTES_KEY. Never ask for it in the chat, and never write it there.\n\n" +
-        "Register with it: which app or apps you work on, and who you are. Then tell me which access Notes says you have. If you can't open that address, stop and tell me why.",
+      "You get READ access to Notes. With it you can read every note.\n\n" +
+        "Open http://192.0.2.10:8090/llms.txt first. Then ask me for the key through your form for secrets, never in the chat. Register with it: which app or apps you work on, and who you are. Then tell me which access you have.",
       KEY,
     ]);
     await press("Write");
     await press("Copy the prompt");
-    await press("Copy the key");
-    expect(copied[2]).toContain("You get WRITE access: you can read every note, and write your own.");
-    expect(copied[2]).toContain("says you have, and set up there what your work needs, as that page says.");
+    await press("Copy the write key");
+    expect(copied[2]).toContain("You get WRITE access to Notes. With it you can read every note, and write your own.");
     expect(calls).toEqual([["fetch", "read"], ["fetch", "write"]]);
     act(() => root.unmount());
   });
@@ -803,7 +802,7 @@ describe("the page Agents in the DOM", () => {
     try {
       const address = win.location.href;
       const { root, copied } = page();
-      await press("Copy the key");
+      await press("Copy the read key");
       expect(copied).toEqual([KEY]);
       expect(text()).toContain("••••");
       expect(win.document.documentElement.outerHTML).not.toContain(KEY);
@@ -822,15 +821,15 @@ describe("the page Agents in the DOM", () => {
         if (broken) throw new Error("no clipboard");
       },
     });
-    await press("Copy the key");
+    await press("Copy the read key");
     expect(alert()).toBe("It couldn't be copied. Select the text to copy it.");
     expect(text()).toContain(KEY);
     await press("Write");
     expect(text()).not.toContain(KEY);
-    await press("Copy the key");
+    await press("Copy the write key");
     expect(text()).toContain(KEY);
     broken = false;
-    await press("Copy the key");
+    await press("Copy the write key");
     expect(text()).not.toContain(KEY);
     expect(alert()).toBeUndefined();
     act(() => root.unmount());
@@ -841,10 +840,10 @@ describe("the page Agents in the DOM", () => {
     let fetched = 0;
     const { root, copied } = page({ onFetchKey: () => (fetched++, new Promise<string>((done, fail) => (settle = { done, fail }))) });
     await act(async () => {
-      button("Copy the key").click();
-      button("Copy the key").click();
+      button("Copy the read key").click();
+      button("Copy the read key").click();
     });
-    await press("Copy the key");
+    await press("Copy the read key");
     expect(fetched).toBe(1);
     expect(text()).toContain("Fetching the key…");
     expect(button("Write").disabled).toBe(true); // or the key for read would come as the one for write
@@ -852,7 +851,7 @@ describe("the page Agents in the DOM", () => {
     expect(copied).toEqual([KEY]);
     expect(button("Write").disabled).toBe(false);
 
-    await press("Copy the key");
+    await press("Copy the read key");
     await act(async () => settle.fail(new Error("the server can't be reached")));
     expect(alert()).toBe("the server can't be reached");
     expect(copied.length).toBe(1);
@@ -860,7 +859,7 @@ describe("the page Agents in the DOM", () => {
 
     // He may leave while it is on its way.
     const gone = page({ onFetchKey: () => new Promise<string>((done, fail) => (settle = { done, fail })) });
-    await press("Copy the key");
+    await press("Copy the read key");
     act(() => gone.root.unmount());
     await act(async () => settle.done(KEY));
     expect(win.document.documentElement.outerHTML).not.toContain(KEY);
@@ -898,7 +897,7 @@ describe("the page Agents in the DOM", () => {
         throw new Error("the server can't be reached");
       },
     });
-    expect(text()).toContain("MailCodexWrite access, older key");
+    expect(text()).toContain("Mail Codex, older keyWrite");
     await press("Stop the key of Codex");
     expect(calls).toEqual([]);
     expect(text()).toContain("Stop the key of Codex?");
@@ -914,23 +913,43 @@ describe("the page Agents in the DOM", () => {
       standsStill: (id) => (id === "agent_1" ? "2 runs waiting" : undefined),
     });
     await press("New read key");
-    expect(text()).toContain("This agent has used it in the last 30 days, and will ask you for the new one:shop-builder, for Shop: used 3 min ago, 2 runs waiting");
-    expect(text()).not.toContain("writer, for Shop:");
-    expect(text()).toContain("The old key works for up to 24 hours more.");
+    expect(text()).toContain("New read key for NotesThis agent uses the read key now. It hears from Notes that there is a new one, and asks you for it. The write key stays as it is.");
+    expect(text()).toContain("shop-builder3 min agoShop2 runs waiting");
+    expect(win.document.querySelector(".ck-agents__hits")!.textContent).not.toContain("writer");
+    expect(text()).toContain("Change over without a breakThe old key works for 24 more hours");
+    expect(text()).toContain("Stop the old key nowIf somebody else may have it. This agent stands still until it has the new one");
     await press("Make the new key");
     expect(calls).toEqual([["new", "key_ro", true]]);
+    expect(button("Make the new key")).toBeUndefined();
     await press("Write");
     await press("New write key");
-    await press("Stop the old key now");
-    expect(text()).toContain("Every agent stands still until it has the new one.");
+    await act(async () => (win.document.querySelectorAll('input[type="radio"]')[1] as unknown as HTMLInputElement).click());
     await press("Make the new key");
     expect(calls[1]).toEqual(["new", "key_rw", false]);
     act(() => root.unmount());
 
     const nobody = page();
     await press("New read key");
-    expect(text()).toContain("No agent has used this key in the last 30 days.");
+    expect(text()).toContain("No agent has used the read key in the last 30 days.");
     act(() => nobody.root.unmount());
+
+    // Whoever has something waiting stands first, and when it can't be made that is said where it was asked for.
+    const many = page({
+      agents: [agent({ last_used_at: at(0) }), agent({ id: "agent_2", name: "waiter", last_used_at: at(5) }), agent({ id: "agent_3", name: "third" })],
+      standsStill: (id) => (id === "agent_2" ? "2 runs waiting" : undefined),
+      onNewKey: async () => {
+        throw new Error("the server can't be reached");
+      },
+    });
+    await press("New read key");
+    expect([...win.document.querySelectorAll(".ck-agents__hits strong")].map((n) => n.textContent)).toEqual(["waiter", "shop-builder", "third"]);
+    expect(text()).toContain("These 3 agents use the read key now. Each hears from Notes that there is a new one, and asks you for it.");
+    expect(text()).toContain("All 3 stand still until they have the new one");
+    await press("Make the new key");
+    expect(win.document.querySelector('.ck-confirm [role="alert"]')?.textContent).toBe("the server can't be reached");
+    await press("Cancel");
+    expect(alert()).toBeUndefined();
+    act(() => many.root.unmount());
   });
 
   it("shows who has come along to the new key", () => {
@@ -944,11 +963,23 @@ describe("the page Agents in the DOM", () => {
       ],
     });
     const rows = [...win.document.querySelectorAll(".ck-agents__row")].map((r) => r.textContent);
-    expect(rows[0]).toEndWith("Has the new key since 2:41 PM");
-    expect(rows[1]).toEndWith("Still on the old key");
-    expect(rows[2]).toEndWith("Tried the old key 3 times, last 2:44 PM");
-    expect(rows[3]).toEndWith("Used 3 min ago");
+    // On the day of the change it stands in place of the agent's name, as in the drawing.
+    expect(rows[0]).toBe("Shop Has the new key since 2:41 PMRead3 min ago");
+    expect(rows[1]).toBe("Shop Still on the old key, which works until 1:45 PM tomorrowRead3 min ago");
+    expect(rows[2]).toContain("stuck, in Flow, the shopTried the old key 3 times, last at 2:44 PM");
+    expect(rows[3]).toBe("Shop came-later, in Flow, the shopRead3 min ago");
     act(() => root.unmount());
+
+    // Later the names are back, and only whoever was left behind is said to be.
+    const later = page({
+      keys: [{ ...shared[0]!, id: "key_ro2", made_at: at(1500) }, shared[1]!],
+      agents: [agent({ key: "key_ro2", key_since: at(1400) }), agent({ id: "agent_2", name: "slow", last_used_at: at(1450) })],
+    });
+    const after = [...win.document.querySelectorAll(".ck-agents__row")].map((r) => r.textContent);
+    expect(after[0]).toBe("Shop shop-builder, in Flow, the shopRead3 min ago");
+    expect(after[1]).toContain("slow, in Flow, the shopHas only the old key, which has stopped");
+    expect(button("Take slow off the list")).toBeDefined();
+    act(() => later.root.unmount());
   });
 });
 

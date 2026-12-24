@@ -2041,6 +2041,7 @@
 
 /* ---------- copy box ---------- */
 .ck-copybox {
+  position: relative;
   display: grid;
   gap: var(--space-xs);
   width: 100%;
@@ -2051,9 +2052,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
-  gap: var(--space-sm);
-  padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
-  background: var(--color-well);
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-lg);
+  background: var(--color-surface);
   border: 1px solid var(--color-hairline);
   border-radius: var(--radius-lg);
   cursor: pointer;
@@ -2064,29 +2065,28 @@
 }
 
 .ck-copybox__box[data-disabled] {
+  color: var(--color-muted);
+  cursor: default;
+}
+
+.ck-copybox__box[data-disabled] .ck-iconbtn {
   opacity: 0.5;
   cursor: default;
 }
 
+/* The tick is a sign, and signs may have the color of what they say. */
+.ck-copybox__box[data-copied] .ck-icon {
+  color: var(--color-status-ok);
+}
+
+/* A single line stands level with the button. */
 .ck-copybox__text {
-  margin: 0;
-  padding-block: var(--space-xs);
-  color: var(--color-ink);
-  font-size: 12px;
-  line-height: 1.55;
+  padding-block: 4px;
+  font-size: 13px;
+  line-height: 20px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
-}
-
-.ck-copybox__status {
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 12px;
-}
-
-.ck-copybox__status:empty {
-  display: none;
 }
 
 /* ---------- progress tracker ---------- */

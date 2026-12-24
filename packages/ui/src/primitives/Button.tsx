@@ -50,10 +50,12 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
   icon: IconSvgElement;
   variant?: "quiet" | "secondary" | "inverted";
   size?: "sm" | "md";
+  /** What it does is under way. It keeps the focus, so it is for the app not to do it twice. */
+  pending?: boolean;
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, icon, variant = "quiet", size = "md", className, type = "button", ...rest },
+  { label, icon, variant = "quiet", size = "md", pending = false, className, type = "button", ...rest },
   ref,
 ) {
   return (
@@ -63,9 +65,10 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       className={["ck-iconbtn", `ck-iconbtn--${variant}`, `ck-iconbtn--${size}`, className].filter(Boolean).join(" ")}
       aria-label={label}
       title={label}
+      aria-busy={pending || undefined}
       {...rest}
     >
-      <Icon icon={icon} size={size === "sm" ? 14 : 16} />
+      {pending ? <span className="ck-spinner ck-spinner--sm" aria-hidden="true" /> : <Icon icon={icon} size={size === "sm" ? 14 : 16} />}
     </button>
   );
 });

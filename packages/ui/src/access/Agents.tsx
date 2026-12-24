@@ -1,14 +1,18 @@
 /**
  * The page "Agents": the two steps that connect one, and one list of who has
- * access. The host fetches and sends; the shapes are those of contract/access.md.
+ * access. It goes in Settings, as `panes.agents` of `SettingsShell`. The host
+ * fetches and sends; the shapes are those of contract/access.md.
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Plug01Icon, WifiOff01Icon } from "@hugeicons/core-free-icons";
 import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
-import { ago, parseWhen } from "../time.js";
+import { parseWhen, When } from "../time.js";
 import { Button } from "../primitives/Button.js";
-import { SegmentedControl } from "../primitives/Controls.js";
-import { Badge } from "../primitives/StatusBits.js";
-import { ConnectAgent, type AccessCan } from "./ConnectAgent.js";
+import { Badge, Spinner, StatusDot } from "../primitives/StatusBits.js";
+import type { ShellConnection } from "../shell/types.js";
+import { EmptyState, ErrorState } from "../status/States.js";
+import { ConnectAgent, type AccessCan, type AgentAccess } from "./ConnectAgent.js";
+import { NewKey } from "./NewKey.js";
 
 export type AccessLevel = "read" | "write" | "owner" | "report";
 
@@ -26,7 +30,7 @@ export interface AccessAgent {
   purpose?: string;
   /** The ids of the projects it works on. */
   apps: readonly string[];
-  access: "read" | "write";
+  access: AgentAccess;
   /** The id of the key it used last, and since when it has that one. */
   key: string;
   key_since: string;
@@ -56,21 +60,33 @@ export interface AccessKey {
   can?: string;
 }
 
+/** What the server says about its agents, as it comes. */
+export interface AgentsData {
+  /** GET /v1/connect. `can` is in the app's own words. */
+  connect: { address: string; can?: AccessCan };
+  /** GET /v1/projects. */
+  projects: readonly AccessProject[];
+  /** GET /v1/agents. */
+  agents: readonly AccessAgent[];
+  /** GET /v1/keys. */
+  keys: readonly AccessKey[];
+  /** The `id` from GET /v1/me: the key this app is signed in with. It can't be stopped from here. */
+  ownKeyId?: string;
+}
+
 /** What the app passes in. A call that fails throws an Error in words for the owner. */
 export interface AgentsProps {
   /** What people call the app. */
   app: string;
-  /** The server's address, from GET /v1/connect. */
-  base: string;
-  /** The app's own words, from GET /v1/connect. */
-  can?: AccessCan;
-  projects: readonly AccessProject[];
-  agents: readonly AccessAgent[];
-  keys: readonly AccessKey[];
-  /** The key this app is signed in with. It can't be stopped from here. */
-  ownKeyId?: string;
+  /** The same object `AppShell` and `SettingsShell` get. While it isn't live, nothing can be changed here. */
+  connection: ShellConnection;
+  /**
+   * What was last read. It stays while the server is away. Null until there is something, "older-server" when GET
+   * /v1/agents is 404: that server's program is from before it. An Error when it couldn't be read: its message is shown.
+   */
+  data: AgentsData | "older-server" | Error | null;
   /** POST /v1/keys with the access. Gives back the answer's key, and keeps it nowhere. */
-  onFetchKey: (access: "read" | "write") => Promise<string>;
+  onFetchKey: (access: AgentAccess) => Promise<string>;
   /** POST /v1/keys/{id}/replace, with change_over. */
   onNewKey: (keyId: string, changeOver: boolean) => void | Promise<unknown>;
   /** DELETE /v1/keys/{id}. */
@@ -84,46 +100,57 @@ export interface AgentsProps {
   /** Writes to the clipboard, for a host where a page can't. */
   onCopy?: (text: string) => void | Promise<void>;
   now?: Date;
-  disabled?: boolean;
 }
 
-/** As the contract has it, for a server that doesn't say it yet. */
+/** As the contract has it, for a server that doesn't say it. */
 const CONTRACT_CAN: AccessCan = {
   read: "see everything and change nothing",
   write: "see everything, and change only what belongs to your project",
 };
 
 const DAY = 24 * 60 * 60 * 1000;
-const WORDS = { read: "Read access", write: "Write access", owner: "Owner access", report: "Only sends readings" } as const;
+const ACCESS_WORDS = { read: "Read", write: "Write", owner: "Owner", report: "Sends only" } as const;
 
-const clock = (when: string) => parseWhen(when);
-const time = (when: string, now: Date) => {
-  const at = new Date(clock(when));
-  const hour = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  return at.toDateString() === now.toDateString() ? hour : `${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${hour}`;
-};
-
-function keyMay(k: AccessKey): string {
-  const words = k.older && k.can ? k.can : k.access ? WORDS[k.access] : "Works as before";
-  return k.older ? `${words}, older key` : words;
+/** The page, or in its place why there is nothing to show yet. */
+export function Agents({ data, ...props }: AgentsProps) {
+  const { connection } = props;
+  const server = connection.serverLabel ?? "the server";
+  if (data === "older-server")
+    return (
+      <EmptyState
+        icon={Plug01Icon}
+        title={`${props.app} on ${server} has to be updated first`}
+        description="Its program is older than this page, and has no keys for all agents yet. The keys your agents have go on working."
+      />
+    );
+  if (data instanceof Error) return <ErrorState title="The agents couldn't be read" description={data.message} {...(connection.onReconnect ? { onRetry: connection.onReconnect } : {})} />;
+  if (data) return <Page {...props} data={data} />;
+  if (connection.state === "offline") return <EmptyState icon={WifiOff01Icon} title={`There is nothing to show until ${server} answers for the first time.`} />;
+  return (
+    <div className="ck-state">
+      <Spinner />
+    </div>
+  );
 }
 
-type Asking = { kind: "stop"; key: AccessKey } | { kind: "new"; access: "read" | "write"; keyId: string };
+type Asking = { kind: "stop"; key: AccessKey } | { kind: "new"; keyId: string };
 
-export function Agents(props: AgentsProps) {
-  const { app, base, can = CONTRACT_CAN, projects, agents, keys, ownKeyId, onSeen, standsStill, onCopy, now = new Date(), disabled = false } = props;
-  const [access, setAccess] = useState<"read" | "write">("read");
+function Page({ app, connection, data, onFetchKey, onNewKey, onStopKey, onSeen, onForget, standsStill, onCopy, now }: AgentsProps & { data: AgentsData }) {
+  const { connect, projects, agents, keys, ownKeyId } = data;
+  const [access, setAccess] = useState<AgentAccess>("read");
   const [asking, setAsking] = useState<Asking | null>(null);
-  const [changeOver, setChangeOver] = useState(true);
   const [busy, setBusy] = useState(false);
   const [wrong, setWrong] = useState("");
+  const nowMs = (now ?? new Date()).getTime();
+  const clock = now ? { now } : {};
+  const live = connection.state === "live" && !connection.readOnly;
 
   // Whoever is new stays marked as long as he looks, though the server now knows
   // that he has seen it.
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const told = useRef(new Set<string>());
   useEffect(() => {
-    const unseen = agents.filter((a) => a.new && !told.current.has(a.id));
+    const unseen = live ? agents.filter((a) => a.new && !told.current.has(a.id)) : [];
     if (unseen.length === 0) return;
     for (const a of unseen) {
       told.current.add(a.id);
@@ -131,170 +158,215 @@ export function Agents(props: AgentsProps) {
       void Promise.resolve(onSeen(a.id)).catch(() => undefined);
     }
     setFresh(new Set(told.current));
-  }, [agents, onSeen]);
+  }, [agents, live, onSeen]);
 
   const called = (id: string) => {
     const p = projects.find((one) => one.id === id);
     if (!p) return id;
     return projects.some((one) => one.id !== id && one.name === p.name) ? `${p.name} (${id})` : p.name;
   };
-  const current = (of: "read" | "write") => keys.find((k) => k.shared && k.access === of && !k.replaced_at);
-  const used = (when?: string) => (when ? `Used ${ago(clock(when), now.getTime())}` : "Not used yet");
-
-  /** Whether an agent has come along to the key that replaced its last one. */
-  const change = (a: AccessAgent): string => {
-    const key = current(a.access);
-    if (a.tried && a.tried_at) return `Tried the old key ${a.tried === 1 ? "once" : `${a.tried} times`}, last ${time(a.tried_at, now)}`;
-    if (key && a.key !== key.id) return "Still on the old key";
-    if (key?.made_at && clock(a.registered_at) < clock(key.made_at) && now.getTime() - clock(key.made_at) < 7 * DAY) return `Has the new key since ${time(a.key_since, now)}`;
-    return "";
-  };
-  const left = (a: AccessAgent) => now.getTime() - clock(a.last_used_at) >= 30 * DAY || !keys.some((k) => k.id === a.key);
+  const appNames = (a: AccessAgent) => a.apps.map(called).join(", ") || "No app any more";
+  const current = (of: AgentAccess) => keys.find((k) => k.shared && k.access === of && !k.replaced_at);
+  const recent = (a: AccessAgent) => nowMs - parseWhen(a.last_used_at) < 30 * DAY;
 
   const run = async (what: () => void | Promise<unknown>) => {
     setBusy(true);
     setWrong("");
     try {
       await what();
+      setAsking(null);
     } catch (err) {
       setWrong(err instanceof Error && err.message ? err.message : "That didn't work. Try again.");
     } finally {
       setBusy(false);
-      setAsking(null);
     }
   };
+  const ask = (what: Asking | null) => {
+    setWrong("");
+    setAsking(what);
+  };
+  const problem = wrong ? (
+    <p className="ck-field__error" role="alert">
+      {wrong}
+    </p>
+  ) : null;
 
   const chosen = current(access);
-  const others = keys.filter((k) => !k.shared);
-  const hit = asking?.kind === "new" ? agents.filter((a) => a.access === asking.access && now.getTime() - clock(a.last_used_at) < 30 * DAY) : [];
+  // Read first, and in each whoever was there last.
+  const sorted = [...agents].sort((a, b) => a.access.localeCompare(b.access) || parseWhen(b.last_used_at) - parseWhen(a.last_used_at));
 
   return (
-    <div className="ck-agents">
-      <section className="ck-agents__card" aria-label="Connect an agent">
-        <h3 className="ck-agents__title">Connect an agent</h3>
+    <>
+      {live ? null : (
+        <p className="ck-agents__note">
+          {connection.readOnly ? "This app may only look, so nothing can be changed here." : `Nothing can be changed here until ${connection.serverLabel ?? "the server"} answers again.`}
+        </p>
+      )}
+      <section className="ck-agents" aria-labelledby="ck-agents-connect">
+        <h3 id="ck-agents-connect" className="ck-agents__title">
+          Connect an agent
+        </h3>
         <ConnectAgent
           app={app}
-          base={base}
-          can={can}
+          address={connect.address}
+          can={{ ...CONTRACT_CAN, ...connect.can }}
           access={access}
           onAccess={setAccess}
-          onFetchKey={props.onFetchKey}
+          onFetchKey={onFetchKey}
+          onNewKey={chosen ? () => ask({ kind: "new", keyId: chosen.id }) : null}
           {...(onCopy ? { onCopy } : {})}
-          disabled={disabled}
+          disabled={!live}
         />
-        {chosen ? (
-          <Button
-            size="sm"
-            variant="quiet"
-            disabled={disabled}
-            onClick={() => {
-              setChangeOver(true);
-              setAsking({ kind: "new", access, keyId: chosen.id });
-            }}
-          >
-            New {access} key
-          </Button>
-        ) : null}
       </section>
 
-      <section className="ck-agents__card" aria-label="Who has access">
-        <h3 className="ck-agents__title">Who has access</h3>
-        {wrong ? (
-          <p className="ck-field__error" role="alert">
-            {wrong}
-          </p>
-        ) : null}
-        {agents.length === 0 ? <p className="ck-agents__note">No agent has registered yet.</p> : null}
+      <section className="ck-agents" aria-labelledby="ck-agents-who">
+        <h3 id="ck-agents-who" className="ck-agents__title">
+          Who has access
+        </h3>
+        {asking ? null : problem}
         <ul className="ck-agents__list">
-          {agents.map((a) => {
-            const apps = a.apps.map(called).join(", ") || "No app any more";
-            const state = change(a);
+          {agents.length === 0 ? <li className="ck-agents__note">No agent has registered yet.</li> : null}
+          {sorted.map((a) => {
+            const change = changed(a, current(a.access), keys, nowMs);
+            const gone = !recent(a) || !keys.some((k) => k.id === a.key);
+            const name = `${a.name}, in ${a.runs_in}`;
             return (
-              <li key={a.id} className="ck-agents__row">
-                <div className="ck-agents__who">
-                  <span className="ck-agents__apps">
-                    {apps} {a.new || fresh.has(a.id) ? <Badge>New</Badge> : null}
+              <Row
+                key={a.id}
+                title={appNames(a)}
+                badge={a.new || fresh.has(a.id) ? <Badge tone="accent">New</Badge> : null}
+                hint={[name, a.purpose].filter(Boolean).join(". ")}
+                access={ACCESS_WORDS[a.access]}
+                used={<When iso={a.last_used_at} {...clock} />}
+                action={
+                  gone ? (
+                    <Button size="sm" variant="quiet" disabled={!live || busy} aria-label={`Take ${a.name} off the list`} onClick={() => void run(() => onForget(a.id))}>
+                      Take off
+                    </Button>
+                  ) : null
+                }
+              >
+                {change?.instead ? null : <span>{name}</span>}
+                {change ? (
+                  <span className="ck-agents__state">
+                    <StatusDot tone={change.tone} />
+                    <span>
+                      {change.says} {change.when ? <When iso={change.when} form="at" {...clock} /> : null}
+                    </span>
                   </span>
-                  <span className="ck-agents__note">
-                    {a.name}, in {a.runs_in}
-                  </span>
-                  {a.purpose ? <span className="ck-agents__note">{a.purpose}</span> : null}
-                </div>
-                <span className="ck-agents__note">{WORDS[a.access]}</span>
-                <span className="ck-agents__note">
-                  {used(a.last_used_at)}
-                  {state ? <span className="ck-agents__state">{state}</span> : null}
-                </span>
-                {left(a) ? (
-                  <Button size="sm" variant="quiet" disabled={disabled || busy} aria-label={`Take ${a.name} off the list`} onClick={() => void run(() => props.onForget(a.id))}>
-                    Take off
-                  </Button>
                 ) : null}
-              </li>
+              </Row>
             );
           })}
-          {others.map((k) => (
-            <li key={k.id} className="ck-agents__row">
-              <div className="ck-agents__who">
-                <span className="ck-agents__apps">{k.project ? called(k.project) : k.holder}</span>
-                {k.project ? <span className="ck-agents__note">{k.holder}</span> : null}
-              </div>
-              <span className="ck-agents__note">{keyMay(k)}</span>
-              <span className="ck-agents__note">{k.older && !k.last_used_at ? "" : used(k.last_used_at)}</span>
-              {k.id === ownKeyId ? (
-                <Badge>This app</Badge>
-              ) : (
-                <Button size="sm" variant="quiet" disabled={disabled || busy} aria-label={`Stop the key of ${k.holder}`} onClick={() => setAsking({ kind: "stop", key: k })}>
-                  Stop
-                </Button>
-              )}
-            </li>
-          ))}
+          {keys
+            .filter((k) => !k.shared)
+            .map((k) => (
+              <Row
+                key={k.id}
+                title={k.project ? called(k.project) : k.holder}
+                access={k.access ? ACCESS_WORDS[k.access] : "As before"}
+                used={k.last_used_at ? <When iso={k.last_used_at} {...clock} /> : k.older ? null : "Not used yet"}
+                action={
+                  k.id === ownKeyId ? (
+                    <Badge>This app</Badge>
+                  ) : (
+                    <Button size="sm" variant="quiet" disabled={!live || busy} aria-label={`Stop the key of ${k.holder}`} onClick={() => ask({ kind: "stop", key: k })}>
+                      Stop
+                    </Button>
+                  )
+                }
+              >
+                {about(k) ? <span>{about(k)}</span> : null}
+              </Row>
+            ))}
         </ul>
       </section>
 
-      <ConfirmDialog
-        open={asking !== null}
-        onOpenChange={(open) => {
-          if (!open) setAsking(null);
-        }}
-        actionId={asking?.kind === "new" ? "new-key" : "stop-key"}
-        tone="danger"
-        pending={busy}
-        title={asking?.kind === "new" ? `Make a new ${asking.access} key?` : `Stop the key of ${asking?.key.holder ?? "this one"}?`}
-        description={
-          asking?.kind === "new" ? (
-            <div className="ck-agents__hits">
-              <p>{hit.length === 0 ? "No agent has used this key in the last 30 days." : `${hit.length === 1 ? "This agent has" : `These ${hit.length} agents have`} used it in the last 30 days, and will ask you for the new one:`}</p>
-              {hit.length > 0 ? (
-                <ul>
-                  {hit.map((a) => (
-                    <li key={a.id}>
-                      {a.name}, for {a.apps.map(called).join(", ") || "no app"}: {[used(a.last_used_at).toLowerCase(), standsStill?.(a.id)].filter(Boolean).join(", ")}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              <SegmentedControl
-                label="What happens to the old key"
-                fullWidth
-                disabled={busy}
-                value={changeOver ? "over" : "now"}
-                options={[
-                  { value: "over", label: "Change over without a break" },
-                  { value: "now", label: "Stop the old key now" },
-                ]}
-                onChange={(v) => setChangeOver(v === "over")}
-              />
-              <p>{changeOver ? "The old key works for up to 24 hours more." : "Choose this if somebody else may have the old key. Every agent stands still until it has the new one."}</p>
-            </div>
-          ) : (
-            "It stops working now. An agent can go on with the key that all agents have."
-          )
-        }
-        confirmLabel={asking?.kind === "new" ? "Make the new key" : "Stop key"}
-        onConfirm={() => run(() => (asking?.kind === "new" ? props.onNewKey(asking.keyId, changeOver) : asking ? props.onStopKey(asking.key.id) : undefined))}
-      />
-    </div>
+      {asking?.kind === "new" ? (
+        <NewKey
+          app={app}
+          access={access}
+          agents={sorted.filter((a) => a.access === access && recent(a)).map((a) => ({ ...a, appNames: appNames(a) }))}
+          standsStill={standsStill}
+          now={now}
+          pending={busy}
+          wrong={wrong}
+          onClose={() => ask(null)}
+          onMake={(changeOver) => void run(() => onNewKey(asking.keyId, changeOver))}
+        />
+      ) : null}
+      {asking?.kind === "stop" ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) ask(null);
+          }}
+          actionId="stop-key"
+          tone="danger"
+          pending={busy}
+          title={`Stop the key of ${asking.key.holder}?`}
+          description={
+            <>
+              It stops working now, for anyone who has it.{asking.key.access === "read" || asking.key.access === "write" ? ` An agent can go on with the ${asking.key.access} key above.` : ""}
+              {problem}
+            </>
+          }
+          confirmLabel="Stop key"
+          onConfirm={() => run(() => onStopKey(asking.key.id))}
+        />
+      ) : null}
+    </>
   );
+}
+
+interface RowProps {
+  title: string;
+  badge?: ReactNode;
+  /** More about who it is, on hover. */
+  hint?: string;
+  access: string;
+  used: ReactNode;
+  action: ReactNode;
+  /** The lines under the title. */
+  children: ReactNode;
+}
+
+function Row({ title, badge, hint, access, used, action, children }: RowProps) {
+  return (
+    <li className="ck-agents__row">
+      <div className="ck-agents__who" title={hint}>
+        <strong>
+          {title} {badge}
+        </strong>
+        {children}
+      </div>
+      <span className="ck-agents__may">{access}</span>
+      <span className="ck-agents__used">{used}</span>
+      <span className="ck-agents__do">{action}</span>
+    </li>
+  );
+}
+
+/** Whose key it is that isn't one of the two, and what it can do if that isn't one of the four. */
+function about(k: AccessKey): string {
+  const holder = k.project ? k.holder : "";
+  if (!k.older) return holder;
+  return [holder || "Anyone who still has it", k.can && !k.access ? `older key: ${k.can}` : "older key"].join(", ");
+}
+
+/**
+ * Whether an agent has come along to the key that replaced its last one. On the day of the change that is what the
+ * owner looks for, so it stands there instead of the agent's name. `when` goes after `says`.
+ */
+function changed(a: AccessAgent, key: AccessKey | undefined, keys: readonly AccessKey[], nowMs: number): { tone: "ok" | "warn" | "danger"; says: string; when?: string; instead: boolean } | null {
+  if (a.tried && a.tried_at) return { tone: "danger", says: `Tried the old key ${a.tried === 1 ? "once" : `${a.tried} times`}, last at`, when: a.tried_at, instead: false };
+  if (!key) return null;
+  if (a.key !== key.id) {
+    const stops = keys.find((k) => k.id === a.key)?.stops_at;
+    if (stops) return { tone: "warn", says: "Still on the old key, which works until", when: stops, instead: true };
+    return { tone: "danger", says: "Has only the old key, which has stopped", instead: false };
+  }
+  const made = parseWhen(key.made_at ?? "");
+  if (parseWhen(a.registered_at) < made && nowMs - made < DAY) return { tone: "ok", says: "Has the new key since", when: a.key_since, instead: true };
+  return null;
 }

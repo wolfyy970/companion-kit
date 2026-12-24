@@ -24,13 +24,14 @@ import { SettingsShell, SettingsRow, type SettingsShellProps } from "../shell/Se
 import type { CommandItem } from "../command/CommandPalette.js";
 import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
 import { InlineConfirm } from "../confirm/InlineConfirm.js";
-import { EmptyState, ErrorState, OneTimeTokenReveal } from "../status/States.js";
+import { EmptyState, ErrorState } from "../status/States.js";
 import { ConversationBoard } from "../conversation/ConversationBoard.js";
 import type { ConversationAdapter } from "../conversation/adapter.js";
 import type { Topic } from "../conversation/types.js";
 import { Badge, Card, Spinner } from "../primitives/StatusBits.js";
 import { Button } from "../primitives/Button.js";
 import { Icon } from "../primitives/Icon.js";
+import { ExampleAgents } from "./ExampleAgents.js";
 import type { ColorSchemePreference } from "../tokens/color-scheme.js";
 
 /** From the first launch on: "choosing" a server, the "key" for it, and then the app. */
@@ -350,14 +351,7 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
             onColorSchemeChange={setTheme}
             ownSection={shown.ownSection}
             panes={{
-              agents: (
-                <>
-                  <OneTimeTokenReveal token="ck_ro_1a2b3c4d5e6f7g8h9i0j" label="Read-only key" />
-                  <SettingsRow title="Read and write key" description="Used by the agent on this machine.">
-                    <Button size="sm">Rotate</Button>
-                  </SettingsRow>
-                </>
-              ),
+              agents: <ExampleAgents app={shown.brand.name} connection={connection} now={now} />,
               desktop: (
                 <SettingsRow title="Menu bar" description="Keep the app running in the menu bar.">
                   <InlineConfirm actionId="preview-tray" label="Enable" confirmLabel="Confirm enable" onConfirm={() => undefined} />

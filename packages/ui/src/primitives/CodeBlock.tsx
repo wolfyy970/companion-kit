@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { CopyButton } from "./CopyButton.js";
+import { NOT_COPIED } from "./copyText.js";
 
 export interface CodeBlockProps {
   /** The exact code text. Also the value the copy button writes. */
@@ -59,7 +60,7 @@ export function CodeBlock({
       </pre>
       {failed ? (
         <p className="ck-code__hint" role="status">
-          Copy is unavailable here. Select the text to copy it.
+          {NOT_COPIED}
         </p>
       ) : null}
     </figure>

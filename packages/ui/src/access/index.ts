@@ -1,2 +1,2 @@
-export { Agents, type AccessAgent, type AccessKey, type AccessLevel, type AccessProject, type AgentsProps } from "./Agents.js";
-export type { AccessCan } from "./ConnectAgent.js";
+export { Agents, type AccessAgent, type AccessKey, type AccessLevel, type AccessProject, type AgentsData, type AgentsProps } from "./Agents.js";
+export type { AccessCan, AgentAccess } from "./ConnectAgent.js";
