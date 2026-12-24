@@ -55,7 +55,7 @@ export function memoryKeys(start: Record<string, string> = {}) {
   return { map, keys };
 }
 
-export function memoryStore(start: LastServer | null = null) {
+export function memoryStore(start: LastServer | null | undefined) {
   const store = {
     last: start,
     load: () => store.last,

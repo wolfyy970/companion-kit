@@ -46,6 +46,12 @@ export interface LastServer {
   at?: string;
 }
 
+/** What an app kept before it had this: the server, or the way in, that was open last, and the key it was open with. */
+export interface Before {
+  last: LastServer;
+  key?: string | null;
+}
+
 export interface ConnectionTime {
   now(): number;
   /** Runs something later. Gives back what calls it off. */
@@ -55,8 +61,10 @@ export interface ConnectionTime {
 export interface ConnectionOptions {
   /** The port when a person leaves it off. */
   defaultPort: number;
-  store: { load(): LastServer | null; save(last: LastServer | null): void };
+  /** Where the last server is kept. Undefined when nothing ever was: then the app is asked what it had `before`. */
+  store: { load(): LastServer | null | undefined; save(last: LastServer | null): void };
   keys: ConnectionKeys;
+  before?: () => Promise<Before | null>;
   /**
    * True when this is the app's server and it lets us in. Ask for something it guards, and look at what comes back.
    * It is asked without a key first, so a server that wants none is never sent one.
@@ -68,8 +76,6 @@ export interface ConnectionOptions {
   ways?: readonly Way[];
   /** The Authorization header for a key. Bearer unless the app says otherwise. */
   authorization?: (key: string) => string;
-  /** Called at every change. */
-  onChange?: (view: OpenView) => void;
   fetch?: Send;
   time?: ConnectionTime;
 }
@@ -133,6 +139,9 @@ export function createConnection(o: ConnectionOptions) {
   let now: Now = { at: "opening", server: null, trying: false, problem: null };
   let opened: Opened | null = null;
   let last: LastServer | null = null;
+  /** A key from before that the Keychain hasn't taken yet. Until it has, `before` is asked again at the next launch. */
+  let held: { address: string; key: string } | null = null;
+  const watching = new Set<(view: OpenView) => void>();
   let closed = false;
 
   let turn = 0;
@@ -172,7 +181,13 @@ export function createConnection(o: ConnectionOptions) {
       void look();
       void lookHere();
     }
-    if (!closed) o.onChange?.(view());
+    tell();
+  }
+
+  function tell(): void {
+    if (closed) return;
+    const so = view();
+    for (const watcher of watching) watcher(so);
   }
 
   function view(): OpenView {
@@ -235,7 +250,7 @@ export function createConnection(o: ConnectionOptions) {
     search = failed ? "failed" : "done";
     offSearch(); // The person may have left and come back meanwhile.
     offSearch = time.after(rows.length ? SEARCH_AGAIN_MS.found : SEARCH_AGAIN_MS.empty, () => void look());
-    o.onChange?.(view());
+    tell();
   }
 
   const overlap = (a: { origins: string[] }, b: { origins: string[] }) => a.origins.some((id) => b.origins.includes(id));
@@ -259,7 +274,7 @@ export function createConnection(o: ConnectionOptions) {
   /** The address to open a server in the list by: the one that is in use, or that there is a key for, or its best. */
   async function addressOf(row: Row): Promise<string> {
     if (last?.server && row.origins.includes(last.server.id)) return last.server.id;
-    for (const id of row.origins) if (await o.keys.get(id).catch(() => null)) return id;
+    for (const id of row.origins) if (await keyFor(id).catch(() => null)) return id;
     return row.view.id;
   }
 
@@ -280,17 +295,17 @@ export function createConnection(o: ConnectionOptions) {
   /** Opens a way in. It may say what it is doing, or have something to ask first. */
   async function enter(way: Way, again: boolean, signal: AbortSignal): Promise<{ address: string; key: string | null } | null> {
     entering = way;
-    const tell = (next: Partial<Now>) => {
+    const show = (next: Partial<Now>) => {
       signal.throwIfAborted();
       become(next);
     };
     return way.open({
       existing: again || ((await way.has?.()) ?? false),
       signal,
-      say: (said) => tell({ said }),
+      say: (said) => show({ said }),
       ask: (question) =>
         new Promise((yes, no) => {
-          tell({ at: "asking", trying: false, said: undefined, question: { ...question, id: ++questions } });
+          show({ at: "asking", trying: false, said: undefined, question: { ...question, id: ++questions } });
           answered = yes;
           signal.addEventListener("abort", () => no(signal.reason as Error));
         }),
@@ -326,7 +341,7 @@ export function createConnection(o: ConnectionOptions) {
     if (over()) return;
     if (why === "needs-key") {
       try {
-        if (!way) key ??= await o.keys.get(address);
+        if (!way) key ??= await keyFor(address);
       } catch {
         return over() ? undefined : notNow(target, from, "keychain");
       }
@@ -344,7 +359,8 @@ export function createConnection(o: ConnectionOptions) {
     if (why === "wrong-key" || why === "too-little") return way ? notNow(target, from, "trouble") : refused(target, key!, typed !== null, why);
     if (why && why !== "needs-key") return notNow(target, from, why);
 
-    if (typed && header && !(await o.keys.set(address, typed))) return over() ? undefined : become({ at: "key", trying: false, problem: "not-kept" });
+    if (typed && header && !(await o.keys.set(address, typed).catch(() => false))) return over() ? undefined : become({ at: "key", trying: false, problem: "not-kept" });
+    if (held && (await o.keys.set(held.address, held.key).catch(() => false))) held = null;
     if (over()) return;
     // The same server with the same key: whatever is under way with it goes on.
     if (opened?.address !== address || opened.key !== key) {
@@ -354,7 +370,7 @@ export function createConnection(o: ConnectionOptions) {
       if (before?.way) void closeUnused(before.way);
     }
     last = { ...(way ? { way: way.id } : { server: { id: server.id, name: server.name } }), at: stamp() };
-    o.store.save(last);
+    remember();
     become({ at: "in", trying: false, problem: null, said: undefined, question: undefined });
   }
 
@@ -365,8 +381,21 @@ export function createConnection(o: ConnectionOptions) {
     if (why === "wrong-key" && !typed) await drop(server.id, key);
   }
 
+  /** Only the next launch would miss it, so a disk that refuses stops nothing. */
+  function remember(): void {
+    if (held) return;
+    try {
+      o.store.save(last);
+    } catch {
+      /* The next change is another try. */
+    }
+  }
+
+  const keyFor = async (address: string) => (held?.address === address ? held.key : o.keys.get(address));
+
   /** Forgets a key that was turned down, unless another has been kept in its place since. */
   async function drop(id: string, key: string): Promise<void> {
+    if (held?.address === id) held = null;
     if ((await o.keys.get(id).catch(() => null)) === key) await o.keys.delete(id);
   }
 
@@ -391,7 +420,7 @@ export function createConnection(o: ConnectionOptions) {
    */
   function notNow(target: Target, from: OpenView["at"], why: Problem, said?: string): void {
     if (from === "choosing" || from === "key") return become({ at: from, trying: false, problem: why, said, question: undefined });
-    if (from === "in") o.store.save(last); // With the time it last answered.
+    if (from === "in") remember(); // With the time it last answered.
     failures = from === "away" ? failures + 1 : 0;
     become({ at: "away", trying: false, problem: why, said, question: undefined });
     const wait = AGAIN_AFTER_MS[Math.min(failures, AGAIN_AFTER_MS.length - 1)]!;
@@ -453,8 +482,8 @@ export function createConnection(o: ConnectionOptions) {
       case "sign-out": {
         const was = opened;
         forget();
-        last = null;
-        o.store.save(null);
+        last = held = null;
+        remember();
         begin({ at: "choosing", server: null, trying: false, problem: null });
         if (was && !was.way) await o.keys.delete(was.address);
         if (was?.way) await closeUnused(was.way);
@@ -466,12 +495,30 @@ export function createConnection(o: ConnectionOptions) {
     view,
     act,
 
-    /** At launch. The server used last opens straight away; without one, the person chooses. */
-    start(): void {
-      last = o.store.load();
+    /** Tells what is shown, now and at every change, until it is called off. */
+    watch(watcher: (view: OpenView) => void): () => void {
+      watching.add(watcher);
+      watcher(view());
+      return () => void watching.delete(watcher);
+    },
+
+    /** At launch. What was open last opens straight away; without it, the person chooses. */
+    async start(): Promise<void> {
+      const kept = o.store.load();
+      last = kept ?? null;
+      if (kept === undefined) {
+        const mine = turn;
+        const before = (await o.before?.().catch(() => null)) ?? null;
+        if (mine !== turn || closed) return;
+        last = before?.last ?? null;
+        if (before?.key && last?.server) {
+          held = { address: last.server.id, key: before.key };
+          if (await o.keys.set(held.address, held.key).catch(() => false)) held = null;
+          if (mine !== turn || closed) return;
+        }
+      }
       const target = lastTarget();
-      if (target) void open(target, null, "opening");
-      else void act({ do: "choose" });
+      return target ? open(target, null, "opening") : act({ do: "choose" });
     },
 
     /**
@@ -508,8 +555,9 @@ export function createConnection(o: ConnectionOptions) {
       closed = true;
       begin({});
       offSearch();
-      if (last) o.store.save(last);
+      if (last) remember();
       forget();
+      watching.clear();
       await Promise.all(ways.map((way) => way.close?.()));
     },
   };

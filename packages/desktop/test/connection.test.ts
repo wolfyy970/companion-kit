@@ -10,7 +10,7 @@ const last = (id = A): LastServer => ({ server: { id, name: "Studio" }, at: "202
 function setUp(o: { last?: LastServer | null; keys?: Record<string, string> } & Partial<Omit<ConnectionOptions, "keys">> = {}) {
   const net = network();
   const time = madeUpTime();
-  const store = memoryStore(o.last ?? null);
+  const store = memoryStore("last" in o ? o.last : null);
   const { map, keys } = memoryKeys(o.keys);
   const { last: _, keys: __, ...more } = o;
   const options: ConnectionOptions = {
@@ -286,7 +286,8 @@ test("signing out forgets the key and the server, and stays signed out", async (
 test("quitting while it connects leaves nothing running and saves nothing that hadn't worked", async () => {
   const slow = gate();
   const seen: string[] = [];
-  const t = setUp({ onChange: (v) => seen.push(v.at) });
+  const t = setUp();
+  t.connection.watch((v) => seen.push(v.at));
   t.net.at.set(A, async (req, key) => (await slow.shut, server()(req, key)));
   t.connection.start();
   const trying = t.connection.act({ do: "address", address: A });
@@ -623,4 +624,64 @@ test("going another way while this Mac starts closes it again", async () => {
   expect(t.see().open!.server.id).toBe(B);
   expect(t.mac.runs).toBe(0);
   expect(t.mac.closed).toBeGreaterThan(0);
+});
+
+test("someone who is signed in today stays signed in, once and for that server only", async () => {
+  let asked = 0;
+  const before = async () => (asked++, { last: { server: { id: A, name: "" } }, key: "key-a" });
+  const t = setUp({ last: undefined, before });
+  t.net.at.set(A, server(["key-a"]));
+  t.net.at.set(B, server(["key-b"]));
+  await t.connection.start();
+  expect(t.see()).toMatchObject({ at: "in", open: { server: { id: A, name: "studio" } } });
+  expect(t.keys.get(A)).toBe("key-a");
+  await t.connection.act({ do: "address", address: B });
+  await t.connection.act({ do: "key", server: B, key: "key-b" });
+  // The next launch doesn't ask what was before: the old key can't become B's.
+  const next = createConnection({ ...t.options, before });
+  await next.start();
+  expect(asked).toBe(1);
+  expect(next.view().open!.server.id).toBe(B);
+  expect(t.net.sentTo("key-a")).toEqual([A]);
+  await next.act({ do: "sign-out" });
+  const later = createConnection({ ...t.options, before });
+  await later.start();
+  expect([later.view().at, asked]).toEqual(["choosing", 1]);
+});
+
+test("a server that is away at the first launch still has its key from before", async () => {
+  const before = async () => ({ last: { server: { id: A, name: "" } }, key: "key-a" });
+  const t = setUp({ last: undefined, before });
+  await t.connection.start();
+  expect(t.see()).toMatchObject({ at: "away", server: { id: A } });
+  t.net.at.set(A, server(["key-a"]));
+  await t.time.pass(20_000);
+  expect(t.see().at).toBe("in");
+});
+
+test("a key from before that the Keychain won't take is used, and tried again at the next launch", async () => {
+  const before = async () => ({ last: { server: { id: A, name: "" } }, key: "key-a" });
+  const t = setUp({ last: undefined, before });
+  let locked = true;
+  const { keys } = t.options;
+  const picky = { ...keys, set: async (id: string, key: string) => !locked && keys.set(id, key) };
+  t.net.at.set(A, server(["key-a"]));
+  const c = createConnection({ ...t.options, keys: picky });
+  await c.start();
+  expect(c.view().at).toBe("in");
+  expect(t.store.last).toBeUndefined();
+  locked = false;
+  const next = createConnection({ ...t.options, keys: picky });
+  await next.start();
+  expect(next.view().at).toBe("in");
+  expect(t.keys.get(A)).toBe("key-a");
+  expect(t.store.last).toMatchObject({ server: { id: A } });
+});
+
+test("a disk that refuses doesn't keep a server from opening", async () => {
+  const t = setUp({ store: { load: () => null, save: () => { throw new Error("full"); } } });
+  t.net.at.set(A, server());
+  await t.connection.start();
+  await t.connection.act({ do: "address", address: A });
+  expect(t.see().at).toBe("in");
 });

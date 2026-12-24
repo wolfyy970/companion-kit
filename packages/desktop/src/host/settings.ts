@@ -20,9 +20,10 @@ export interface DesktopSettings {
   launchAtLogin?: boolean;
   notificationsEnabled?: boolean;
   theme?: "system" | "dark" | "light";
+  /** Where `createConnection` left off (connection/keep.ts). */
+  connection?: unknown;
+  /** One app's name for its server. Goes when it has moved to `connection`. */
   lastServerUrl?: string;
-  confirmedLanHosts?: string[];
-  acknowledgedLanHttp?: boolean;
   [key: string]: unknown;
 }
 
@@ -79,9 +80,6 @@ function sanitizeSettings(input: Partial<DesktopSettings>): DesktopSettings {
         ...(Number.isFinite(b.y) ? { y: Math.round(Number(b.y)) } : {}),
       };
     }
-  }
-  if (out.confirmedLanHosts && !Array.isArray(out.confirmedLanHosts)) {
-    delete out.confirmedLanHosts;
   }
   return out;
 }
