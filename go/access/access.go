@@ -277,8 +277,9 @@ func (s *Store) named(tx *sql.Tx) error {
 
 // ServerID is this server's own id: random, made once and kept with its data. It
 // goes as serverId in what the server says of itself to whoever looks for it on the
-// network, /.well-known/<app>.json, so that one server isn't on the list twice under
-// two addresses. Everybody may read it, so it proves nothing and opens nothing.
+// network, /.well-known/<app>.json, so that one the owner knows isn't on the list
+// twice under two addresses. Everybody may read it and say it too, so it proves
+// nothing and opens nothing.
 func (s *Store) ServerID() string { return s.server }
 
 // bringUp gives the tables of an older version what has been added since. That

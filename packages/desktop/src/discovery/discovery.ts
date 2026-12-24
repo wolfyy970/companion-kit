@@ -119,20 +119,27 @@ export function addressKind({ id }: Found): 0 | 1 | 2 {
   return isHostName(hostname) ? 0 : isLoopbackHost(hostname) ? 2 : 1;
 }
 
-/** Whether two addresses gave the same id. Then they say that they are one server, and that is all that is known. */
+/**
+ * Whether two addresses gave the same id. That is only what they say: anybody can read another's id and say it too. So it
+ * takes neither off a list, unless the person already knows the one that stays.
+ */
 export const sayTheSame = (a: Found, b: Found): boolean => a.serverId !== undefined && a.serverId === b.serverId;
 
 /**
- * Whether an address is to be left out because its server is on the list under a better one. That is a name that leads
- * to the same number and port, or one that says the same id: a tunnel's end on this computer has a number of its own, so
- * there only the server can say it. A name never is left out here, so no server can hide another that has one.
+ * Whether an address is to be left out because its server is on the list under a name: one that leads to the same number
+ * and port, and nowhere else. What a server says of itself never does that, or a stranger could hide another behind its
+ * own row. A name that also leads elsewhere doesn't either: there is no telling who answered there. Saying different ids
+ * keeps both. A name never is left out here.
+ *
+ * Where a name leads is the network's word, and it is taken for true. Whoever can answer for names there, as anybody can
+ * for `.local`, could have one lead to another's number for as long as a search takes.
  */
 export function isUnderAName(server: Found, list: readonly Found[]): boolean {
-  const kind = addressKind(server);
-  if (kind === 0) return false;
+  if (addressKind(server) === 0) return false;
   return list.some((other) => {
-    if (other.serverId !== undefined && server.serverId !== undefined) return sayTheSame(other, server) && addressKind(other) < kind;
-    return addressKind(other) === 0 && other.leadsTo.some((place) => server.leadsTo.includes(place));
+    if (addressKind(other) !== 0 || !other.leadsTo.length) return false;
+    if (other.serverId !== undefined && server.serverId !== undefined && !sayTheSame(other, server)) return false;
+    return other.leadsTo.every((place) => server.leadsTo.includes(place));
   });
 }
 

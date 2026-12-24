@@ -8,10 +8,11 @@ const at = (host: string) => `http://${host}:4400`;
 const ATTIC = at("attic.local");
 const NUMBER = at("192.168.1.42");
 
-function setUp(o: { last?: string; keys?: Record<string, string>; hints?: string[]; blocked?: () => Promise<boolean> } = {}) {
+function setUp(o: { last?: string; keys?: Record<string, string>; locked?: boolean; hints?: string[]; blocked?: () => Promise<boolean> } = {}) {
   const net = network();
   const time = madeUpTime();
   const { keys } = memoryKeys(o.keys);
+  if (o.locked) keys.get = async () => Promise.reject(new Error("The Keychain is locked"));
   const numbers = new Map<string, string>();
   const put = (host: string, number: string, answer: Answer) => {
     net.at.set(at(host), answer);
@@ -136,8 +137,8 @@ function tunnelled(o: Parameters<typeof setUp>[0] & { ids?: [string?, string?] }
   return t;
 }
 
-test("a server that gives an id is on the list once, though a tunnel leads to it too", async () => {
-  const t = tunnelled();
+test("a server the person has a key for is on the list once, though a tunnel leads to it too", async () => {
+  const t = tunnelled({ keys: { [BASIL]: "key-b" } });
   const seen = new Set<string>();
   t.connection.watch((v) => v.found.forEach((f) => seen.add(f.id)));
   await t.connection.start();
@@ -150,8 +151,8 @@ test("a server that gives an id is on the list once, though a tunnel leads to it
   expect(addresses(t)).toEqual(["basil.lan", "127.0.0.1"]);
 });
 
-test("without an id, or with two, they are two rows", async () => {
-  for (const ids of [[], ["server_1"], [undefined, "server_1"], ["server_1", "server_2"], ["", ""]] as Array<[string?, string?]>) {
+test("while the person knows neither they are two rows, whatever id they give", async () => {
+  for (const ids of [["server_1", "server_1"], [], ["server_1"], [undefined, "server_1"], ["server_1", "server_2"], ["", ""]] as Array<[string?, string?]>) {
     const t = tunnelled({ ids });
     await t.connection.start();
     await settle();
@@ -223,6 +224,45 @@ test("a server that says another's id hides no name, and gets no key", async () 
   await t.time.pass(30_000);
   expect(addresses(t)).toEqual(["basil.lan"]); // Now the person knows that one.
   expect(t.net.sentTo("key-b")).toEqual([BASIL]);
+});
+
+test("a server that says another's id and name can't hide it, though that has only a number or a tunnel", async () => {
+  const EVIL = at("evil.local");
+  for (const host of ["192.168.1.42", "localhost", "127.0.0.1"]) {
+    for (const o of [{}, { locked: true }]) {
+      const real = at(host);
+      const t = setUp({ ...o, hints: [real, EVIL] });
+      t.put(host, host === "localhost" ? "127.0.0.1" : host, server(["key-b"], { name: "Basil", serverId: "server_1" }));
+      t.put("evil.local", "192.168.1.99", server(["key-b"], { name: "Basil", serverId: "server_1" }));
+      await t.connection.start();
+      await t.time.pass(30_000);
+      const both = [host, "evil.local"].sort();
+      expect(addresses(t).sort()).toEqual(both);
+      expect(t.rows().map(([name]) => name)).toEqual(["Basil", "Basil"]);
+      // Nor when the list is drawn anew.
+      await t.connection.act({ do: "address", address: "nobody.local" });
+      await t.connection.act({ do: "choose" });
+      await t.time.pass(30_000);
+      expect(addresses(t).sort()).toEqual(both);
+    }
+  }
+});
+
+test("nothing takes the one the person knows off the list, and its key goes nowhere else", async () => {
+  const EVIL = at("evil.local");
+  for (const [last, there] of [
+    [NUMBER, ["192.168.1.42"]], // It stands for whoever says its id.
+    [undefined, ["192.168.1.42", "evil.local"]],
+  ] as const) {
+    const t = setUp({ ...(last ? { last } : {}), keys: { [NUMBER]: "key-b" }, hints: [NUMBER, EVIL] });
+    t.put("192.168.1.42", "192.168.1.42", server(["key-b"], { name: "Basil", serverId: "server_1" }));
+    t.put("evil.local", "192.168.1.99", server(["key-b"], { name: "Basil", serverId: "server_1" }));
+    await t.connection.start();
+    await t.connection.act({ do: "choose" });
+    await t.time.pass(30_000);
+    expect(addresses(t).sort()).toEqual([...there]);
+    expect(t.net.sentTo("key-b").filter((id) => id !== NUMBER)).toEqual([]);
+  }
 });
 
 test("macOS not allowing the network is said for as long as it is so, and takes nothing off the list", async () => {

@@ -18,7 +18,8 @@ export interface WellKnownMetadata {
   version: number;
   /**
    * The server's own id: random, made once and kept with its data, so that it stays the same whatever address leads to
-   * it. It keeps one server from being on the list twice. Anybody can read it and say it too, so it proves nothing.
+   * it. It keeps a server that the person already knows from being on the list twice. Anybody can read it and say it too,
+   * so it proves nothing, and by itself it takes no server off the list.
    */
   serverId?: string;
   /** Human-friendly instance label. */
@@ -88,10 +89,10 @@ export interface Found {
   /**
    * The numbers, with the port, that the network gives this address; "here" for any of this computer's own. Only good
    * for leaving out a bare number whose server is there under a name (`isUnderAName`): two addresses with the same
-   * number may be two servers.
+   * number may be two servers, and a name may lead to several.
    */
   leadsTo: string[];
-  /** The id it gave there, if it gave one: see `WellKnownMetadata`. The same one at two addresses is one server. */
+  /** The id it gave there, if it gave one: see `WellKnownMetadata`. Two that say the same one needn't be one server. */
   serverId?: string;
 }
 

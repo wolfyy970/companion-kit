@@ -95,11 +95,28 @@ test("a number, or localhost, is under a name that leads to the same number and 
   expect(isUnderAName(at("http://192.168.1.42:9200", "192.168.1.42 9200"), [attic])).toBe(false);
   expect(isUnderAName(at("http://localhost:9100", "here 9100"), [at("http://127.0.0.1:9100", "here 9100")])).toBe(false);
   expect(isUnderAName(at("http://192.168.1.9:9100"), [at("http://lost.local:9100")])).toBe(false);
+  // A name that leads somewhere else as well may have been answered from there.
+  expect(isUnderAName(at("http://192.168.1.42:9100", "192.168.1.42 9100"), [at("http://evil.local:9100", "192.168.1.99 9100", "192.168.1.42 9100")])).toBe(false);
   // For an app that still asks for the list itself.
   const same = { ip: "192.168.1.42", says: { machine: "attic" } };
   const list = await network({ "http://attic.local:9100": same, "http://192.168.1.42:9100": same }).discover(["http://192.168.1.42:9100", "http://attic.local:9100"]);
   expect(list.map((s) => s.url)).toEqual(["http://attic.local:9100"]);
   expect(list[0]).not.toHaveProperty("leadsTo");
+});
+
+test("the id a server gives takes no other off the list, and another id keeps two at one place", async () => {
+  const says = { name: "Basil", serverId: "server_1" };
+  for (const [real, ip] of [["http://192.168.1.42:9100", "192.168.1.42"], ["http://localhost:9100", "127.0.0.1"]] as const) {
+    const net = network({ [real]: { ip, says }, "http://evil.local:9100": { ip: "192.168.1.99", says } });
+    const list = await net.discover([real, "http://evil.local:9100"]);
+    expect(list.map((s) => s.url).sort()).toEqual([real, "http://evil.local:9100"].sort());
+  }
+  const at = (id: string, serverId?: string) => ({ id, name: "", leadsTo: ["192.168.1.42 9100"], ...(serverId ? { serverId } : {}) });
+  const number = "http://192.168.1.42:9100";
+  const name = "http://attic.local:9100";
+  expect(isUnderAName(at(number, "server_1"), [at(name, "server_1")])).toBe(true);
+  expect(isUnderAName(at(number, "server_1"), [at(name)])).toBe(true);
+  expect(isUnderAName(at(number, "server_1"), [at(name, "server_2")])).toBe(false);
 });
 
 test("two servers with the same name stay two, whatever they say about where they are", async () => {

@@ -183,7 +183,7 @@ export function createConnection(o: ConnectionOptions) {
   const withData = new Set<string>();
 
   let rows: Row[] = [];
-  /** Whether a key is kept for an address. The Keychain isn't asked again at every search. */
+  /** Whether a key is kept for an address, where that could be told. The Keychain isn't asked again at every search. */
   const keyed = new Map<string, boolean>();
   /** The server used last was open just now, so the first search is about to hear of it. */
   let expected = false;
@@ -323,8 +323,8 @@ export function createConnection(o: ConnectionOptions) {
   const present = () => rows.filter((row) => row.missed < 2).map((row) => row.server);
 
   /**
-   * Whether one row stands for another address too. The one used last stands for all that say the same id, and nothing
-   * for it: so a server that says another's id can't take the place of the one the person knows.
+   * Whether one row stands for another address too: a name that leads there, or the one used last for all that say the
+   * same id. Nothing stands for the one used last. An id alone is no reason, since anybody can say another's.
    */
   function covers(row: Found, server: Found): boolean {
     if (row.id === server.id || isLast(server)) return false;
@@ -332,18 +332,21 @@ export function createConnection(o: ConnectionOptions) {
   }
 
   /**
-   * Whether a number stays off the list because its server is there under a better address. One that a key is kept for
-   * stays on it, unless that other address gives the same id and opens without asking for a key as well.
+   * Whether a number stays off the list because its server is there under a better address. Either the person knows that
+   * one, by having used it last or by a key kept for it, and it gives the same id. Or it is a name that leads to the
+   * number: then the number stays all the same if there is a key for it, or if nobody can tell.
    */
   async function leftOut(server: Found): Promise<boolean> {
-    const over = present().filter((row) => covers(row, server));
-    if (!over.length) return false;
-    if (!(await hasKey(server))) return true;
-    for (const row of over) if (sayTheSame(row, server) && (isLast(row) || (await hasKey(row)))) return true;
-    return false;
+    const others = present().filter((row) => row.id !== server.id);
+    for (const row of others) {
+      if (!sayTheSame(row, server)) continue;
+      if (isLast(row) || (addressKind(row) < addressKind(server) && (await hasKey(row)) === true)) return true;
+    }
+    return others.some((row) => covers(row, server)) && (await hasKey(server)) === false;
   }
 
-  async function hasKey({ id }: Found): Promise<boolean> {
+  /** Whether a key is kept for an address. Null when that can't be told, such as with a locked Keychain. */
+  async function hasKey({ id }: Found): Promise<boolean | null> {
     const known = keyed.get(id);
     if (known !== undefined) return known;
     try {
@@ -351,7 +354,7 @@ export function createConnection(o: ConnectionOptions) {
       keyed.set(id, has);
       return has;
     } catch {
-      return true; // Nobody can tell, so it isn't left out for want of one.
+      return null;
     }
   }
 
