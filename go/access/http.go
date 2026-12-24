@@ -170,7 +170,7 @@ func (s *Store) Me(k Key) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		me["known_apps"] = known
+		me["known_apps"] = slices.DeleteFunc(known, func(p Project) bool { return p.Removing })
 		missing := "Give one that isn't there by its name, and its repo if it has one."
 		if k.Access == Read {
 			missing = "With read access you can't add one that isn't there: ask the owner to."

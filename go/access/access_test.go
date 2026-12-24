@@ -637,7 +637,6 @@ func TestNothingIsGivenForAProjectThatIsBeingRemoved(t *testing.T) {
 			"registering":           func() error { _, err := w.register(shared, `["mail","shop"]`); return err },
 			"by its name":           func() error { _, err := w.register(shared, `[{"name":"SHOP"}]`); return err },
 			"adding":                func() error { return add(w, "shop", "Another shop") },
-			"adopting it":           func() error { return w.Adopt(here) },
 			"adopting another":      func() error { return w.Adopt(Project{ID: "shop", Name: "Another shop", AddedAt: w.now.Add(1)}) },
 			"a key that reports":    func() error { _, err := w.AllowReport(old, "backup", "Backup"); return err },
 			"one, for an agent":     func() error { _, err := w.AllowReport(agent, "backup", "Backup"); return err },
@@ -646,6 +645,13 @@ func TestNothingIsGivenForAProjectThatIsBeingRemoved(t *testing.T) {
 			if err := give(); err == nil || !strings.Contains(err.Error(), why) {
 				t.Errorf("%s: %v", what, err)
 			}
+		}
+		w.must(w.Adopt(here)) // as at every start: it is here, and goes on being removed
+		if projects, err := w.Projects(); err != nil || len(projects) != 2 || projects[0].Removing || !projects[1].Removing {
+			t.Errorf("projects %+v, %v", projects, err)
+		}
+		if me, err := w.Me(shared); err != nil || strings.Contains(fmt.Sprint(me["known_apps"]), "shop") {
+			t.Errorf("an agent is shown %v, %v", me["known_apps"], err)
 		}
 		if k, err := w.calls(raw, AgentHeader, agent.Agent); err != nil || !slices.Equal(k.Apps, []string{"mail"}) {
 			t.Errorf("an agent that was registered for it is %+v, %v", k, err)
@@ -691,7 +697,7 @@ func TestAProjectThatCouldNotBeRemovedCanBeRemovedAgain(t *testing.T) {
 				defer func() { _ = recover() }()
 				w.is(w.RemoveProject("shop"), full)
 			}()
-			if projects, err := w.Projects(); err != nil || len(projects) != 1 {
+			if projects, err := w.Projects(); err != nil || len(projects) != 1 || projects[0].Removing {
 				t.Errorf("projects %+v, %v", projects, err)
 			}
 			if keys, err := w.Keys(); err != nil || len(keys) != 0 {
@@ -713,7 +719,8 @@ func TestAProjectThatCouldNotBeRemovedCanBeRemovedAgain(t *testing.T) {
 }
 
 // What is on the disk while the app lets go is what a server that dies there
-// finds when it starts again.
+// finds when it starts again. Nobody is to begin anything in what is half gone, so
+// the project stays closed until the owner has finished it.
 func TestAServerThatDiesWhileItRemovesAProject(t *testing.T) {
 	left := filepath.Join(t.TempDir(), "left.db")
 	var w *world
@@ -721,12 +728,31 @@ func TestAServerThatDiesWhileItRemovesAProject(t *testing.T) {
 		c.Removed = func(string) error { _, err := w.db.Exec(`VACUUM INTO ?`, left); return err }
 	})
 	w.must(add(w, "shop", "Shop"))
+	projects, err := w.Projects()
+	w.must(err)
+	here := projects[0]
 	_, raw, err := w.oldKey(Write, "shop", "Claude", "x")
 	w.must(err)
 	w.must(w.RemoveProject("shop"))
 
-	w = openAt(t, left, 1, nil)
-	if projects, err := w.Projects(); err != nil || len(projects) != 1 || projects[0].ID != "shop" {
+	told := 0
+	again := func(c *Config) { c.Removed = func(string) error { told++; return nil } }
+	for range 2 { // however often it starts
+		w = openAt(t, left, 1, again)
+		w.must(w.Adopt(here)) // the app still has it, and starts as always
+		w.now = w.now.Add(aliveFor)
+		shared, _, err := w.AgentKey(Write, "x")
+		w.must(err)
+		_, err = w.register(shared, `["shop"]`)
+		w.is(err, ErrRemoving)
+		_, err = w.register(shared, `[{"name":"Shop"}]`)
+		w.is(err, ErrRemoving)
+		w.is(add(w, "shop", "Shop"), ErrRemoving)
+		_, err = w.db.Exec(`DELETE FROM access_keys WHERE project = ?`, everybody)
+		w.must(err)
+	}
+	w = openAt(t, left, 1, again)
+	if projects, err := w.Projects(); err != nil || len(projects) != 1 || projects[0].ID != "shop" || !projects[0].Removing {
 		t.Errorf("projects %+v, %v", projects, err)
 	}
 	if keys, err := w.Keys(); err != nil || len(keys) != 0 {
@@ -734,9 +760,140 @@ func TestAServerThatDiesWhileItRemovesAProject(t *testing.T) {
 	}
 	_, err = w.Key(raw)
 	w.is(err, ErrNoKey)
+	// Whoever was removing it may still be at it, until nothing was heard for a while.
+	w.is(w.RemoveProject("shop"), ErrRemoving)
+	w.now = w.now.Add(aliveFor)
 	w.must(w.RemoveProject("shop"))
-	if projects, err := w.Projects(); err != nil || len(projects) != 0 {
+	if projects, err := w.Projects(); err != nil || len(projects) != 0 || told != 1 {
+		t.Errorf("projects %+v, %v, and the app was told %d times", projects, err, told)
+	}
+	w.must(add(w, "shop", "Another shop"))
+}
+
+// An app's command line has the same database as its server.
+func TestAProjectThatIsBeingRemovedIsKnownToEveryProgram(t *testing.T) {
+	for what, d := range databases {
+		if d.connections == 1 {
+			continue
+		}
+		t.Run(what, func(t *testing.T) {
+			var at atomic.Int64
+			var w, beside *world
+			name := "file:" + filepath.Join(t.TempDir(), "app.db") + d.options
+			program := func(removed func(string) error) *world {
+				return openAt(t, name, d.connections, func(c *Config) {
+					c.KeyFile = filepath.Join(t.TempDir(), "keys")
+					c.Now = func() time.Time { return time.Unix(at.Load(), 0) }
+					c.Removed = removed
+				})
+			}
+			told := 0
+			w = program(func(string) error {
+				told++
+				projects, err := beside.Projects()
+				w.must(err)
+				shared, _, err := beside.AgentKey(Write, "x")
+				w.must(err)
+				_, err = beside.register(shared, `["shop"]`)
+				w.is(err, ErrRemoving)
+				w.is(add(beside, "shop", "Shop"), ErrRemoving)
+				w.is(beside.RemoveProject("shop"), ErrRemoving)
+				w.must(beside.Adopt(projects[0]))
+
+				// It takes long, and says that it is still at it.
+				at.Add(int64(aliveFor/time.Second) * 10)
+				said := func() (at string) {
+					w.must(w.db.QueryRow(`SELECT alive_at FROM access_removals`).Scan(&at))
+					return at
+				}
+				for end := time.Now().Add(10 * time.Second); said() != stamp(w.cfg.Now()); time.Sleep(time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatal("it doesn't say that it is still there")
+					}
+				}
+				w.is(beside.RemoveProject("shop"), ErrRemoving)
+				return nil
+			})
+			w.beat = time.Millisecond
+			beside = program(func(string) error { t.Error("the other program removed it as well"); return nil })
+			w.must(add(w, "shop", "Shop"))
+			w.must(w.RemoveProject("shop"))
+			if told != 1 {
+				t.Errorf("the app was told %d times", told)
+			}
+			w.is(beside.RemoveProject("shop"), ErrNotFound)
+			w.must(add(beside, "shop", "Another shop"))
+		})
+	}
+}
+
+// One that was away for long, such as a machine that slept, finds that another
+// program went on with it. It must not take away what came after.
+func TestARemovalThatAnotherProgramFinished(t *testing.T) {
+	var w *world
+	calls := 0
+	w = open(t, func(c *Config) {
+		c.Removed = func(string) error {
+			if calls++; calls == 1 {
+				w.now = w.now.Add(aliveFor)
+				w.must(w.RemoveProject("shop"))
+				w.must(add(w, "shop", "Another shop"))
+			}
+			return nil
+		}
+	})
+	w.must(add(w, "shop", "Shop"))
+	w.is(w.RemoveProject("shop"), ErrRemoving)
+	if projects, err := w.Projects(); err != nil || len(projects) != 1 || projects[0].Name != "Another shop" || projects[0].Removing {
 		t.Errorf("projects %+v, %v", projects, err)
+	}
+}
+
+// The database goes back and forth between this version and those before it, which
+// don't know that a project is on its way out.
+func TestAnOlderVersionMayHaveBeenThereDuringARemoval(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "app.db")
+	w := openAt(t, name, 1, nil)
+	w.must(add(w, "shop", "Shop"))
+	_, err := w.db.Exec(`DROP TABLE access_removals`) // from before there was one
+	w.must(err)
+	w = openAt(t, name, 1, nil)
+	half := func() {
+		t.Helper()
+		_, err := w.db.Exec(`INSERT OR REPLACE INTO access_removals SELECT id, added_at, 'x', ? FROM access_projects WHERE id = 'shop'`, stamp(w.now))
+		w.must(err)
+		if p, err := FindProject(w.db, "shop"); err != nil || !p.Removing {
+			t.Fatalf("it is %+v, %v", p, err)
+		}
+	}
+	shared, raw, err := w.AgentKey(Write, "x")
+	w.must(err)
+
+	// It registers somebody for it, which doesn't count here.
+	half()
+	w.must(add(w, "mail", "Mail"))
+	agent, err := w.register(shared, `["mail"]`)
+	w.must(err)
+	_, err = w.db.Exec(`INSERT INTO access_agent_apps VALUES (?, 'shop')`, agent.Agent)
+	w.must(err)
+	if k, err := w.calls(raw, AgentHeader, agent.Agent); err != nil || k.MayChange("shop") || !k.MayChange("mail") {
+		t.Errorf("the agent is %+v, %v", k, err)
+	}
+
+	// It finishes the removal, and puts another in its place. That one is open.
+	_, err = w.db.Exec(`UPDATE access_projects SET name = 'Another shop', added_at = ? WHERE id = 'shop'`, stamp(w.now.Add(time.Hour)))
+	w.must(err)
+	_, err = w.register(shared, `["shop"]`)
+	w.must(err)
+
+	// Another that the app has by now comes in at the start, once nobody is removing the first.
+	half()
+	another := Project{ID: "shop", Name: "A third shop", AddedAt: w.now.Add(2 * time.Hour)}
+	w.is(w.Adopt(another), ErrRemoving)
+	w.now = w.now.Add(aliveFor)
+	w.must(w.Adopt(another))
+	if p, err := FindProject(w.db, "shop"); err != nil || p.Name != "A third shop" || p.Removing {
+		t.Errorf("it is %+v, %v", p, err)
 	}
 }
 

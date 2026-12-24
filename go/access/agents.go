@@ -179,7 +179,6 @@ func (s *Store) caller(r *http.Request) (Key, error) {
 		k.strayID = r.Header.Get(AgentHeader) != ""
 		return k, nil
 	}
-	a.Apps = slices.DeleteFunc(a.Apps, s.leaving)
 	if now := s.cfg.Now(); a.Key != k.ID || now.Sub(a.LastUsedAt) >= time.Minute {
 		if err := s.used(s.db, a, k, now); err != nil {
 			return Key{}, err
@@ -329,8 +328,11 @@ func (s *Store) Register(by Key, session string, r Registration) (k Key, err err
 	return k, nil
 }
 
+// An older version beside this one may still register somebody for a project that is
+// being removed. That doesn't count.
 const selectAgents = `SELECT id, name, runs_in, purpose, access, key_id, key_since, registered_at, last_used_at, seen_at IS NULL, tried, tried_at,
-	COALESCE((SELECT group_concat(project, ',' ORDER BY rowid) FROM access_agent_apps WHERE agent = access_agents.id), '') FROM access_agents `
+	COALESCE((SELECT group_concat(project, ',' ORDER BY rowid) FROM access_agent_apps WHERE agent = access_agents.id
+		AND project NOT IN (SELECT id FROM access_projects WHERE ` + beingRemoved + `)), '') FROM access_agents `
 
 func scanAgent(row interface{ Scan(...any) error }) (Agent, error) {
 	var (

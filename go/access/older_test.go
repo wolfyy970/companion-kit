@@ -204,6 +204,8 @@ func TestAProjectsOlderKeysStopBeforeItGoes(t *testing.T) {
 		c.Removed = func(string) error {
 			told++
 			works("while the app lets go", stopped, ErrNoKey)
+			// An older version beside this one gives another out.
+			works("while the app lets go", []string{w.before(fmt.Sprint("shop-late-", told), Write, "shop", w.now)}, ErrNoKey)
 			works("while the app lets go", kept, nil)
 			if told == 1 {
 				return full
@@ -226,17 +228,23 @@ func TestAProjectsOlderKeysStopBeforeItGoes(t *testing.T) {
 	agent, err := w.register(shared, `["shop","mail"]`)
 	w.must(err)
 
-	// From the first moment on, before anything is written down.
-	w.startRemoving("shop")
-	works("at first", stopped, ErrNoKey)
-	works("at first", kept, nil)
-	if k, err := w.calls(raw, AgentHeader, agent.Agent); err != nil || k.MayChange("shop") || !k.MayChange("mail") {
-		t.Errorf("at first the agent is %+v, %v", k, err)
+	// That it is being removed and that its keys stop is written down in one step.
+	_, err = w.db.Exec(`CREATE TRIGGER broken BEFORE DELETE ON older BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`)
+	w.must(err)
+	if err := w.RemoveProject("shop"); err == nil || told != 0 {
+		t.Errorf("it could not be written down (%v), and the app was told %d times", err, told)
 	}
-	w.doneRemoving("shop") // as when it can't be written down
+	_, err = w.db.Exec(`DROP TRIGGER broken`)
+	w.must(err)
 	works("when nothing came of it", append(stopped, kept...), nil)
+	if k, err := w.calls(raw, AgentHeader, agent.Agent); err != nil || !k.MayChange("shop") || !k.MayChange("mail") {
+		t.Errorf("when nothing came of it the agent is %+v, %v", k, err)
+	}
 
 	w.is(w.RemoveProject("shop"), full)
+	if k, err := w.calls(raw, AgentHeader, agent.Agent); err != nil || k.MayChange("shop") || !k.MayChange("mail") {
+		t.Errorf("then the agent is %+v, %v", k, err)
+	}
 	if projects, err := w.Projects(); err != nil || len(projects) != 2 {
 		t.Errorf("projects %+v, %v", projects, err)
 	}

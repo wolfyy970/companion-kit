@@ -58,7 +58,7 @@ What a project added for itself goes with it. What the owner gave it is the owne
 
 A project is the one that was added then, not whichever has its id now. One that comes under the id of another that is gone has none of its keys and none of its agents, however the other went. What ended with a project stays ended, even if the server's clock is put back.
 
-From the moment the owner removes a project until it is gone, nothing is given out for its id: nobody registers for it, no report key is asked for, and no project is added under it. If the server can't finish, the project is still listed, without its keys, and can be removed again.
+From the moment the owner removes a project until it is gone, nothing is given out for its id: nobody registers for it, no report key is asked for, and no project is added under it. That stands in the database, so that a second program beside the server knows it too, and so does the server after a restart. If the server can't finish and can still say so, the project is there again, without its keys, and can be removed again. If it dies on the way, what the project had is half gone: it stays listed with `removing`, still nothing is given out for its id, and only the owner's removing it once more ends that. One program at a time removes it. Another goes on with it only when the first is surely gone: the kit's own waits until it has heard nothing of it for 30 seconds, and refuses with 409 until then.
 
 A project's id is a lower-case letter or digit, then up to 63 lower-case letters, digits, dots, hyphens or underscores. Its name is 1 to 80 characters in any alphabet, on one line, with nothing in it that can't be seen or that reorders the words around it. The owner goes by the name, so a name that a person could take for another project's is refused: compare what is left after Unicode's list of lookalikes (UTS #39), without regard to capitals.
 
@@ -109,9 +109,9 @@ Errors are `{"error": text}`: 401 for no key or one that doesn't work, 403 for a
 | `GET /v1/me` | any key | `{"says", "id", "access", "holder"}`, and for an agent `agent`, `runs_in` and `apps`, or `known_apps` |
 | `PUT /v1/me` | the keys of all agents | Registers. The answer is as for `GET`. 403 for an app that isn't here, with a read key |
 | `GET /v1/connect` | any key that sees | `{"address", "can": {"read", "write"}}`: where agents on other machines reach the server, and what each access lets them do |
-| `GET /v1/projects` | any key that sees | `[{"id", "name", "added_at", "repo"}]` |
+| `GET /v1/projects` | any key that sees | `[{"id", "name", "added_at", "repo"}]`, and `"removing": true` for one that the owner has removed and that isn't gone yet |
 | `POST /v1/projects` | owner | Adds `{"id", "name"}` |
-| `DELETE /v1/projects/{id}` | owner | Takes it off every agent. The app lets go of its things. Registering for it, adding it or removing it once more is 409 until that is done |
+| `DELETE /v1/projects/{id}` | owner | Takes it off every agent. The app lets go of its things. Registering for it, adding it or removing it once more is 409 until that is done. After a crash in the middle, removing it once more finishes it |
 | `GET /v1/agents` | owner | Who has registered |
 | `POST /v1/agents/{id}/seen` | owner | The owner has seen it, and it is no longer `new` |
 | `DELETE /v1/agents/{id}` | owner | Takes it off the list. 409 for one that was there in the last 30 days and whose key works |
@@ -164,7 +164,7 @@ The profile says how to start the server and which tools read, make and remove o
 
 An app with keys from before names in `older` the commands that leave one in the server and print it: `owner` for an owner's, `write` for a write key of the project `{project}`. They are for the check alone. Then it sees whether the last owner key is kept when it is an older one, and whether an older key stops with its project. What isn't named there is skipped, and the check says so.
 
-It can't see everything. It doesn't wait a day to see a replaced key stop: test that with a clock you can move. It has one address, so test there what neighbours can do to each other. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there. It sees neither what is given out or still works while a project is being removed, nor which keys go when another project takes an id, nor a key that is stopped while its call is under way, nor a clock that is put back, so test those there too.
+It can't see everything. It doesn't wait a day to see a replaced key stop: test that with a clock you can move. It has one address, so test there what neighbours can do to each other. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there. It sees neither what is given out or still works while a project is being removed, nor which keys go when another project takes an id, nor a key that is stopped while its call is under way, nor a clock that is put back, so test those there too. Nor does it see what a second program does, or a crash while a project is being removed.
 
 ## Not here yet
 
