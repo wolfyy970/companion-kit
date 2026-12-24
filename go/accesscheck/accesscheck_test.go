@@ -148,7 +148,7 @@ func (n *notes) who(r *http.Request) (access.Key, error) {
 		fmt.Fprintln(&n.log, "call with", raw)
 	}
 	if !k.Sees() {
-		return k, access.ErrNotAllowed
+		return k, n.access.NotAllowed(k, access.Read)
 	}
 	return k, nil
 }
@@ -209,9 +209,20 @@ func start(t *testing.T, fault string) accesscheck.Target {
 		May: func(k access.Key, t mcpserve.Tool[access.Key]) bool {
 			return t.ReadOnly || k.Access == access.Write || n.is("a read key writes") && k.Access == access.Read
 		},
-		Says:         n.access.Says,
-		Instructions: func(access.Key) string { return "" },
+		Says: func(k access.Key) string {
+			if n.is("an agent is not told its access when it connects") {
+				return "Welcome to Notes. " + n.access.Says(k)
+			}
+			if n.is("a refusal doesn't say why") {
+				return ""
+			}
+			return n.access.Says(k)
+		},
+		Instructions: func(access.Key) string { return "Notes keeps short notes for every project." },
 		Text:         func(err error) string { return err.Error() },
+	})
+	mux.HandleFunc("GET /llms.txt", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, "# Notes\n\nNotes keeps short notes for every project.\n\n%s", n.access.Guide(access.BaseURL(r)))
 	})
 	mux.HandleFunc("POST /v1/reports", func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := access.Bearer(r)
@@ -262,6 +273,16 @@ func (n *notes) wrap(next http.Handler, owner string) http.Handler {
 		keys, requests := r.Method+r.URL.Path == "GET/v1/keys", r.Method+r.URL.Path == "GET/v1/requests"
 		asks := strings.HasPrefix(r.URL.Path, "/v1/connect")
 		switch {
+		case n.is("the server is from before keys were told") && r.Method == "GET" && (r.URL.Path == "/v1/me" || r.URL.Path == "/v1/connect"):
+			rec := httptest.NewRecorder()
+			next.ServeHTTP(rec, r)
+			var x map[string]any
+			_ = json.NewDecoder(rec.Body).Decode(&x) // what is left out then is caught
+			delete(x, "says")
+			delete(x, "can")
+			w.WriteHeader(rec.Code)
+			_ = json.NewEncoder(w).Encode(x) // the caller has gone if this fails
+			return
 		case n.is("the owner is shown the wrong access") && keys:
 			shows(w, r, next, func(x map[string]any) { x["access"] = "read" })
 			return
@@ -404,6 +425,9 @@ func TestWrongServersFail(t *testing.T) {
 		"requests never run out":                                      "a request runs out, allowed or not",
 		"a report key waits for ever":                                 "a report key that nobody collects in ten minutes is not given out",
 		"the owner is shown the wrong end":                            "the owner is shown who asks, and for what",
+		"an agent is not told its access when it connects":            "an agent is told at once which access it has",
+		"the server is from before keys were told":                    "an agent is told at once which access it has",
+		"a refusal doesn't say why":                                   "a refused call says which access it needs",
 		"guessing is free":                                            "guessing is slowed down",
 	} {
 		t.Run(fault, func(t *testing.T) {
@@ -415,6 +439,19 @@ func TestWrongServersFail(t *testing.T) {
 				t.Errorf("not caught by %q. What failed:\n%s", part, why)
 			}
 		})
+	}
+}
+
+// Whoever runs the check on a server from before this is told what it lacks.
+func TestAServerFromBeforeIsToldWhatIsMissing(t *testing.T) {
+	_, why := failed(accesscheck.Run(profile, start(t, "the server is from before keys were told")))
+	for _, want := range []string{
+		`GET /v1/me with a read key has no "says", the line that tells an agent which access it has. The server is from before that.`,
+		`GET /v1/connect has no "can" for write, the words for what that access lets an agent do.`,
+	} {
+		if !strings.Contains(why, want) {
+			t.Errorf("not told %q. What failed:\n%s", want, why)
+		}
 	}
 }
 

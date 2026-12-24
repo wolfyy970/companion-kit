@@ -117,6 +117,9 @@ func Run(p Profile, t Target) []Result {
 		{"a read key sees everything and changes nothing", "", c.readKey},
 		{"a write key changes what is its own project's, and nothing else", "", c.writeKey},
 		{"only the owner makes and removes keys and projects", "", c.ownerCalls},
+		{"an agent is told at once which access it has", "", c.told},
+		{"a refused call says which access it needs", "", c.refusals},
+		{"the guide leads from the address to a key", "connect", c.guide},
 		{"a report key reports on its one thing, and nothing else", "report", c.reportKey},
 		{"a replaced or removed key stops at the next call", "", c.stoppedKeys},
 		{"no key, or a wrong one, is refused", "", c.wrongKeys},
@@ -622,6 +625,144 @@ func (c *checker) ownerCalls() {
 	}
 	if got := c.call("GET", "/v1/projects", victim.write, nil); got.status != 200 || strings.Contains(string(got.body), "sneaked-in") {
 		c.fail("a call only the owner may make was refused, and still did something: %s", got)
+	}
+}
+
+const toldIn = `See "What a key is told" in contract/access.md`
+
+// line is the start of what every key is told, in words that are the contract's.
+func (c *checker) line(access string) string {
+	return "You have " + strings.ToUpper(access) + " access to " + c.App
+}
+
+func aKey(access string) string {
+	if access == "owner" {
+		return "an owner key"
+	}
+	return "a " + access + " key"
+}
+
+// says is the line GET /v1/me has for a key. It is empty, and that is a
+// failure, when the server has none.
+func (c *checker) says(access, key string) string {
+	a := c.call("GET", "/v1/me", key, nil)
+	var me struct{ Says string }
+	if !a.into(&me) {
+		c.stop("GET /v1/me with %s: expected success, got %s", aKey(access), a)
+	}
+	if me.Says == "" {
+		c.fail("GET /v1/me with %s has no \"says\", the line that tells an agent which access it has. The server is from before that. %s", aKey(access), toldIn)
+	} else if !strings.HasPrefix(me.Says, c.line(access)) {
+		c.fail("GET /v1/me with %s: says has to start %q, got %q. %s", aKey(access), c.line(access), me.Says, toldIn)
+	}
+	return me.Says
+}
+
+func (c *checker) told() {
+	p := c.newProject()
+	for access, key := range map[string]string{"read": p.read, "write": p.write, "owner": c.OwnerKey} {
+		says := c.says(access, key)
+		if says != "" {
+			c.lineIsWhole(access, says, p.id)
+		}
+		// The agent has to have it before it tries anything.
+		first := says
+		if first == "" {
+			first = c.line(access)
+		}
+		a, msg := c.rpc(key, "initialize", map[string]any{
+			"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "access-check", "version": "1"},
+		})
+		result, _ := msg["result"].(map[string]any)
+		if result == nil {
+			c.stop("MCP initialize with %s: expected an answer, got %s", aKey(access), a)
+		}
+		if told, _ := result["instructions"].(string); !strings.HasPrefix(told, first) {
+			c.fail("the MCP instructions for %s have to start with the line that tells an agent which access it has, %q. They start %q. %s", aKey(access), first, told[:min(len(told), 120)], toldIn)
+		}
+	}
+	if c.has("report") {
+		c.says("report", c.reportKeyFor(p, c.make(p)))
+	}
+}
+
+// lineIsWhole checks what follows the start of the line.
+func (c *checker) lineIsWhole(access, says, project string) {
+	if strings.ContainsAny(says, "\r\n") {
+		c.fail("says for %s has to be one line, got %q", aKey(access), says)
+	}
+	if !strings.Contains(says, "You can ") {
+		c.fail("says for %s has to go on with \"You can\" and what the key may do, got %q", aKey(access), says)
+	}
+	if access == "owner" {
+		return
+	}
+	if !strings.Contains(strings.ToLower(says), project) { // the name is the id in capitals
+		c.fail("says for %s does not name the project, got %q", aKey(access), says)
+	}
+	if !strings.Contains(says, "Ask the owner") {
+		c.fail("says for %s does not say whom to ask for more, got %q", aKey(access), says)
+	}
+}
+
+// refusals tries what takes more than the key has. The agent has to be able to
+// tell the owner what it lacks without looking anything up.
+func (c *checker) refusals() {
+	p := c.newProject()
+	explains := func(what, text, needs, has string) {
+		for _, want := range []string{strings.ToUpper(needs) + " access", c.line(has)} {
+			if !strings.Contains(text, want) {
+				c.fail("%s with %s is refused without the words %q: a refusal says which access the call needs, and then the line that GET /v1/me says. Got %q. %s", what, aKey(has), want, text, toldIn)
+			}
+		}
+	}
+	_, msg := c.rpc(p.read, "tools/call", map[string]any{"name": c.Make.Tool, "arguments": fill(c.Make.Args, thing{c.next("sneak"), "SNEAKED-IN", p.id})})
+	refused, _ := msg["error"].(map[string]any)
+	text, _ := refused["message"].(string)
+	explains(c.Make.Tool, text, "write", "read")
+	for has, key := range map[string]string{"read": p.read, "write": p.write} {
+		a := c.call("POST", "/v1/projects", key, map[string]any{"id": "sneaked-in", "name": "Sneaked in"})
+		var e struct{ Error string }
+		_ = json.Unmarshal(a.body, &e) // no words, when it is something else
+		explains("POST /v1/projects", e.Error, "owner", has)
+	}
+}
+
+// guide looks for what an agent can't do without, whatever words are around it.
+func (c *checker) guide() {
+	a := c.call("GET", "/llms.txt", "", nil)
+	if a.status != 200 {
+		c.stop("GET /llms.txt without a key: expected 200, got %s", a)
+	}
+	env := strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '_'
+	}, strings.ToUpper(c.App)) + "_KEY"
+	for what, want := range map[string]string{
+		"how to ask for a key":                                     c.Base + "/v1/connect",
+		"how to collect it":                                        c.Base + "/v1/connect/key",
+		"how an agent sees which access it was given":              c.Base + "/v1/me",
+		"where the tools are":                                      c.Base + "/mcp",
+		"under which name to ask the owner for a key it can't get": env,
+	} {
+		if !strings.Contains(string(a.body), want) {
+			c.fail("GET /llms.txt doesn't say %s: %s is not in it", what, want)
+		}
+	}
+
+	got := c.call("GET", "/v1/connect", c.OwnerKey, nil)
+	var connect struct{ Can map[string]string }
+	if !got.into(&connect) {
+		c.stop("GET /v1/connect with the owner's key: expected success, got %s", got)
+	}
+	for _, access := range []string{"read", "write"} {
+		if can := connect.Can[access]; can == "" {
+			c.fail("GET /v1/connect has no \"can\" for %s, the words for what that access lets an agent do. The prompts to copy need them, and the server is from before that. %s", access, toldIn)
+		} else if !strings.Contains(string(a.body), can) {
+			c.fail("GET /llms.txt doesn't say what %s access lets an agent do: %q is not in it", access, can)
+		}
 	}
 }
 
@@ -1168,6 +1309,8 @@ func (c *checker) requests() {
 		c.fail("collecting a request allowed as read: expected a key, got %s", a)
 	} else if access, _ := c.me(key); access != "read" {
 		c.fail("a request allowed as read gave a %s key", access)
+	} else {
+		c.says("read", key)
 	}
 
 	no := c.ask(map[string]any{"project": first, "access": "read", "holder": "Agent three"})
