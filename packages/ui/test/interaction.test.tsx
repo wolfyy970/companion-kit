@@ -359,6 +359,62 @@ describe("Dialogs of an app that is out of sight", () => {
   }
 });
 
+describe("Escape with more than one thing open", () => {
+  const kinds: Record<string, (close: () => void) => React.ReactNode> = {
+    Dialog: (close) => <Dialog open onOpenChange={close} title="On top" />,
+    ConfirmDialog: (close) => <ConfirmDialog open onOpenChange={close} actionId="x" title="On top" confirmLabel="Go" onConfirm={() => undefined} />,
+    CommandPalette: (close) => <CommandPalette open onOpenChange={close} placeholder="On top" items={[]} />,
+  };
+  /** An app with something picked, a dialog and what is over that. */
+  async function press(under: { closeOnEscape?: boolean }, top?: (close: () => void) => React.ReactNode) {
+    const closed: string[] = [];
+    const note = (what: string) => () => void closed.push(what);
+    const { root } = render(
+      <AppShell brand={{ name: "Kit", mark: null }} places={[]} activeId={null} onSelect={() => undefined} connection={{ state: "live" }} inspector={{ title: "Picked", content: null, onClose: note("inspector") }}>
+        <Dialog open onOpenChange={note("under")} title="Under" {...under} />
+        {top?.(note("top"))}
+      </AppShell>,
+    );
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+    key(win.document.body as unknown as EventTarget, "Escape"); // The focus is in none of them.
+    act(() => root.unmount());
+    return [...new Set(closed)];
+  }
+
+  for (const [name, top] of Object.entries(kinds)) {
+    it(`goes to a ${name} on top, and not to what it hides`, async () => {
+      expect(await press({}, top)).toEqual(["top"]);
+    });
+  }
+
+  it("closes a dialog and not what was picked under it, and neither when the dialog doesn't go by Escape", async () => {
+    expect(await press({})).toEqual(["under"]);
+    expect(await press({ closeOnEscape: false })).toEqual([]);
+  });
+
+  it("doesn't reach a dialog in the moment after it went, and nor does Enter", () => {
+    const server = { id: "http://attic.local:4400", name: "attic", address: "attic.local" };
+    const base: OpenView = { at: "in", server, trying: false, problem: null, open: { server, turn: 1 }, back: false, found: [], search: "done", ways: [] };
+    const did: string[] = [];
+    for (const dialog of [
+      <ConfirmDialog open onOpenChange={() => void did.push("closed")} actionId="x" title="Sure?" confirmText="yes" confirmLabel="Go" onConfirm={() => undefined} />,
+      <CommandPalette open onOpenChange={() => void did.push("closed")} placeholder="Jump to" items={[{ id: "a", group: "Do", label: "Remove", onSelect: () => void did.push("ran") }]} />,
+    ]) {
+      const app = (view: OpenView) => (
+        <FirstScreen app="Notes" mark="N" view={view} onAction={() => undefined}>
+          {dialog}
+        </FirstScreen>
+      );
+      const { root } = render(app(base));
+      const field = win.document.querySelector("input")! as unknown as EventTarget;
+      act(() => root.render(app({ ...base, at: "choosing", server: null, back: true })));
+      for (const k of ["Enter", "Escape"]) key(field, k);
+      act(() => root.unmount());
+    }
+    expect(did).toEqual([]);
+  });
+});
+
 describe("Tabs in the DOM", () => {
   /** Goes through three tabs with the keys, and says which was open and focused after each. */
   function press(node: (value: string, onChange: (v: string) => void) => React.ReactNode, keys: string[]) {

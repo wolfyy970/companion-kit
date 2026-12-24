@@ -71,7 +71,7 @@ export interface LintConfig {
    */
   allowedTokenFiles?: string[];
   /**
-   * Path substrings that exempt a file from the color-literal, status-background and
+   * Path substrings that exempt a file from the color-literal, tag-color, status-background and
    * `box-shadow` checks entirely (useful for `.icon` vector asset bundles).
    */
   ignoreColorFiles?: string[];

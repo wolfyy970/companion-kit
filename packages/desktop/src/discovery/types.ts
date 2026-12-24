@@ -16,6 +16,11 @@ export interface WellKnownMetadata {
   service: string;
   /** Schema version (1). */
   version: number;
+  /**
+   * The server's own id: random, made once and kept with its data, so that it stays the same whatever address leads to
+   * it. It keeps one server from being on the list twice. Anybody can read it and say it too, so it proves nothing.
+   */
+  serverId?: string;
   /** Human-friendly instance label. */
   name: string;
   /** Preferred zero-IP hostname, e.g. "example.local". */
@@ -59,6 +64,8 @@ export interface DiscoveredServer {
   port: number;
   /** Optional machine label reported by the server. */
   machine?: string;
+  /** What the server says its own id is. */
+  serverId?: string;
   /** How this server was found. */
   source: DiscoverySource;
   /** Clean reminder string, e.g. "example.local (192.168.1.42:9100)". */
@@ -84,12 +91,16 @@ export interface Found {
    * number may be two servers.
    */
   leadsTo: string[];
+  /** The id it gave there, if it gave one: see `WellKnownMetadata`. The same one at two addresses is one server. */
+  serverId?: string;
 }
 
 export interface SearchResult {
   servers: Found[];
   /** The network couldn't be searched, or not all of it. */
   failed: boolean;
+  /** Because macOS doesn't let this app use the local network: see `macOSBlocksTheNetwork`. */
+  blocked?: boolean;
 }
 
 export interface DiscoveryConfig {
@@ -122,5 +133,7 @@ export interface DiscoveryConfig {
   /** This computer's own addresses (tests). */
   ownAddressesImpl?: () => string[];
   /** Custom Bonjour browser (tests). */
-  bonjourImpl?: (type: string) => Promise<{ urls: string[]; failed: boolean }>;
+  bonjourImpl?: (type: string) => Promise<{ urls: string[]; failed: boolean; blocked?: boolean }>;
+  /** Whether macOS keeps the app from the network (tests). */
+  blockedImpl?: () => Promise<boolean>;
 }

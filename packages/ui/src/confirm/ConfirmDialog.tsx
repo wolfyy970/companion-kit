@@ -78,7 +78,8 @@ export function ConfirmDialog({
     <Dialog open={open && !outOfSight} onOpenChange={handleOpenChange} modal dismissible={!pending} closeOnOutsidePress={!pending}>
       <DialogBackdrop className="ck-confirm-backdrop" data-pending={pending || undefined} />
       <DialogContent className="ck-confirm" data-tone={tone} data-confirm-action={actionId} data-pending={pending || undefined} onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        // It is still there for a moment after it was closed, with the focus in it.
+        if (e.key === "Escape" && open && !outOfSight) {
           e.preventDefault();
           e.stopPropagation();
           cancel();

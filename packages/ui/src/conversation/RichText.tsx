@@ -50,7 +50,7 @@ export function RichText(props: { text: string; keyPrefix?: string }): ReactNode
       nodes.push(<code key={key}>{tok.text}</code>);
     } else if (tok.kind === "link") {
       nodes.push(
-        <a key={key} href={tok.text} target="_blank" rel="noopener noreferrer">
+        <a key={key} className="conv-link" href={tok.text} target="_blank" rel="noopener noreferrer">
           {tok.text}
         </a>,
       );

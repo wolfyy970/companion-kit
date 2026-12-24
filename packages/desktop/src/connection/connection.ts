@@ -1,6 +1,5 @@
-import { isUnderAName } from "../discovery/discovery.js";
+import { addressKind, isUnderAName, sayTheSame } from "../discovery/discovery.js";
 import { fetchWithCurlFallback } from "../discovery/lan-fetch.js";
-import { isHostName } from "../discovery/lan-http.js";
 import type { Found, SearchResult } from "../discovery/types.js";
 import { readAddress, serverAt, unusedAddress } from "./address.js";
 import { askServer, NotOpened, onServer, until, type Ask, type Send } from "./ask.js";
@@ -96,6 +95,8 @@ interface Opened extends Target {
   key: string | null;
   turn: number;
   over: AbortController;
+  /** When anything last came from it, whatever it said. */
+  heardAt: number;
   /** When an answer last had the server looked at: see `doubt`. */
   checkedAt: number;
   /** `takenAt` when it was opened: a refusal is about the key as it was then, and not one that was typed since. */
@@ -127,6 +128,8 @@ const ASK_FOR_MS = 5000;
 const SLOW_AFTER_MS = 8000;
 /** A server may answer one route with 401 or 503 for ever: between two looks at it there is at least this long. */
 const CHECK_AGAIN_MS = 30_000;
+/** When nothing came from the server for this long, it is asked whether it is still there. */
+const QUIET_FOR_MS = 15_000;
 /** What stands in front of a server says when that is gone. */
 const GONE = [502, 503, 504];
 /** An app that reads all the time shows that it does: this often at most, the windows hear when the server last answered. */
@@ -168,6 +171,7 @@ export function createConnection(o: ConnectionOptions) {
   let turn = 0;
   let calledOff = new AbortController();
   let offTimer = () => {};
+  let offQuiet = () => {};
   /** How often in a row the server used last didn't answer. */
   let failures = 0;
 
@@ -179,8 +183,10 @@ export function createConnection(o: ConnectionOptions) {
   const withData = new Set<string>();
 
   let rows: Row[] = [];
-  /** Numbers that no key is kept for. The Keychain isn't asked again at every search. */
-  const keyless = new Set<string>();
+  /** Whether a key is kept for an address. The Keychain isn't asked again at every search. */
+  const keyed = new Map<string, boolean>();
+  /** The server used last was open just now, so the first search is about to hear of it. */
+  let expected = false;
   let search: OpenView["search"] = "looking";
   let searching = false;
   let offSearch = () => {};
@@ -222,13 +228,13 @@ export function createConnection(o: ConnectionOptions) {
 
   function view(): OpenView {
     const { unused, said, question, ...rest } = now;
-    const isLast = now.server && now.server.id === lastTarget()?.server.id;
+    const usedLast = now.server && now.server.id === lastTarget()?.server.id;
     return {
       ...rest,
       ...(unused ? { unused } : {}),
       ...(said ? { said } : {}),
       ...(question ? { question } : {}),
-      ...(isLast && last?.at ? { answeredAt: last.at } : {}),
+      ...(usedLast && last?.at ? { answeredAt: last.at } : {}),
       open: opened && { server: opened.server, turn: opened.turn },
       back: now.at === "key" || now.at === "asking" || (now.at === "choosing" && lastTarget() !== null),
       found: rows.map((row) => ({ ...listed(row), ...(row.missed > 1 ? { quiet: true as const } : {}) })),
@@ -267,28 +273,29 @@ export function createConnection(o: ConnectionOptions) {
     searching = true;
     let off = () => {};
     let latest: Found[] = [];
-    const cut = () => ({ servers: latest, failed: true });
+    const cut = (): SearchResult => ({ servers: latest, failed: true });
     const tooLong = new Promise<SearchResult>((end) => (off = time.after(SEARCH_FOR_MS, () => end(cut()))));
     let listening = true;
     const heard = (servers: Found[]) => {
       if (!listening) return;
       latest = usable(servers);
-      if (now.at === "choosing" && take(latest.filter(atOnce))) become({});
+      if (now.at === "choosing" && take(atOnce(latest, !expected))) become({});
     };
     const hints = last?.server ? [last.server.id] : [];
-    const { servers: all, failed } = await Promise.race([o.search(hints, heard).catch(cut), tooLong]);
+    const { servers: all, failed, blocked } = await Promise.race([o.search(hints, heard).catch(cut), tooLong]);
     off();
     listening = false;
     if (!closed && now.at === "choosing") {
       const servers = usable(all);
-      take(servers.filter(atOnce));
+      take(atOnce(servers, true));
       // A search that failed says nothing about who is there.
-      if (!failed) for (const row of rows) row.missed = servers.some((s) => s.id === row.server.id) ? 0 : row.missed + 1;
-      for (const server of servers) if (!atOnce(server) && !(await leftOut(server))) take([server]);
+      if (!failed && !blocked) for (const row of rows) row.missed = servers.some((s) => s.id === row.server.id) ? 0 : row.missed + 1;
+      const rest = servers.filter((server) => !onTheList(server) && addressKind(server) > 0).sort((a, b) => addressKind(a) - addressKind(b));
+      for (const server of rest) if (!(await leftOut(server))) take([server]);
     }
-    searching = false;
+    searching = expected = false;
     if (closed || now.at !== "choosing") return;
-    search = failed ? "failed" : "done";
+    search = blocked ? "blocked" : failed ? "failed" : "done";
     offSearch(); // The person may have left and come back meanwhile.
     offSearch = time.after(rows.length ? SEARCH_AGAIN_MS.found : SEARCH_AGAIN_MS.empty, () => void look());
     tell();
@@ -296,19 +303,56 @@ export function createConnection(o: ConnectionOptions) {
 
   const usable = (servers: Found[]) => servers.filter(({ id }) => "id" in readAddress(id, o.defaultPort));
 
-  /** A bare number waits until the search is over: a name that leads to its server may still be heard of. */
-  const atOnce = ({ id }: Found) => id === last?.server?.id || isHostName(new URL(id).hostname) || rows.some((row) => row.server.id === id);
+  const isLast = (server: Found) => server.id === last?.server?.id;
+  const onTheList = (server: Found) => rows.some((row) => row.server.id === server.id);
+
+  /**
+   * What may be shown before the search is over. A bare number waits: a name that leads to its server may still be heard
+   * of. And so does a server that gives an id, while the one used last may be about to say the same.
+   */
+  function atOnce(servers: Found[], over: boolean): Found[] {
+    const used = [...servers, ...present()].find(isLast);
+    return servers.filter((server) => {
+      if (isLast(server) || onTheList(server)) return true;
+      if (addressKind(server) > 0 || (used && covers(used, server))) return false;
+      return over || used !== undefined || server.serverId === undefined;
+    });
+  }
 
   /** The servers on the list that lately answered. */
   const present = () => rows.filter((row) => row.missed < 2).map((row) => row.server);
 
-  /** Whether a number stays off the list because its server is there under a name, and no key is kept for the number. */
+  /**
+   * Whether one row stands for another address too. The one used last stands for all that say the same id, and nothing
+   * for it: so a server that says another's id can't take the place of the one the person knows.
+   */
+  function covers(row: Found, server: Found): boolean {
+    if (row.id === server.id || isLast(server)) return false;
+    return (isLast(row) && sayTheSame(row, server)) || isUnderAName(server, [row]);
+  }
+
+  /**
+   * Whether a number stays off the list because its server is there under a better address. One that a key is kept for
+   * stays on it, unless that other address gives the same id and opens without asking for a key as well.
+   */
   async function leftOut(server: Found): Promise<boolean> {
-    if (!isUnderAName(server, present())) return false;
-    if (keyless.has(server.id)) return true;
-    const none = await keyFor(server.id).then((key) => key === null, () => false);
-    if (none) keyless.add(server.id);
-    return none;
+    const over = present().filter((row) => covers(row, server));
+    if (!over.length) return false;
+    if (!(await hasKey(server))) return true;
+    for (const row of over) if (sayTheSame(row, server) && (isLast(row) || (await hasKey(row)))) return true;
+    return false;
+  }
+
+  async function hasKey({ id }: Found): Promise<boolean> {
+    const known = keyed.get(id);
+    if (known !== undefined) return known;
+    try {
+      const has = (await keyFor(id)) !== null;
+      keyed.set(id, has);
+      return has;
+    } catch {
+      return true; // Nobody can tell, so it isn't left out for want of one.
+    }
   }
 
   /** Puts what was found on the list: new ones at the end, known ones where they are. True when something is new. */
@@ -420,10 +464,12 @@ export function createConnection(o: ConnectionOptions) {
     if (opened?.address !== address || opened.key !== key) {
       const before = opened;
       forget();
-      opened = { ...target, address, key, authorization: header, turn: mine, over: new AbortController(), checkedAt: -Infinity, taken: takenAt(address), away: null };
+      opened = { ...target, address, key, authorization: header, turn: mine, over: new AbortController(), checkedAt: -Infinity, taken: takenAt(address), away: null, heardAt: time.now() };
       if (before?.way) void closeUnused(before.way);
     }
     opened.away = null;
+    opened.heardAt = time.now();
+    listenFor(opened);
     last = { ...(way ? { way: way.id } : { server: { id: server.id, name: server.name } }), at: stamp() };
     remember();
     become({ at: "in", trying: false, problem: null, said: undefined, question: undefined });
@@ -502,6 +548,30 @@ export function createConnection(o: ConnectionOptions) {
     lookAgain(was);
   }
 
+  /**
+   * An app that asks nothing for a while, or only waits for what the server sends, wouldn't notice that it is gone. So
+   * after a time without a word the server is asked. That is no reading: it says nothing about how old the page is.
+   */
+  function listenFor(was: Opened): void {
+    offQuiet();
+    offQuiet = time.after(QUIET_FOR_MS, () => void quiet(was));
+  }
+
+  async function quiet(was: Opened): Promise<void> {
+    if (now.at === "in" && !now.trying && Math.abs(time.now() - was.heardAt) >= QUIET_FOR_MS) {
+      const why = await lets(was.address, was.authorization, was.over.signal);
+      if (opened !== was) return;
+      if (!why) was.heardAt = time.now();
+      else if (why === "wrong-key" || why === "needs-key") return turnedDown(was);
+      else if (was.way) lookAgain(was); // The app may have to start it again.
+      else if (now.at === "in" && !now.trying) {
+        begin({ at: "in", server: was.server, trying: false, problem: null });
+        notNow(was, "in", why);
+      }
+    }
+    if (opened === was) listenFor(was);
+  }
+
   /** A request came to nothing. Whether it is the server or only that request is for a look at the server to say. */
   function lookAgain(was: Opened): void {
     if (opened === was && now.at === "in" && !now.trying) void open(was, null, "in");
@@ -537,6 +607,7 @@ export function createConnection(o: ConnectionOptions) {
   }
 
   function forget(): void {
+    offQuiet();
     opened?.over.abort();
     opened = null;
   }
@@ -578,8 +649,9 @@ export function createConnection(o: ConnectionOptions) {
         // Coming back from a key, the list is as it was. Otherwise it starts with what was there lately.
         if (now.at !== "key" && now.at !== "choosing") {
           const there = present();
-          rows = rows.filter((row) => there.includes(row.server) && !isUnderAName(row.server, there));
-          keyless.clear();
+          rows = rows.filter((row) => there.includes(row.server) && !there.some((other) => covers(other, row.server)));
+          keyed.clear();
+          expected = now.at === "in" && last?.server !== undefined;
         }
         if (!rows.length) search = "looking";
         return void begin({ at: "choosing", server: null, trying: false, problem: null });
@@ -659,13 +731,19 @@ export function createConnection(o: ConnectionOptions) {
       }
       signal.throwIfAborted();
       const { status } = response;
+      to.heardAt = time.now();
       // An answer that refuses, or says that something is wrong, isn't one that something was read from.
       if (response.ok || status === 304) {
         last!.at = stamp();
         if (Math.abs(time.now() - toldAt) >= SAY_ANSWERED_MS) tell();
       }
       if (status === 401 || GONE.includes(status)) void doubt(to);
-      return new Response(response.body && until(signal, response.body), { status, statusText: response.statusText, headers: response.headers });
+      const on = {
+        heard: () => void (to.heardAt = time.now()),
+        // What the app itself broke off says nothing about the server.
+        broke: () => void (init.signal?.aborted || lookAgain(to)),
+      };
+      return new Response(response.body && until(signal, response.body, on), { status, statusText: response.statusText, headers: response.headers });
     },
 
     /** The app is quitting: nothing goes on and nothing more is said. */

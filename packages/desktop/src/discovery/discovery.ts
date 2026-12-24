@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import dns from "node:dns/promises";
 import os from "node:os";
 import { fetchWithCurlFallback } from "./lan-fetch.js";
+import { macOSBlocksTheNetwork } from "./local-network.js";
 import { isHostName, isLanHttpOrigin, isLoopbackHost, isNear } from "./lan-http.js";
 import type {
   DiscoveredServer,
@@ -26,10 +27,12 @@ const SOURCE_RANK: Record<DiscoverySource, number> = {
 function runBoundedCommand(cmd: string, args: string[], ms: number): Promise<{ out: string; failed: boolean }> {
   return new Promise((resolve) => {
     let out = "";
-    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "ignore"] });
-    child.stdout?.on("data", (d) => {
-      out += d.toString();
-    });
+    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    for (const said of [child.stdout, child.stderr]) {
+      said?.on("data", (d) => {
+        out += d.toString();
+      });
+    }
     const timer = setTimeout(() => {
       try {
         child.kill("SIGTERM");
@@ -110,17 +113,34 @@ interface Answered extends DiscoveredServer {
   claims: string | null;
 }
 
-/**
- * Whether a bare number, or localhost, is to be left out because a name on the list leads to the same number and port.
- * A name never is, so no server can hide another that has one.
- */
-export function isUnderAName(server: Found, list: readonly Found[]): boolean {
-  const named = ({ id }: Found) => isHostName(new URL(id).hostname);
-  return !named(server) && list.some((other) => named(other) && other.leadsTo.some((place) => server.leadsTo.includes(place)));
+/** How well a person knows an address: a name, then a number on the network, then this computer's own, which may be a tunnel. */
+export function addressKind({ id }: Found): 0 | 1 | 2 {
+  const { hostname } = new URL(id);
+  return isHostName(hostname) ? 0 : isLoopbackHost(hostname) ? 2 : 1;
 }
 
+/** Whether two addresses gave the same id. Then they say that they are one server, and that is all that is known. */
+export const sayTheSame = (a: Found, b: Found): boolean => a.serverId !== undefined && a.serverId === b.serverId;
+
+/**
+ * Whether an address is to be left out because its server is on the list under a better one. That is a name that leads
+ * to the same number and port, or one that says the same id: a tunnel's end on this computer has a number of its own, so
+ * there only the server can say it. A name never is left out here, so no server can hide another that has one.
+ */
+export function isUnderAName(server: Found, list: readonly Found[]): boolean {
+  const kind = addressKind(server);
+  if (kind === 0) return false;
+  return list.some((other) => {
+    if (other.serverId !== undefined && server.serverId !== undefined) return sayTheSame(other, server) && addressKind(other) < kind;
+    return addressKind(other) === 0 && other.leadsTo.some((place) => server.leadsTo.includes(place));
+  });
+}
+
+/** What Bonjour says when macOS keeps this app from it (kDNSServiceErr_PolicyDenied). */
+const POLICY_DENIED = /-65570\b/;
+
 /** The servers that announce themselves. `failed` when there was no way to listen for them. */
-async function browseBonjour(bonjourType: string): Promise<{ urls: string[]; failed: boolean }> {
+async function browseBonjour(bonjourType: string): Promise<{ urls: string[]; failed: boolean; blocked?: boolean }> {
   if (process.platform !== "darwin") return { urls: [], failed: false };
   const { out, failed } = await runBoundedCommand("/usr/bin/dns-sd", ["-B", bonjourType, "local."], 1400);
   const escaped = bonjourType.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -133,7 +153,7 @@ async function browseBonjour(bonjourType: string): Promise<{ urls: string[]; fai
       return m ? `http://${m[1]!.replace(/\.$/, "")}:${m[2]}` : null;
     }),
   );
-  return { urls: urls.filter((url): url is string => url !== null), failed };
+  return { urls: urls.filter((url): url is string => url !== null), failed, blocked: POLICY_DENIED.test(out) };
 }
 
 /** Finds an app's servers on the network: by Bonjour, by the names they usually have, and at addresses already known. */
@@ -148,6 +168,7 @@ export function createLanDiscovery(config: DiscoveryConfig) {
   const resolve = resolveIpImpl ? async (host: string) => [await resolveIpImpl(host)].filter((ip) => ip !== null) : resolveHost;
   const own = config.ownAddressesImpl ?? ownAddresses;
   const browse = config.bonjourImpl ?? browseBonjour;
+  const isBlocked = config.blockedImpl ?? macOSBlocksTheNetwork;
 
   /** For a server that doesn't say what it is called. */
   const unnamed = (host: string) => `${config.service} (${host})`;
@@ -187,6 +208,7 @@ export function createLanDiscovery(config: DiscoveryConfig) {
     const path = (value: unknown, otherwise: string) => (typeof value === "string" && value.startsWith("/") ? value : otherwise);
     const rather = text(meta?.host)?.replace(/\.$/, "");
     const machine = text(meta?.machine);
+    const serverId = text(meta?.serverId)?.slice(0, 200);
     return {
       url: origin,
       mcpUrl: `${origin}${path(meta?.mcpPath, defaultMcpPath)}`,
@@ -196,6 +218,7 @@ export function createLanDiscovery(config: DiscoveryConfig) {
       ip,
       port,
       ...(machine ? { machine } : {}),
+      ...(serverId ? { serverId } : {}),
       source,
       displayLocation: formatLocation(host, ip, port),
       usesLanHttp: isLanHttpOrigin(origin),
@@ -214,7 +237,7 @@ export function createLanDiscovery(config: DiscoveryConfig) {
     return origin ? askOne(origin, source, timeoutMs) : null;
   }
 
-  async function searchAll(hints: string[], heard?: (answered: Answered[]) => void): Promise<{ answered: Answered[]; failed: boolean }> {
+  async function searchAll(hints: string[], heard?: (answered: Answered[]) => void): Promise<{ answered: Answered[]; failed: boolean; blocked: boolean }> {
     const sources = new Map<string, DiscoverySource>();
     const answered: Answered[] = [];
 
@@ -231,23 +254,25 @@ export function createLanDiscovery(config: DiscoveryConfig) {
       if (server.claims) await ask(server.claims, source);
     };
 
-    const announced = browse(bonjourType).then(async ({ urls, failed }) => {
+    const announced = browse(bonjourType).then(async ({ urls, ...how }) => {
       await Promise.all(urls.map((url) => ask(url, "bonjour")));
-      return failed;
+      return how;
     });
+    const kept = isBlocked().catch(() => false);
     await Promise.all([
       ...(config.mdnsHosts ?? []).map((h) => ask(`http://${h}:${config.defaultPort}`, "mdns")),
       ask(`http://localhost:${config.defaultPort}`, "local"),
       ...[...(config.hintUrls ?? []), ...hints].map((url) => ask(url, "hint")),
     ]);
-    const failed = await announced;
-    return { answered: answered.map((s) => ({ ...s, source: sources.get(s.url)! })), failed: failed || own().length === 0 };
+    const { failed, blocked } = await announced;
+    return { answered: answered.map((s) => ({ ...s, source: sources.get(s.url)! })), failed: failed || own().length === 0, blocked: (await kept) || blocked === true };
   }
 
-  const found = ({ url, name, host, machine, leadsTo }: Answered): Found => ({
+  const found = ({ url, name, host, machine, leadsTo, serverId }: Answered): Found => ({
     id: url,
     name: machine ?? (name === unnamed(host) ? "" : name),
     leadsTo,
+    ...(serverId ? { serverId } : {}),
   });
 
   return {
@@ -259,8 +284,8 @@ export function createLanDiscovery(config: DiscoveryConfig) {
      * another one answers. A search that couldn't be made says so: that is not the same as finding nothing.
      */
     async search(hints: string[] = [], heard?: (servers: Found[]) => void): Promise<SearchResult> {
-      const { answered, failed } = await searchAll(hints, heard && ((so) => heard(so.map(found))));
-      return { servers: answered.map(found), failed };
+      const { answered, failed, blocked } = await searchAll(hints, heard && ((so) => heard(so.map(found))));
+      return { servers: answered.map(found), failed, ...(blocked ? { blocked } : {}) };
     },
 
     /** The same search for an app that hasn't moved to `createConnection`. Goes with the last of them. */

@@ -1105,6 +1105,54 @@ test("a request that takes long has the server looked at, and goes on when that 
   expect(t.see()).toMatchObject({ at: "away", problem: "no-answer", open: { server: { id: A } } });
 });
 
+test("a server that goes while the app asks nothing is noticed, and how old the page is stays true", async () => {
+  const t = await openedOnA();
+  const { open, answeredAt } = t.see();
+  const before = t.net.asked.length;
+  await t.time.pass(5 * 60_000);
+  expect(t.see()).toMatchObject({ at: "in", answeredAt }); // It was asked whether it is there. Nothing was read.
+  const asked = t.net.asked.length - before;
+  expect(asked).toBeGreaterThan(5);
+  expect(asked).toBeLessThan(25);
+  t.net.at.delete(A);
+  await t.time.pass(20_000);
+  expect(t.see()).toMatchObject({ at: "away", problem: "no-answer", open, answeredAt });
+  t.net.at.set(A, server(["key-a"]));
+  await t.time.pass(20_000);
+  expect(t.see()).toMatchObject({ at: "in", open });
+  // One that takes the question and says nothing, as one does whose computer sleeps.
+  t.net.at.set(A, () => new Promise(() => {}));
+  await t.time.pass(25_000);
+  expect(t.see().at).toBe("away");
+});
+
+test("a key that is taken back while the app asks nothing is noticed too", async () => {
+  const t = await openedOnA();
+  t.net.at.set(A, server(["key-new"]));
+  await t.time.pass(20_000);
+  expect(t.see()).toMatchObject({ at: "key", problem: "taken-back", open: null });
+});
+
+test("a server that is heard isn't asked whether it is there, and one whose answer breaks off is looked at", async () => {
+  const t = await openedOnA();
+  const good = server(["key-a"]);
+  let to!: ReadableStreamDefaultController<Uint8Array>;
+  t.net.at.set(A, (req, key) => (new URL(req.url).pathname === "/v1/events" ? new Response(new ReadableStream<Uint8Array>({ start: (c) => void (to = c) })) : good(req, key)));
+  const events = (await t.connection.fetch("/v1/events")).body!.getReader();
+  const count = t.net.asked.length;
+  for (let i = 0; i < 12; i += 1) {
+    to.enqueue(new TextEncoder().encode("."));
+    await events.read();
+    await t.time.pass(10_000);
+  }
+  expect(t.net.asked.length).toBe(count);
+  t.net.at.delete(A);
+  to.error(new Error("The socket was closed"));
+  await expect(events.read()).rejects.toThrow();
+  await settle();
+  expect(t.see()).toMatchObject({ at: "away", problem: "no-answer" });
+});
+
 test("a request the app itself gave up on says nothing about the server", async () => {
   const t = await openedOnA();
   const over = new AbortController();

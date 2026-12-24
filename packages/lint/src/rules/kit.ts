@@ -16,7 +16,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LintViolation, ScannedFile } from "../types.js";
 import { ALWAYS_IGNORED_DIRECTORIES } from "../util/scan.js";
-import { LineMap, makeViolation, maskBlockComments } from "../util/text.js";
+import { allowed, LineMap, makeViolation, maskBlockComments } from "../util/text.js";
 
 const STYLES = new Set([".css", ".scss", ".less"]);
 const SOURCE = new Set([".ts", ".tsx", ".js", ".jsx"]);
@@ -37,14 +37,6 @@ const SETTINGS_CALL = /\(\s*(["'`])settings\1\s*,\s*(["'`])(?:settings|preferenc
 const RELEASE = /(\d+\.\d+\.\d+(?:-[\w.]+?)?)(?:\.tgz)?$/;
 
 type Code = "kit-class" | "kit-token" | "own-settings" | "kit-version";
-
-/** True when the line, or the comment that ends just above it, allows this and says why. */
-function allowed(lines: readonly string[], line: number, code: Code): boolean {
-  const says = new RegExp(`companion-lint-allow ${code}:[ \\t]*[^\\s*/].*[^\\s*/]`);
-  if (says.test(lines[line - 1] ?? "")) return true;
-  for (let i = line - 2; i >= 0 && /^\s*(?:\/\/|\/\*|\*)|\*\/\s*$/.test(lines[i]!); i -= 1) if (says.test(lines[i]!)) return true;
-  return false;
-}
 
 /** Where the braces around an offset open, or -1 outside of any. */
 function openBrace(text: string, at: number): number {

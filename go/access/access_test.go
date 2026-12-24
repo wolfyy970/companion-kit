@@ -588,6 +588,18 @@ func TestWhatIsEndedStaysEndedWhateverTheClockSays(t *testing.T) {
 	}
 }
 
+// Whatever address leads to a server, and however often it starts, it is the same.
+func TestAServerKeepsItsID(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "app.db")
+	id := openAt(t, name, 1, nil).ServerID()
+	if again := openAt(t, name, 1, nil).ServerID(); !regexp.MustCompile(`^server_[0-9a-f]{24}$`).MatchString(id) || again != id {
+		t.Errorf("it is %q, and after a start %q", id, again)
+	}
+	if other := open(t, nil).ServerID(); other == id {
+		t.Errorf("two servers are both %q", id)
+	}
+}
+
 func add(w *world, id, name string) error {
 	_, err := w.AddProject(id, name)
 	return err

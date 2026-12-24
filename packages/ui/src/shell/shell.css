@@ -1778,7 +1778,7 @@
   background: var(--color-well);
 }
 
-.ck-preview__seg button {
+:where(.ck-preview__seg) button {
   height: 22px;
   padding: 0 var(--space-sm);
   border: 0;
@@ -1789,7 +1789,7 @@
   cursor: pointer;
 }
 
-.ck-preview__seg button[aria-pressed="true"] {
+:where(.ck-preview__seg) button:where([aria-pressed="true"]) {
   background: var(--color-surface);
   color: var(--color-ink);
 }

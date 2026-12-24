@@ -34,8 +34,8 @@ import { Icon } from "../primitives/Icon.js";
 import { ExampleAgents } from "./ExampleAgents.js";
 import type { ColorSchemePreference } from "../tokens/color-scheme.js";
 
-/** From the first launch on: "choosing" a server, the "key" for it, and then the app. */
-export const PREVIEW_SCENARIOS = ["choosing", "key", "populated", "readonly", "empty", "loading", "offline", "unread", "auth", "error", "conversation", "settings"] as const;
+/** From the first launch on: "choosing" a server, "blocked" when macOS keeps the app from the network, the "key" for it, and then the app. */
+export const PREVIEW_SCENARIOS = ["choosing", "blocked", "key", "populated", "readonly", "empty", "loading", "offline", "unread", "auth", "error", "conversation", "settings"] as const;
 export type PreviewScenario = (typeof PREVIEW_SCENARIOS)[number];
 /** Three widths of a Mac window, and a phone's browser. */
 export type PreviewViewport = "desktop" | "compact" | "narrow" | "phone";
@@ -137,6 +137,8 @@ function viewOf(scenario: PreviewScenario, server: ServerView, own: ServerView, 
   switch (scenario) {
     case "choosing":
       return { ...view, at: "choosing", server: null, back: behind, open: behind ? view.open : null };
+    case "blocked":
+      return { ...view, at: "choosing", server: null, open: null, found: [], search: "blocked" };
     case "key":
       return { ...view, at: "key", back: true, open: null };
     case "auth":

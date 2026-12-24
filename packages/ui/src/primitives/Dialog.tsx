@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { IconButton } from "./Button.js";
+import { useOnTop } from "./on-top.js";
 import { useOutOfSight } from "./out-of-sight.js";
 
 export interface DialogProps {
@@ -43,18 +44,20 @@ export function Dialog({
   const titleId = useId();
   const descId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const onTop = useRef(useOnTop(open)).current;
 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || !closeOnEscape) return;
+      // What lies over this one has taken the key, or takes it.
+      if (e.key !== "Escape" || !closeOnEscape || e.defaultPrevented || !onTop()) return;
       e.preventDefault();
       e.stopPropagation();
       onOpenChange(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, closeOnEscape, onOpenChange]);
+  }, [open, closeOnEscape, onOpenChange, onTop]);
 
   useEffect(() => {
     if (!open) return;

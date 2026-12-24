@@ -8,7 +8,7 @@ import { Input } from "../primitives/Input.js";
 import { OutOfSight } from "../primitives/out-of-sight.js";
 import { When } from "../time.js";
 import type { FoundServer, OpenAction, OpenView, WayView } from "./types.js";
-import { awayWords, problemWords, unusedWords } from "./words.js";
+import { awayWords, blockedWords, problemWords, unusedWords } from "./words.js";
 
 /** What an app gives to the first screen and to `shellConnection` alike. */
 export interface Opening {
@@ -259,9 +259,10 @@ function Choosing({ app, view, onAction }: Part) {
           </ul>
         ) : search === "looking" ? (
           <Working>Looking…</Working>
-        ) : (
+        ) : search === "blocked" ? null : (
           <p className="ck-first__text">{search === "failed" ? "Couldn't look on your network. Trying again." : `No ${app} found yet. Still looking.`}</p>
         )}
+        {search === "blocked" ? <p className="ck-first__text">{blockedWords(app)}</p> : null}
       </section>
       <div className="ck-first__below" onPointerEnter={() => setHeld(true)} onPointerLeave={(e) => setHeld(e.currentTarget.contains(document.activeElement))} onFocus={() => setHeld(true)} onBlur={wait}>
         {open ? (
@@ -333,7 +334,12 @@ function Heard({ app, shown, more }: { app: string; shown: Shown; more: number }
   useEffect(() => {
     const news = things.filter(([id]) => !told.current.has(id));
     for (const [id] of news) told.current.add(id);
-    if (news.length) return setText(`Found ${news.map(([, words]) => words).join("; ")}.`);
+    const says = news.length ? [`Found ${news.map(([, words]) => words).join("; ")}.`] : [];
+    if (search === "blocked" && !told.current.has(search)) {
+      told.current.add(search);
+      says.push(blockedWords(app));
+    }
+    if (says.length) return setText(says.join(" "));
     if (found.length || search === "looking" || told.current.has(search)) return;
     told.current.add(search);
     setText(search === "failed" ? "Couldn't look on your network." : `No ${app} found yet.`);

@@ -48,13 +48,20 @@ export function askServer(o: { send: Send; origin: string; authorization: string
   };
 }
 
-/** The rest of an answer, for as long as the server it came from is the one that is open. */
-export function until(signal: AbortSignal, body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
+/**
+ * The rest of an answer, for as long as the server it came from is the one that is open. `heard` is called for each
+ * part of it, and `broke` when it ends before its end.
+ */
+export function until(signal: AbortSignal, body: ReadableStream<Uint8Array>, on: { heard: () => void; broke: () => void }): ReadableStream<Uint8Array> {
   const reader = body.getReader();
   return new ReadableStream<Uint8Array>(
     {
       async pull(to) {
-        const { done, value } = await reader.read();
+        const { done, value } = await reader.read().catch((error: unknown) => {
+          on.broke();
+          throw error;
+        });
+        on.heard();
         if (signal.aborted) {
           void reader.cancel().catch(() => {});
           throw signal.reason;

@@ -75,7 +75,8 @@ export interface OpenView {
   back: boolean;
   /** What is on the network. The order never changes while it is shown. */
   found: FoundServer[];
-  search: "looking" | "done" | "failed";
+  /** "blocked": macOS doesn't let the app use the local network. The person has to allow it in System Settings. */
+  search: "looking" | "done" | "failed" | "blocked";
   ways: WayView[];
 }
 

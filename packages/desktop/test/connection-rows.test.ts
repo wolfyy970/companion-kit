@@ -8,7 +8,7 @@ const at = (host: string) => `http://${host}:4400`;
 const ATTIC = at("attic.local");
 const NUMBER = at("192.168.1.42");
 
-function setUp(o: { last?: string; keys?: Record<string, string>; hints?: string[] } = {}) {
+function setUp(o: { last?: string; keys?: Record<string, string>; hints?: string[]; blocked?: () => Promise<boolean> } = {}) {
   const net = network();
   const time = madeUpTime();
   const { keys } = memoryKeys(o.keys);
@@ -22,7 +22,7 @@ function setUp(o: { last?: string; keys?: Record<string, string>; hints?: string
     store: memoryStore(o.last ? { server: { id: o.last, name: "" } } : null),
     keys,
     check: async (ask) => Array.isArray(((await ask("/v1/notes")) as { notes?: unknown } | null)?.notes),
-    search: lan(net, o.hints ?? [], numbers).search,
+    search: lan(net, o.hints ?? [], numbers, o).search,
     fetch: net.fetch,
     time,
   });
@@ -43,7 +43,7 @@ test("a number is left out while a name on the list leads there, and two names a
   expect(seen.has(NUMBER)).toBe(false);
 });
 
-test("this Mac's own server is on the list once, by its name, and as localhost without one", async () => {
+test("a server at this computer's own address is on the list once, by its name, and as localhost without one", async () => {
   const t = setUp({ hints: [at("desk.local")] });
   t.put("localhost", "127.0.0.1", server([], { name: "" }));
   t.put("desk.local", "192.168.1.7", server([], { name: "" })); // One of this Mac's own numbers.
@@ -54,7 +54,7 @@ test("this Mac's own server is on the list once, by its name, and as localhost w
   alone.put("localhost", "127.0.0.1", server([], { name: "" }));
   await alone.connection.start();
   await settle();
-  expect(alone.rows()).toEqual([["This Mac", "localhost"]]);
+  expect(alone.rows()).toEqual([["localhost", "localhost"]]); // Not "This Mac": it may be a tunnel.
 });
 
 test("a number that was used last, or that has a key, is on the list beside the name", async () => {
@@ -121,4 +121,105 @@ test("a row shows where a key would go", async () => {
     await t.connection.act({ do: "address", address });
     expect([address, t.connection.view().server!.address]).toEqual([address, place]);
   }
+});
+
+const BASIL = at("basil.lan");
+const TUNNEL = "http://127.0.0.1:4400";
+const addresses = (t: ReturnType<typeof setUp>) => t.rows().map(([, address]) => address);
+
+/** The same server at its own address and at the end of a tunnel here. Nothing but its id shows that. */
+function tunnelled(o: Parameters<typeof setUp>[0] & { ids?: [string?, string?] } = {}) {
+  const t = setUp({ hints: [TUNNEL, BASIL], ...o });
+  const [named, here] = o.ids ?? ["server_1", "server_1"];
+  t.put("basil.lan", "192.168.1.66", server(["key-b"], { name: "Basil", ...(named ? { serverId: named } : {}) }));
+  t.put("127.0.0.1", "127.0.0.1", server(["key-b"], { name: "Basil", ...(here ? { serverId: here } : {}) }));
+  return t;
+}
+
+test("a server that gives an id is on the list once, though a tunnel leads to it too", async () => {
+  const t = tunnelled();
+  const seen = new Set<string>();
+  t.connection.watch((v) => v.found.forEach((f) => seen.add(f.id)));
+  await t.connection.start();
+  await t.time.pass(30_000);
+  expect(t.rows()).toEqual([["Basil", "basil.lan"]]);
+  expect(seen.has(TUNNEL)).toBe(false);
+  // The tunnel is there when it is the only way.
+  t.net.at.delete(BASIL);
+  await t.time.pass(60_000);
+  expect(addresses(t)).toEqual(["basil.lan", "127.0.0.1"]);
+});
+
+test("without an id, or with two, they are two rows", async () => {
+  for (const ids of [[], ["server_1"], [undefined, "server_1"], ["server_1", "server_2"], ["", ""]] as Array<[string?, string?]>) {
+    const t = tunnelled({ ids });
+    await t.connection.start();
+    await settle();
+    expect(addresses(t).sort()).toEqual(["127.0.0.1", "basil.lan"]);
+  }
+});
+
+test("the address that was used last is the one that stays, and its key goes nowhere else", async () => {
+  for (const [last, place] of [
+    [TUNNEL, "127.0.0.1"],
+    [BASIL, "basil.lan"],
+  ] as const) {
+    const t = tunnelled({ last, keys: { [last]: "key-b" } });
+    const seen = new Set<string>();
+    t.connection.watch((v) => v.found.forEach((f) => seen.add(f.id)));
+    await t.connection.start();
+    expect(t.connection.view().at).toBe("in");
+    await t.connection.act({ do: "choose" });
+    await t.time.pass(30_000);
+    expect(addresses(t)).toEqual([place]);
+    expect([...seen]).toEqual([last]);
+    // It isn't there any more: then the other is, and wants a key of its own.
+    t.net.at.delete(last);
+    const other = last === TUNNEL ? BASIL : TUNNEL;
+    await t.time.pass(60_000);
+    expect(addresses(t)).toHaveLength(2);
+    await t.connection.act({ do: "connect", server: other });
+    expect(t.connection.view()).toMatchObject({ at: "key", server: { id: other } });
+    expect(t.net.sentTo("key-b")).toEqual([last]);
+  }
+});
+
+test("a key that is kept for the tunnel alone keeps it on the list", async () => {
+  const t = tunnelled({ keys: { [TUNNEL]: "key-b" } });
+  await t.connection.start();
+  await settle();
+  expect(addresses(t).sort()).toEqual(["127.0.0.1", "basil.lan"]);
+  const both = tunnelled({ keys: { [TUNNEL]: "key-b", [BASIL]: "key-b" } });
+  await both.connection.start();
+  await settle();
+  expect(addresses(both)).toEqual(["basil.lan"]);
+});
+
+test("a server that says another's id hides no name, and gets no key", async () => {
+  const t = setUp({ hints: [BASIL, at("evil.lan")], keys: { [BASIL]: "key-b" } });
+  t.put("basil.lan", "192.168.1.66", server(["key-b"], { name: "Basil", serverId: "server_1" }));
+  t.put("evil.lan", "192.168.1.99", server(["key-b"], { name: "Basil", serverId: "server_1" }));
+  await t.connection.start();
+  await settle();
+  expect(addresses(t).sort()).toEqual(["basil.lan", "evil.lan"]);
+  await t.connection.act({ do: "connect", server: BASIL });
+  await t.connection.act({ do: "choose" });
+  await t.time.pass(30_000);
+  expect(addresses(t)).toEqual(["basil.lan"]); // Now the person knows that one.
+  expect(t.net.sentTo("key-b")).toEqual([BASIL]);
+});
+
+test("macOS not allowing the network is said for as long as it is so, and takes nothing off the list", async () => {
+  let blocked = true;
+  const t = setUp({ hints: [ATTIC], blocked: async () => blocked });
+  t.put("attic.local", "192.168.1.42", server([], { name: "Attic" }));
+  await t.connection.start();
+  await settle();
+  expect(t.connection.view()).toMatchObject({ search: "blocked", found: [{ name: "Attic" }] });
+  t.net.at.delete(ATTIC);
+  await t.time.pass(60_000);
+  expect(t.connection.view().found[0]!.quiet).toBeUndefined(); // Nobody could look.
+  blocked = false;
+  await t.time.pass(60_000);
+  expect(t.connection.view()).toMatchObject({ search: "done", found: [{ quiet: true }] });
 });

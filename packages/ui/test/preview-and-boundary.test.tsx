@@ -28,7 +28,7 @@ describe("PreviewHarness", () => {
 
   it("shows each scenario in the shell, with the state it stands for", () => {
     const inBrowser = (scenario: (typeof PREVIEW_SCENARIOS)[number]) => show({ scenario, viewport: "phone" });
-    for (const state of PREVIEW_SCENARIOS) if (state !== "choosing" && state !== "key") expect(inBrowser(state)).toContain("Invitations");
+    for (const state of PREVIEW_SCENARIOS) if (!["choosing", "blocked", "key"].includes(state)) expect(inBrowser(state)).toContain("Invitations");
     expect(inBrowser("auth")).toContain("Access key refused");
     expect(inBrowser("loading")).toContain("Connecting");
     expect(show({ scenario: "offline" })).toContain("Offline");
@@ -40,13 +40,14 @@ describe("PreviewHarness", () => {
   it("goes the way of a Mac app from the first launch on: a server, its key, the app, and the key taken back", () => {
     const app = PREVIEW_APPS.watch;
     expect(show({ app, scenario: "choosing" })).toContain("On your network");
+    expect(show({ app, scenario: "blocked" })).toContain("macOS doesn't let Watch look on your network.");
     expect(show({ app, scenario: "key" })).toContain("Make one in Watch on another device");
     expect(show({ app, scenario: "populated" })).toContain("Live, read");
     expect(show({ app, scenario: "offline" })).toContain("Can't reach basil. Last read");
     expect(show({ app, scenario: "unread" })).toContain("Watch on basil.lan doesn't answer.");
     expect(show({ app, scenario: "auth" })).toContain("The access key for basil no longer works. Paste a new one.");
     // Whatever isn't open has nothing of the app around it.
-    for (const scenario of ["choosing", "key", "unread", "auth"] as const) expect(show({ app, scenario })).not.toContain("Machines");
+    for (const scenario of ["choosing", "blocked", "key", "unread", "auth"] as const) expect(show({ app, scenario })).not.toContain("Machines");
   });
 
   it("shows what was last read when offline, that nothing was when nothing was, and neither with a refused key", () => {

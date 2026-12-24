@@ -139,6 +139,7 @@ export function CommandPalette({ open, onOpenChange, placeholder = "Type a comma
   );
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!open || outOfSight) return; // It is still there for a moment after it was closed, with the focus in it.
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (ranked.length) setActiveIndex((i) => (i + 1) % ranked.length);

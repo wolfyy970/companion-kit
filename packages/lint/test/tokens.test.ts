@@ -187,3 +187,46 @@ describe("tokens rule: box-shadow", () => {
     expect(byCode(lintRepo(r.root), "box-shadow-not-modal")).toEqual([]);
   });
 });
+
+describe("tokens rule: a color for every bare button or link in some place", () => {
+  const lines = (css: string, path = "src/app.css") => {
+    const r = repo();
+    r.write(path, css);
+    return byCode(lintRepo(r.root), "tag-color").map((v) => v.line);
+  };
+
+  test("flags what is stronger than one class, however it is written", () => {
+    const css = [
+      ".conv-root button { font: inherit; color: inherit; }", // This made the kit's primary button black on blue.
+      ".page a:hover { color: var(--color-ink); }",
+      "#app > button, .x { background: none; }",
+      ".page :is(button, a) { background-color: var(--color-well); }",
+      '[data-theme="light"] button[type="submit"] { color: var(--color-ink); }',
+      "button:hover { background: var(--color-well); }",
+      "@media (width > 1px) { .page button { color: var(--color-ink); } }",
+      ".page button,\n.page input { color: var(--color-ink); }",
+    ];
+    for (const rule of css) expect([rule, lines(`${rule}\n`)]).toEqual([rule, [1]]);
+  });
+
+  test("leaves alone what a class is stronger than, a button with a class of its own, and what sets no color", () => {
+    const css = [
+      ":where(.conv-root) button { color: inherit; }",
+      ":where(.page, .other) a:where(:hover) { color: var(--color-ink); }",
+      "button { color: inherit; }",
+      ".page button.mine { color: var(--color-ink); }",
+      ".page .button { color: var(--color-ink); }",
+      ".page button > .icon { color: var(--color-ink); }",
+      ".page button { font: inherit; border-color: var(--color-ink); }",
+      ".page article { color: var(--color-ink); }",
+      "/* .page button { color: inherit; } */",
+    ];
+    for (const rule of css) expect([rule, lines(`${rule}\n`)]).toEqual([rule, []]);
+    expect(lines('const s = ".page button { color: red }";\n', "src/a.ts")).toEqual([]);
+  });
+
+  test("lets a real exception through only with its reason", () => {
+    expect(lines("/* companion-lint-allow tag-color: text of the person's own, without a part of the kit */\n.text a { color: var(--color-accent); }\n")).toEqual([]);
+    expect(lines("/* companion-lint-allow tag-color: */\n.text a { color: var(--color-accent); }\n")).toEqual([2]);
+  });
+});

@@ -47,6 +47,7 @@ if (result.violations.length > 0) {
 - Fails on `--color-status-*` / `--ck-status-*` used as `background` / `background-color`
   (and the Tailwind arbitrary `bg-[var(...)]` form).
 - Fails on `box-shadow` values other than `var(--shadow-modal)` or `none`.
+- Fails on a color for every bare `button` or `a` in some place, such as `.page button { color: inherit }`: it is stronger than one class, so it takes the color from the kit's own buttons there. Give yours a class, or write `:where(.page) button`. A real exception says why: `companion-lint-allow tag-color: the reason`.
 
 ### `icons`
 - Fails on `lucide-react` (and `lucide-react-native`, `lucide`) imports.

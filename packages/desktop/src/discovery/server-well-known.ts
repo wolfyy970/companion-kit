@@ -4,6 +4,8 @@ import type { WellKnownCapabilities, WellKnownMetadata } from "./types.js";
 
 export interface BuildManifestOptions {
   service: string;
+  /** The server's own id: see `WellKnownMetadata`. Make it once, and keep it with the server's data. */
+  serverId?: string;
   name: string;
   port: number;
   /** Preferred zero-IP hostname. Defaults to `<os.hostname()>.local`. */
@@ -24,6 +26,7 @@ export function buildWellKnownManifest(opts: BuildManifestOptions): WellKnownMet
   return {
     service: opts.service,
     version: 1,
+    ...(opts.serverId ? { serverId: opts.serverId } : {}),
     name: opts.name,
     host: rawHost,
     port: opts.port,

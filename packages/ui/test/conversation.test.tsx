@@ -228,7 +228,7 @@ describe("message text", () => {
     const html = renderToStaticMarkup(<RichText text={"one\ntwo `du -sk` https://example.test/a?x=1. javascript:alert(1)"} />);
     expect(html).toContain("one<br/>two");
     expect(html).toContain("<code>du -sk</code>");
-    expect(html).toContain('<a href="https://example.test/a?x=1" target="_blank" rel="noopener noreferrer">');
+    expect(html).toContain('<a class="conv-link" href="https://example.test/a?x=1" target="_blank" rel="noopener noreferrer">');
     expect(html).not.toContain('href="javascript');
   });
 

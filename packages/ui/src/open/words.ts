@@ -38,6 +38,14 @@ export function unusedWords(problem: Problem, app: string): string {
   return `${until} It can't be used as it is. Check it, then connect.`;
 }
 
+/**
+ * Why nothing on the network can be found, and where that is put right. An address still works: such a request goes by
+ * way of a program of macOS's own.
+ */
+export function blockedWords(app: string): string {
+  return `macOS doesn't let ${app} look on your network. Allow it in System Settings, Privacy & Security, Local Network. An address you enter works all the same.`;
+}
+
 /** What is said in place of an app whose server doesn't open. */
 export function awayWords(view: OpenView, app: string): { title: string; text: string } {
   const name = view.server?.name ?? app;

@@ -1,4 +1,4 @@
-import { isHostName, isLoopbackHost, isNear } from "../discovery/lan-http.js";
+import { isHostName, isNear } from "../discovery/lan-http.js";
 import type { Problem, ServerView } from "./types.js";
 
 /** What a person types, as the address requests go to: the scheme and the port may be left off. */
@@ -26,7 +26,11 @@ export function cleanName(name: unknown): string {
   return typeof name === "string" ? name.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, 60) : "";
 }
 
-/** A server by its address alone. What is shown is where a key would go: the port when it isn't the usual one, and https. */
+/**
+ * A server by its address alone. What is shown is where a key would go: the port when it isn't the usual one, and https.
+ * This computer's own address is no more than that: a tunnel leads from it to a server elsewhere. "This Mac" is only
+ * what the app runs here itself, as a way in.
+ */
 export function serverAt(id: string, defaultPort: number, name?: string): ServerView {
   const { hostname, port, protocol } = new URL(id);
   const secure = protocol === "https:";
@@ -34,7 +38,7 @@ export function serverAt(id: string, defaultPort: number, name?: string): Server
   const first = isHostName(hostname) ? hostname.split(".")[0]! : hostname;
   return {
     id,
-    name: cleanName(name) || (isLoopbackHost(hostname) ? "This Mac" : first),
+    name: cleanName(name) || first,
     address: `${secure ? "https://" : ""}${hostname}${usual ? "" : `:${port || 80}`}`,
   };
 }

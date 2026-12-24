@@ -46,7 +46,7 @@ function ServerRows({ connection, account }: Pick<SettingsShellProps, "connectio
         description={
           <>
             {STATE_WORDS[state]}.{" "}
-            {lastReadAt ? (
+            {lastReadAt && state !== "unauthorized" ? (
               <>
                 Last read <When iso={lastReadAt} />.{" "}
               </>

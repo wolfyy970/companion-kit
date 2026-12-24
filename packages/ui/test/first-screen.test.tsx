@@ -178,6 +178,21 @@ describe("choosing a server", () => {
     await s.draw({ found: [attic, basil] });
     expect(s.heard()).toBe("Found basil, basil.lan.");
   });
+
+  it("says that macOS doesn't allow it to look, and where to allow it, with a server on the list and without", async () => {
+    const words = "macOS doesn't let Notes look on your network. Allow it in System Settings, Privacy & Security, Local Network. An address you enter works all the same.";
+    const s = await show({ search: "blocked" });
+    expect(s.text()).toContain(words);
+    expect(s.text()).not.toContain("Still looking");
+    s.field("Enter an address"); // That still works, so it is there at once.
+    expect(s.heard()).toBe(words);
+    await s.draw({ found: [attic] });
+    expect(s.rows()).toEqual(["attic"]);
+    expect(s.text()).toContain(words);
+    expect(s.heard()).toBe("Found attic, attic.local.");
+    await s.draw({ search: "done" });
+    expect(s.text()).not.toContain("macOS");
+  });
 });
 
 describe("the access key", () => {

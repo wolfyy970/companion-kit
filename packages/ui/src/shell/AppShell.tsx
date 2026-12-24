@@ -14,6 +14,7 @@ import { CommandPalette, type CommandItem } from "../command/CommandPalette.js";
 import { detectPlatform, dispatchShortcut, formatShortcut, isEditableTarget } from "../command/shortcuts.js";
 import { Icon } from "../primitives/Icon.js";
 import { IconButton } from "../primitives/Button.js";
+import { isUnderADialog } from "../primitives/on-top.js";
 import { useOutOfSight } from "../primitives/out-of-sight.js";
 import { SearchButton } from "../primitives/SearchButton.js";
 import { ConnectionBanner } from "../status/ConnectionBanner.js";
@@ -208,7 +209,7 @@ function Frame<Id extends string>({
   useEffect(() => {
     if (outOfSight) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || isUnderADialog()) return;
       if (drawer) setDrawerOpen(false);
       else closeInspector?.();
     };

@@ -13,10 +13,10 @@ export type Answer = (req: Request, key: string | null) => Response | Promise<Re
 export const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 /** A server that lets in whoever has one of `keys`; none means it wants no key. */
-export function server(keys: string[] = [], o: { name?: string; readers?: string[] } = {}): Answer {
+export function server(keys: string[] = [], o: { name?: string; readers?: string[]; serverId?: string } = {}): Answer {
   return (req, key) => {
     const { pathname } = new URL(req.url);
-    if (pathname === "/.well-known/notes.json") return json({ service: "notes", name: o.name ?? "Notes", version: 1 });
+    if (pathname === "/.well-known/notes.json") return json({ service: "notes", name: o.name ?? "Notes", version: 1, ...(o.serverId ? { serverId: o.serverId } : {}) });
     if (keys.length && !key) return json({ error: "no key" }, 401);
     if (key && o.readers?.includes(key)) return json({ error: "read only" }, 403);
     if (keys.length && !keys.includes(key!)) return json({ error: "bad key" }, 401);
@@ -47,7 +47,7 @@ export function network() {
 }
 
 /** The kit's own search on a made-up network. `numbers` is what the network says each name stands for. */
-export function lan(net: Pick<ReturnType<typeof network>, "fetch">, hints: string[], numbers: Map<string, string>) {
+export function lan(net: Pick<ReturnType<typeof network>, "fetch">, hints: string[], numbers: Map<string, string>, o: { blocked?: () => Promise<boolean> } = {}) {
   return createLanDiscovery({
     service: "notes",
     defaultPort: 4400,
@@ -56,6 +56,7 @@ export function lan(net: Pick<ReturnType<typeof network>, "fetch">, hints: strin
     resolveIpImpl: async (host) => numbers.get(host) ?? null,
     ownAddressesImpl: () => ["192.168.1.7"],
     bonjourImpl: async () => ({ urls: [], failed: false }),
+    blockedImpl: o.blocked ?? (async () => false),
   });
 }
 

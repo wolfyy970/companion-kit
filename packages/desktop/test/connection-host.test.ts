@@ -62,7 +62,7 @@ test("what was open last and its key are kept apart, and no key is written to th
     await first.close();
     expect([...items]).toEqual([[`server-key:${a.address}`, "key-a"]]);
     const written = readFileSync(join(dir, "settings.json"), "utf8");
-    expect(JSON.parse(written)).toMatchObject({ theme: "dark", connection: { server: { id: a.address, name: "This Mac" } } });
+    expect(JSON.parse(written)).toMatchObject({ theme: "dark", connection: { server: { id: a.address, name: new URL(a.address).hostname } } });
     expect(written).not.toContain("key-a");
     const next = make();
     await next.start();

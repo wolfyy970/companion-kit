@@ -166,6 +166,8 @@ type Store struct {
 	db  *sql.DB
 	cfg Config
 
+	server string // see ServerID
+
 	mu       sync.Mutex
 	polled   map[string]time.Time // when each key was last asked for
 	removing map[string]bool      // the projects that are being removed: see RemoveProject
@@ -231,7 +233,8 @@ CREATE TABLE IF NOT EXISTS access_sessions (
 	id TEXT PRIMARY KEY,
 	agent TEXT NOT NULL,
 	at TEXT NOT NULL
-);`
+);
+CREATE TABLE IF NOT EXISTS access_server (id TEXT NOT NULL);`
 
 // Open sets up the tables in the app's database.
 func Open(db *sql.DB, cfg Config) (*Store, error) {
@@ -255,8 +258,28 @@ func Open(db *sql.DB, cfg Config) (*Store, error) {
 	if err := s.tx(bringUp); err != nil {
 		return nil, fmt.Errorf("access: bring the tables up to date: %w", err)
 	}
+	if err := s.tx(s.named); err != nil {
+		return nil, fmt.Errorf("access: the server's own id: %w", err)
+	}
 	return s, nil
 }
+
+// named reads the server's own id, and makes it the first time.
+func (s *Store) named(tx *sql.Tx) error {
+	err := tx.QueryRow(`SELECT id FROM access_server`).Scan(&s.server)
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	s.server = "server_" + random(12)
+	_, err = tx.Exec(`INSERT INTO access_server (id) VALUES (?)`, s.server)
+	return err
+}
+
+// ServerID is this server's own id: random, made once and kept with its data. It
+// goes as serverId in what the server says of itself to whoever looks for it on the
+// network, /.well-known/<app>.json, so that one server isn't on the list twice under
+// two addresses. Everybody may read it, so it proves nothing and opens nothing.
+func (s *Store) ServerID() string { return s.server }
 
 // bringUp gives the tables of an older version what has been added since. That
 // version can go on using them.
