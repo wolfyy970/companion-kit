@@ -146,99 +146,11 @@ export interface KeychainStoreWithConfig extends KeychainStore {
   readonly legacyServices: string[];
   /** Which service the most recent successful read came from (null if miss). */
   lastReadService(): string | null;
+  /** Like `get`, but it fails when the Keychain wouldn't say. Null means that there is no such item. */
+  read(account: string): Promise<string | null>;
 }
 
-export function createKeychainStore(
-  config: { appId: string; legacyKeychainServices?: string[] },
-  options: KeychainStoreOptions = {},
-): KeychainStoreWithConfig {
-  const service = validateService(resolveKeychainService(config));
-  const legacyServices = resolveLegacyKeychainServices(config).map(validateService);
-  const spawner = options.spawner ?? ((argv, stdin) => defaultSpawner(argv, stdin, options.platform));
-  let lastRead: string | null = null;
-
-  function run(argv: string[], stdin: string): SpawnResult {
-    // Invariant: argv is strictly the constant ["-i"] after the binary.
-    if (argv.length !== 1 || argv[0] !== "-i") {
-      throw new Error("Keychain argv must be exactly ['-i']");
-    }
-    return spawner([...SECURITY_ARGS], stdin);
-  }
-
-  function readFrom(targetService: string, account: string): string | null {
-    const line = findPasswordLine(targetService, account);
-    const res = run([...SECURITY_ARGS], line);
-    if (!securitySucceeded(res)) return null;
-    const value = res.stdout.replace(/\n$/, "");
-    return value.length > 0 ? value : null;
-  }
-
-  async function get(account: string): Promise<string | null> {
-    validateAccount(account);
-    const primary = readFrom(service, account);
-    if (primary !== null) {
-      lastRead = service;
-      return primary;
-    }
-    for (const legacy of legacyServices) {
-      const value = readFrom(legacy, account);
-      if (value !== null) {
-        lastRead = legacy;
-        return value;
-      }
-    }
-    lastRead = null;
-    return null;
-  }
-
-  async function set(account: string, secret: string): Promise<boolean> {
-    let line: string;
-    try {
-      line = addPasswordLine(service, account, secret);
-    } catch {
-      return false;
-    }
-    const res = run([...SECURITY_ARGS], line);
-    return securitySucceeded(res);
-  }
-
-  async function del(account: string): Promise<boolean> {
-    let line: string;
-    try {
-      line = deletePasswordLine(service, account);
-    } catch {
-      return false;
-    }
-    const res = run([...SECURITY_ARGS], line);
-    return securitySucceeded(res);
-  }
-
-  return {
-    service,
-    legacyServices,
-    lastReadService: () => lastRead,
-    get,
-    set,
-    delete: del,
-    async getToken(account: string): Promise<string | null> {
-      return get(account);
-    },
-    async setToken(account: string, secret: string): Promise<void> {
-      const ok = await set(account, secret);
-      if (!ok) throw new Error("Keychain write failed");
-    },
-    async deleteToken(account: string): Promise<void> {
-      await del(account);
-    },
-  };
-}
-
-/**
- * Synchronous convenience wrapper over the exact same hardened stdin engine.
- * Exists for services that are synchronous by contract (e.g. a settings layer
- * that reads one key before building a request). Every validation and quoting
- * rule is identical: argv is still exactly ["-i"] and secrets travel on stdin.
- */
+/** The same store without waiting, for the apps that read a key in the middle of a call. Goes when they have moved. */
 export interface SyncKeychainStore {
   get(account: string): string | null;
   set(account: string, secret: string): boolean;
@@ -253,6 +165,18 @@ export interface SyncKeychainStoreWithConfig extends SyncKeychainStore {
   readonly legacyServices: string[];
   /** Which service the most recent successful read came from (null if miss). */
   lastReadService(): string | null;
+  /** Like `get`, but it fails when the Keychain wouldn't say. Null means that there is no such item. */
+  read(account: string): string | null;
+}
+
+/** `errSecItemNotFound`, as the `security` command reports it. */
+const NOT_FOUND = 44;
+
+/** Whether `security` said that there is no such item, as opposed to not saying anything of use. */
+function isMissing(res: SpawnResult): boolean {
+  if (res.error) return false;
+  if (securitySucceeded(res)) return res.stdout.trim() === "";
+  return res.status === NOT_FOUND || /returned 44\b|could not be found/.test(res.stderr);
 }
 
 export function createSyncKeychainStore(
@@ -264,73 +188,81 @@ export function createSyncKeychainStore(
   const spawner = options.spawner ?? ((argv, stdin) => defaultSpawner(argv, stdin, options.platform));
   let lastRead: string | null = null;
 
-  function run(argv: string[], stdin: string): SpawnResult {
-    // Invariant: argv is strictly the constant ["-i"] after the binary. Same
-    // runtime assertion as the async store so sync callers cannot widen argv.
-    if (argv.length !== 1 || argv[0] !== "-i") {
-      throw new Error("Keychain argv must be exactly ['-i']");
-    }
-    return spawner([...SECURITY_ARGS], stdin);
-  }
+  /** Everything goes on standard input: the arguments are always the constant ["-i"]. */
+  const run = (stdin: string): SpawnResult => spawner([...SECURITY_ARGS], stdin);
 
-  function readFrom(targetService: string, account: string): string | null {
-    const res = run([...SECURITY_ARGS], findPasswordLine(targetService, account));
-    if (!securitySucceeded(res)) return null;
-    const value = res.stdout.replace(/\n$/, "");
-    return value.length > 0 ? value : null;
+  function read(account: string): string | null {
+    lastRead = null;
+    let refused = false;
+    for (const from of [service, ...legacyServices]) {
+      const res = run(findPasswordLine(from, account));
+      const value = securitySucceeded(res) ? res.stdout.replace(/\n$/, "") : "";
+      if (value) {
+        lastRead = from;
+        return value;
+      }
+      refused ||= !isMissing(res);
+    }
+    if (refused) throw new Error("The Keychain can't be read");
+    return null;
   }
 
   function get(account: string): string | null {
     validateAccount(account);
-    const primary = readFrom(service, account);
-    if (primary !== null) {
-      lastRead = service;
-      return primary;
+    try {
+      return read(account);
+    } catch {
+      return null;
     }
-    for (const legacy of legacyServices) {
-      const value = readFrom(legacy, account);
-      if (value !== null) {
-        lastRead = legacy;
-        return value;
-      }
-    }
-    lastRead = null;
-    return null;
   }
 
-  function set(account: string, secret: string): boolean {
-    let line: string;
+  /** An account or a secret that isn't fit to be written down is refused before anything is started. */
+  function change(line: () => string): boolean {
+    let stdin: string;
     try {
-      line = addPasswordLine(service, account, secret);
+      stdin = line();
     } catch {
       return false;
     }
-    return securitySucceeded(run([...SECURITY_ARGS], line));
+    return securitySucceeded(run(stdin));
   }
 
-  function del(account: string): boolean {
-    let line: string;
-    try {
-      line = deletePasswordLine(service, account);
-    } catch {
-      return false;
-    }
-    return securitySucceeded(run([...SECURITY_ARGS], line));
-  }
+  const set = (account: string, secret: string) => change(() => addPasswordLine(service, account, secret));
+  const del = (account: string) => change(() => deletePasswordLine(service, account));
 
   return {
     service,
     legacyServices,
     lastReadService: () => lastRead,
+    read,
     get,
     set,
     delete: del,
-    getToken: (account) => get(account),
+    getToken: get,
     setToken: (account, secret) => {
       if (!set(account, secret)) throw new Error("Keychain write failed");
     },
     deleteToken: (account) => {
       del(account);
     },
+  };
+}
+
+export function createKeychainStore(
+  config: { appId: string; legacyKeychainServices?: string[] },
+  options: KeychainStoreOptions = {},
+): KeychainStoreWithConfig {
+  const store = createSyncKeychainStore(config, options);
+  return {
+    service: store.service,
+    legacyServices: store.legacyServices,
+    lastReadService: store.lastReadService,
+    read: async (account) => store.read(account),
+    get: async (account) => store.get(account),
+    set: async (account, secret) => store.set(account, secret),
+    delete: async (account) => store.delete(account),
+    getToken: async (account) => store.getToken(account),
+    setToken: async (account, secret) => store.setToken(account, secret),
+    deleteToken: async (account) => store.deleteToken(account),
   };
 }

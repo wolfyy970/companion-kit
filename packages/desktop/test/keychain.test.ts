@@ -281,3 +281,24 @@ test("sync store enforces the same argv === ['-i'] runtime assertion as the asyn
   expect(secretCalls[0]!.argv.join(" ")).not.toContain(secret);
   expect(secretCalls[0]!.stdin).toContain(secret);
 });
+
+test("read tells a missing item from a Keychain that wouldn't say", async () => {
+  const answers: Array<[Partial<SpawnResult>, "missing" | "refused"]> = [
+    [{ status: 44, stderr: "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." }, "missing"],
+    [{ status: 0, stderr: "find-generic-password: returned 44" }, "missing"],
+    [{ status: 0, stderr: "" }, "missing"],
+    [{ status: 51, stderr: "User interaction is not allowed." }, "refused"],
+    [{ status: null, error: new Error("ETIMEDOUT") }, "refused"],
+  ];
+  for (const [answer, what] of answers) {
+    const store = createKeychainStore(CONFIG, { spawner: () => ({ status: 0, stdout: "", stderr: "", ...answer }) });
+    expect(await store.get("a")).toBeNull();
+    if (what === "missing") expect(await store.read("a")).toBeNull();
+    else await expect(store.read("a")).rejects.toThrow("can't be read");
+  }
+  // One that is found in an older service counts, whatever the first one said.
+  const older = createKeychainStore(CONFIG, {
+    spawner: (_, stdin) => (stdin.includes("io.legacy.old") ? { status: 0, stdout: "kept\n", stderr: "" } : { status: 51, stdout: "", stderr: "locked" }),
+  });
+  expect(await older.read("a")).toBe("kept");
+});
