@@ -15,17 +15,23 @@ func TestAKeyIsToldWhatItIs(t *testing.T) {
 	})
 	_, err := w.AddProject("shop", "Shop")
 	w.must(err)
+	w.must(add(w, "mail", "Mail"))
+	w.must(add(w, "till", "Till"))
+	const notYou = " Ask the owner if you need more. If that isn't you, register under your own name."
 	for want, k := range map[string]Key{
-		"You have READ access to Notes. You can see everything and change nothing. Ask the owner if you need more.":                                           {Access: Read},
-		"You have READ access to Notes, for the project Shop. You can see everything and change nothing. Ask the owner if you need more.":                     {Access: Read, Project: "shop"},
-		"You have WRITE access to Notes, for the project Shop. You can see everything, and post and answer for your project. Ask the owner if you need more.": {Access: Write, Project: "shop"},
-		"You have WRITE access to Notes, for the project gone. You can see everything, and post and answer for your project. Ask the owner if you need more.": {Access: Write, Project: "gone"},
-		"You have OWNER access to Notes. You can see and change everything, and make and remove keys.":                                                        {Access: Owner},
-		"You have REPORT access to Notes, only for backup. You can send readings about that one thing, and see nothing. Ask the owner if you need more.":      {Access: Report, Subject: "backup"},
-		"You have REPORT access to Notes, with an older key. What it can do: Only sends readings for web-1. Ask the owner if you need more.":                  {Access: Report, Older: true, Can: "Only sends readings for web-1"},
-		"You have WRITE access to Notes, with an older key. What it can do: Acts for you, but can't manage keys. Ask the owner if you need more.":             {Access: Write, Older: true, Can: "Acts for you, but can't manage keys."},
-		"You have access to Notes, with an older key. What it can do: Works on problems. Ask the owner if you need more.":                                     {Older: true, Can: "Works on\nproblems"},
-		"You have access to Notes, with an older key. What it can do: what it could before. Ask the owner if you need more.":                                  {Older: true},
+		"You have READ access to Notes, but first you have to register, so that the owner sees who is there: send PUT /v1/me, or call the tool register, with " + registerExample + ".": {Access: Read, Shared: true},
+		"You have READ access to Notes, as jms-reliability, for Shop. You can see everything and change nothing." + notYou:                                                              {Access: Read, Shared: true, Holder: "jms-reliability", Apps: []string{"shop"}},
+		"You have WRITE access to Notes, as Infra, for Shop, Mail, Till and gone. You can see everything, and post and answer for your project." + notYou:                               {Access: Write, Shared: true, Holder: "Infra", Apps: []string{"shop", "mail", "till", "gone"}},
+		"You have READ access to Notes. You can see everything and change nothing. Ask the owner if you need more.":                                                                     {Access: Read},
+		"You have READ access to Notes, for the project Shop. You can see everything and change nothing. Ask the owner if you need more.":                                               {Access: Read, Project: "shop"},
+		"You have WRITE access to Notes, for the project Shop. You can see everything, and post and answer for your project. Ask the owner if you need more.":                           {Access: Write, Project: "shop"},
+		"You have WRITE access to Notes, for the project gone. You can see everything, and post and answer for your project. Ask the owner if you need more.":                           {Access: Write, Project: "gone"},
+		"You have OWNER access to Notes. You can see and change everything, and make and remove keys.":                                                                                  {Access: Owner},
+		"You have REPORT access to Notes, only for backup. You can send readings about that one thing, and see nothing. Ask the owner if you need more.":                                {Access: Report, Subject: "backup"},
+		"You have REPORT access to Notes, with an older key. What it can do: Only sends readings for web-1. Ask the owner if you need more.":                                            {Access: Report, Older: true, Can: "Only sends readings for web-1"},
+		"You have WRITE access to Notes, with an older key. What it can do: Acts for you, but can't manage keys. Ask the owner if you need more.":                                       {Access: Write, Older: true, Can: "Acts for you, but can't manage keys."},
+		"You have access to Notes, with an older key. What it can do: Works on problems. Ask the owner if you need more.":                                                               {Older: true, Can: "Works on\nproblems"},
+		"You have access to Notes, with an older key. What it can do: what it could before. Ask the owner if you need more.":                                                            {Older: true},
 	} {
 		if got := w.Says(k); got != want {
 			t.Errorf("got  %s\nwant %s", got, want)
@@ -35,7 +41,7 @@ func TestAKeyIsToldWhatItIs(t *testing.T) {
 
 func TestAnAppsWordsHaveToFitTheLine(t *testing.T) {
 	for _, words := range []string{"Everything.", "see it\nall", " see it all"} {
-		if _, err := Open(nil, Config{App: "Notes", Prefix: "nt", Can: Can{Read: words}}); err == nil || !strings.Contains(err.Error(), "You can") {
+		if _, err := Open(nil, Config{App: "Notes", Prefix: "nt", KeyFile: "keys", Can: Can{Read: words}}); err == nil || !strings.Contains(err.Error(), "You can") {
 			t.Errorf("%q: got %v", words, err)
 		}
 	}
@@ -68,9 +74,9 @@ func TestARefusalSaysWhatItTakesAndWhatYouHave(t *testing.T) {
 	}
 }
 
-// A key that is stopped while its call is under way is refused as one that never
-// was. What a call needs is only for a key that works.
-func TestAKeyStoppedMeanwhileIsRefusedAsAWrongOne(t *testing.T) {
+// A key that is stopped while its call is under way is refused as at its next
+// call. What a call needs is only for a key that works.
+func TestAKeyStoppedMeanwhileIsRefusedAsAtItsNextCall(t *testing.T) {
 	for what, stopped := range map[string]func(w *world, o *older) (raw string, stop func()){
 		"a key from here": func(w *world, _ *older) (string, func()) {
 			k, raw, err := w.MakeKey(Owner, "", "Phone", "x")
@@ -86,12 +92,12 @@ func TestAKeyStoppedMeanwhileIsRefusedAsAWrongOne(t *testing.T) {
 			mux := http.NewServeMux()
 			w.Handle(mux)
 			const ask = `{"access":"read","project":"shop","holder":"Codex"}`
-			wrong := post(mux, "nt_ow_never", "/v1/keys", strings.NewReader(ask))
 			raw, stop := stopped(w, o)
 			// The body is read after the key was let in, and before one is made.
 			got := post(mux, raw, "/v1/keys", &onRead{Reader: strings.NewReader(ask), do: stop})
+			wrong := post(mux, raw, "/v1/keys", strings.NewReader(ask))
 			if got.Code != http.StatusUnauthorized || got.Code != wrong.Code || got.Body.String() != wrong.Body.String() {
-				t.Errorf("got %d %s, want what a wrong key gets: %d %s", got.Code, got.Body, wrong.Code, wrong.Body)
+				t.Errorf("got %d %s, want what its next call gets: %d %s", got.Code, got.Body, wrong.Code, wrong.Body)
 			}
 			keys, err := w.Keys()
 			w.must(err)

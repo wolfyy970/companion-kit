@@ -11,13 +11,15 @@ import (
 // CheckName takes one line of ordinary text, in any alphabet. The owner reads
 // it when they decide, so nothing in it may be unseen or reorder the words
 // around it.
-func CheckName(field, text string) (string, error) {
+func CheckName(field, text string) (string, error) { return checkLine(field, text, 80) }
+
+func checkLine(field, text string, most int) (string, error) {
 	if !utf8.ValidString(text) {
 		return "", refuse("%s must be text", field)
 	}
 	text = strings.Join(strings.FieldsFunc(text, func(r rune) bool { return r == ' ' }), " ")
-	if text == "" || utf8.RuneCountInString(text) > 80 {
-		return "", refuse("%s must be 1 to 80 characters", field)
+	if text == "" || utf8.RuneCountInString(text) > most {
+		return "", refuse("%s must be 1 to %d characters", field, most)
 	}
 	for _, r := range text {
 		if !visible(r) && !shapes(r) {
@@ -25,7 +27,7 @@ func CheckName(field, text string) (string, error) {
 		}
 	}
 	if strings.TrimFunc(text, shapes) == "" {
-		return "", refuse("%s must be 1 to 80 characters", field)
+		return "", refuse("%s must be 1 to %d characters", field, most)
 	}
 	return text, nil
 }

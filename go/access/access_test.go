@@ -42,7 +42,7 @@ func openAt(t *testing.T, name string, connections int, change func(*Config)) *w
 	db.SetMaxOpenConns(connections)
 	t.Cleanup(func() { _ = db.Close() })
 	w := &world{T: t, now: time.Date(2026, 3, 4, 9, 41, 0, 0, time.UTC)}
-	cfg := Config{App: "Notes", Prefix: "nt", Now: func() time.Time { return w.now }, Asked: func(r Request) { w.asked = append(w.asked, r) }}
+	cfg := Config{App: "Notes", Prefix: "nt", KeyFile: name + "-keys", Now: func() time.Time { return w.now }, Asked: func(r Request) { w.asked = append(w.asked, r) }}
 	if change != nil {
 		change(&cfg)
 	}
@@ -244,7 +244,7 @@ func TestARequestIsOnlyForTheProjectTheOwnerSaw(t *testing.T) {
 		"allowed":                             func(w *world, r Request) error { _, err := w.Answer(r.ID, true, "", "Owner"); return err },
 		"allowed on the server's own machine": func(w *world, r Request) error { _, err := w.AllowPhrase(r.Phrase, "here"); return err },
 		"added by the owner":                  func(w *world, _ Request) error { _, err := w.AddProject("shop", "Shop"); return err },
-		"taken in from the app":               func(w *world, _ Request) error { return w.Adopt(Project{"shop", "Shop", w.now}) },
+		"taken in from the app":               func(w *world, _ Request) error { return w.Adopt(Project{ID: "shop", Name: "Shop", AddedAt: w.now}) },
 	} {
 		t.Run(how, func(t *testing.T) {
 			w := open(t, nil)
@@ -287,7 +287,7 @@ func TestARequestIsOnlyForTheProjectTheOwnerSaw(t *testing.T) {
 func TestTheOwnerIsToldWhenANameIsNotEnough(t *testing.T) {
 	w := open(t, nil)
 	for id, name := range map[string]string{"shop": "Shop", "shop-2": "SHOP", "mail": "Mail"} {
-		w.must(w.Adopt(Project{id, name, w.now}))
+		w.must(w.Adopt(Project{ID: id, Name: name, AddedAt: w.now}))
 	}
 	for id, want := range map[string]bool{"shop": true, "shop-2": true, "mail": false, "new": false} {
 		_, r := w.ask(Ask{Project: id, Access: Read, Holder: "x"})
@@ -575,7 +575,7 @@ func TestAProjectInTheIDOfAnotherHasNoneOfItsKeys(t *testing.T) {
 		w.must(err)
 		return raw
 	}
-	first, mail := Project{"shop", "Shop", w.now}, Project{"mail", "Mail", w.now}
+	first, mail := Project{ID: "shop", Name: "Shop", AddedAt: w.now}, Project{ID: "mail", Name: "Mail", AddedAt: w.now}
 	for _, p := range []Project{first, mail} {
 		w.must(w.Adopt(p))
 	}
@@ -594,7 +594,7 @@ func TestAProjectInTheIDOfAnotherHasNoneOfItsKeys(t *testing.T) {
 	}
 
 	w.now = w.now.Add(time.Minute)
-	second := Project{"shop", "Another shop", w.now}
+	second := Project{ID: "shop", Name: "Another shop", AddedAt: w.now}
 	// It is one step: when the last of it fails, nothing has changed.
 	_, err = w.db.Exec(`CREATE TRIGGER broken BEFORE UPDATE ON access_projects BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`)
 	w.must(err)
@@ -651,11 +651,11 @@ func TestAProjectIsTheSameByItsExactTime(t *testing.T) {
 		"in the second it's nearest to": {at.Round(time.Second), false},
 	} {
 		w := open(t, nil)
-		w.must(w.Adopt(Project{"shop", "Shop", at}))
+		w.must(w.Adopt(Project{ID: "shop", Name: "Shop", AddedAt: at}))
 		_, raw, err := w.MakeKey(Write, "shop", "Claude", "Owner")
 		w.must(err)
 		secret, _ := w.ask(shop)
-		w.must(w.Adopt(Project{"shop", "Shop", x.time}))
+		w.must(w.Adopt(Project{ID: "shop", Name: "Shop", AddedAt: x.time}))
 		wantKey, wantRequest := error(nil), ErrPending
 		if !x.same {
 			wantKey, wantRequest = ErrNoKey, ErrExpired
@@ -683,7 +683,7 @@ func TestAProjectWithoutATimeIsNotTakenIn(t *testing.T) {
 	if projects, err := w.Projects(); err != nil || len(projects) != 0 {
 		t.Errorf("projects %v, %v", projects, err)
 	}
-	w.must(w.Adopt(Project{"shop", "Shop", w.now}))
+	w.must(w.Adopt(Project{ID: "shop", Name: "Shop", AddedAt: w.now}))
 	_, raw, err := w.MakeKey(Write, "shop", "Claude", "Owner")
 	w.must(err)
 	refused()
@@ -715,7 +715,7 @@ func TestTheAppIsToldOfANewProject(t *testing.T) {
 	_, r = w.ask(Ask{Project: "mail", Access: Read, Holder: "y"}) // there already
 	_, err = w.Answer(r.ID, true, "", "Owner")
 	w.must(err)
-	w.must(w.Adopt(Project{"old", "Old", w.now}))
+	w.must(w.Adopt(Project{ID: "old", Name: "Old", AddedAt: w.now}))
 	if len(told) != 2 || told[0].ID != "shop" || told[1].ID != "mail" || told[1].Name != "Mail" {
 		t.Errorf("told of %+v", told)
 	}
@@ -896,7 +896,7 @@ func TestRemovingAProjectTakesItsRequestsToo(t *testing.T) {
 // Clocks are put back, by hand or by a server that starts without the time.
 func TestWhatIsEndedStaysEndedWhateverTheClockSays(t *testing.T) {
 	for how, end := range map[string]func(*world) error{
-		"replaced": func(w *world) error { return w.Adopt(Project{"shop", "Another shop", w.now}) },
+		"replaced": func(w *world) error { return w.Adopt(Project{ID: "shop", Name: "Another shop", AddedAt: w.now}) },
 		"removed":  func(w *world) error { return w.RemoveProject("shop") },
 		"removed, and there is another": func(w *world) error {
 			return errors.Join(w.RemoveProject("shop"), add(w, "shop", "Another shop"))
@@ -976,7 +976,7 @@ func TestNothingIsGivenForAProjectThatIsBeingRemoved(t *testing.T) {
 			"asking":                func() error { _, _, err := w.Ask(shop); return err },
 			"adding":                func() error { return add(w, "shop", "Another shop") },
 			"adopting it":           func() error { return w.Adopt(here) },
-			"adopting another":      func() error { return w.Adopt(Project{"shop", "Another shop", w.now.Add(1)}) },
+			"adopting another":      func() error { return w.Adopt(Project{ID: "shop", Name: "Another shop", AddedAt: w.now.Add(1)}) },
 			"a key that reports":    func() error { _, err := w.AllowReport(old, "backup", "Backup"); return err },
 			"removing it once more": func() error { return w.RemoveProject("shop") },
 		} {
