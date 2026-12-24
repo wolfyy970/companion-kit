@@ -82,6 +82,19 @@ export interface NotificationPayload {
   subtitle?: string;
 }
 
+/**
+ * What the owner is told when somebody asks for a key: the title of the card the app then shows. The
+ * phrase is left out, since the owner compares it in the app, where they answer.
+ */
+export function accessRequestNotification(
+  app: string,
+  r: { id: string; access: string; project?: string; project_name?: string; holder: string },
+): NotificationPayload {
+  const name = r.project_name || r.project || r.holder;
+  const wants = r.access === "owner" ? "sign in to" : r.access === "write" ? "set up" : "look at";
+  return { id: r.id, title: `${r.access === "owner" ? r.holder : name} wants to ${wants} ${app}`, body: `Open ${app} to allow or refuse it.` };
+}
+
 export type NotificationDeliver = (title: string, body: string, subtitle?: string) => void;
 
 export interface DesktopNotifierOptions extends SecretScrubOptions {
