@@ -210,7 +210,7 @@ export function createConnection(o: ConnectionOptions) {
       ...(question ? { question } : {}),
       ...(isLast && last?.at ? { answeredAt: last.at } : {}),
       open: opened && { server: opened.server, turn: opened.turn },
-      back: now.at === "key" || now.at === "asking" || (now.at === "choosing" && last !== null),
+      back: now.at === "key" || now.at === "asking" || (now.at === "choosing" && lastTarget() !== null),
       found: rows.map(({ view, missed }) => ({ ...view, ...(missed > 1 ? { quiet: true as const } : {}) })),
       search,
       ways: ways.map(({ id, label, about, button }) =>
@@ -524,7 +524,10 @@ export function createConnection(o: ConnectionOptions) {
         const mine = turn;
         const before = (await o.before?.().catch(() => null)) ?? null;
         if (mine !== turn || closed) return;
-        last = before?.last ?? null;
+        const { server } = before?.last ?? {};
+        // An app may have kept more than the address, such as a slash at the end.
+        if (server && URL.canParse(server.id)) last = { ...before!.last, server: { ...server, id: new URL(server.id).origin } };
+        else if (before?.last.way) last = before.last;
         if (before?.key && last?.server) {
           held = { address: last.server.id, key: before.key };
           if (await o.keys.set(held.address, held.key).catch(() => false)) held = null;

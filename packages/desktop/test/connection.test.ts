@@ -658,6 +658,18 @@ test("someone who is signed in today stays signed in, once and for that server o
   expect([later.view().at, asked]).toEqual(["choosing", 1]);
 });
 
+test("an address from before counts as it is, and one that is none is left out", async () => {
+  const slash = setUp({ last: undefined, before: async () => ({ last: { server: { id: `${A}/`, name: "" } }, key: "key-a" }) });
+  slash.net.at.set(A, server(["key-a"]));
+  await slash.connection.start();
+  expect(slash.see().open!.server.id).toBe(A);
+  for (const last of [{ server: { id: "", name: "" } }, { way: "gone" }]) {
+    const none = setUp({ last: undefined, before: async () => ({ last, key: "key-a" }) });
+    await none.connection.start();
+    expect(none.see()).toMatchObject({ at: "choosing", back: false });
+  }
+});
+
 test("a server that is away at the first launch still has its key from before", async () => {
   const before = async () => ({ last: { server: { id: A, name: "" } }, key: "key-a" });
   const t = setUp({ last: undefined, before });
