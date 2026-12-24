@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  accessRequestNotification,
   BoundedDedupeRing,
   DesktopNotifier,
   scrubSecrets,
@@ -99,4 +100,12 @@ test("BoundedDedupeRing evicts the oldest key past its capacity", () => {
   expect(ring.add("d")).toBe(true); // evicts "a"
   expect(ring.has("a")).toBe(false);
   expect(ring.has("d")).toBe(true);
+});
+
+test("a request for access says who wants what, and never the phrase", () => {
+  const say = (access: string) =>
+    accessRequestNotification("Notes", { id: "req_1", access, project: "shop", project_name: "Shop", holder: "Mira's Mac", phrase: "amber-cedar-41" } as never);
+  expect(say("write")).toEqual({ id: "req_1", title: "Shop wants to set up Notes", body: "Open Notes to allow or refuse it." });
+  expect(say("read").title).toBe("Shop wants to look at Notes");
+  expect(say("owner").title).toBe("Mira's Mac wants to sign in to Notes");
 });

@@ -416,6 +416,88 @@ func TestAReportKeyGoesWhereItsSubjectGoes(t *testing.T) {
 	w.must(err)
 }
 
+// A project from before keeps the name its owner knows, and works like any.
+func TestAProjectFromBeforeIsTakenIn(t *testing.T) {
+	w := open(t, nil)
+	long := strings.Repeat("Shop ", 20) + "\u200f"
+	before := time.Date(2020, 1, 2, 3, 4, 5, 6, time.FixedZone("x", 3600))
+	for range 2 { // at every start
+		w.must(w.Adopt(Project{ID: "shop", Name: long, AddedAt: before}))
+		w.must(w.Adopt(Project{ID: "twin", Name: long, AddedAt: before}))
+		w.must(w.Adopt(Project{ID: "shop", Name: "Another name", AddedAt: w.now}))
+	}
+	projects, err := w.Projects()
+	w.must(err)
+	if len(projects) != 2 || projects[0].Name != long || projects[1].Name != long || !projects[0].AddedAt.Equal(before) {
+		t.Fatalf("taken in as %+v", projects)
+	}
+	secret, r := w.ask(Ask{Project: "shop", Name: "x", Access: Write, Holder: "Claude"})
+	if r.NewProject || r.ProjectName != long {
+		t.Errorf("asking for it shows %+v", r)
+	}
+	_, err = w.Answer(r.ID, true, "", "Owner")
+	w.must(err)
+	k, _, err := w.Collect(secret)
+	w.must(err)
+	if k.Project != "shop" {
+		t.Errorf("a key for %q", k.Project)
+	}
+	w.must(w.RemoveProject("shop"))
+	var input *InputError
+	if err := w.Adopt(Project{ID: "Not an id", Name: "x"}); !errors.As(err, &input) {
+		t.Errorf("a project nobody could ask for: %v", err)
+	}
+}
+
+// An app that keeps more about a project hears of it before anybody can use it.
+func TestTheAppIsToldOfANewProject(t *testing.T) {
+	var told []Project
+	var full error
+	w := open(t, func(c *Config) {
+		c.Added = func(tx *sql.Tx, p Project) error {
+			if found, err := FindProject(tx, p.ID); err != nil || found != p {
+				t.Errorf("told of %+v, and the transaction has %+v, %v", p, found, err)
+			}
+			told = append(told, p)
+			return full
+		}
+	})
+	_, err := w.AddProject("shop", "Shop")
+	w.must(err)
+	_, r := w.ask(Ask{Project: "mail", Name: "Mail", Access: Read, Holder: "x"})
+	if len(told) != 1 {
+		t.Errorf("told before the owner answered: %+v", told)
+	}
+	_, err = w.Answer(r.ID, true, "", "Owner")
+	w.must(err)
+	_, r = w.ask(Ask{Project: "mail", Access: Read, Holder: "y"}) // there already
+	_, err = w.Answer(r.ID, true, "", "Owner")
+	w.must(err)
+	w.must(w.Adopt(Project{ID: "old", Name: "Old"}))
+	if len(told) != 2 || told[0].ID != "shop" || told[1].ID != "mail" || told[1].Name != "Mail" {
+		t.Errorf("told of %+v", told)
+	}
+
+	full = errors.New("the disk is full")
+	_, err = w.AddProject("late", "Late")
+	w.is(err, full)
+	projects, err := w.Projects()
+	w.must(err)
+	if len(projects) != 3 {
+		t.Errorf("a project the app could not keep is there: %+v", projects)
+	}
+}
+
+func TestTheGuideSaysWhereToKeepTheKey(t *testing.T) {
+	if g := open(t, nil).Guide("http://notes"); !strings.Contains(g, "mkdir -p ~/.notes\n") || !strings.Contains(g, "-o ~/.notes/shop.key") {
+		t.Errorf("without a folder: %s", g)
+	}
+	g := open(t, func(c *Config) { c.Folder = "~/.notes-keys" }).Guide("http://notes")
+	if strings.Contains(g, "~/.notes/") || strings.Contains(g, "{") && strings.Contains(g, "{folder}") || strings.Count(g, "~/.notes-keys/shop.key") != 3 {
+		t.Errorf("with one: %s", g)
+	}
+}
+
 func TestAnOlderKeyThatIsNoneOfTheFourOpensNothingHere(t *testing.T) {
 	w := open(t, func(c *Config) { c.Older = &limited{} })
 	mux := http.NewServeMux()

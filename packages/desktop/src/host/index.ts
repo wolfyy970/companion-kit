@@ -99,6 +99,7 @@ export {
   BoundedDedupeRing,
   DesktopNotifier,
   consumeSseStream,
+  accessRequestNotification,
   createNotificationDeliverer,
   createSseNotificationBridge,
   parseSseFrame,

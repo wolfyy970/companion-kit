@@ -1,6 +1,6 @@
 {
   "name": "@companion/ui",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Companion Kit UI: calm dark graphite tokens, native app shell, command palette, confirmations and conversation screens. Transport agnostic, MIT licensed.",
   "license": "MIT",
   "type": "module",

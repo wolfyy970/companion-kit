@@ -98,9 +98,15 @@ type Config struct {
 	Prefix string           // what its keys start with
 	Now    func() time.Time // time.Now when nil
 	Older  Older            // nil when there never were any
+	// Folder is where the guide has an agent keep its key: ~/.<app> when
+	// empty. An app whose server keeps its own data there needs another.
+	Folder string
 	// Whose says which project a report key's subject belongs to now. Empty is
 	// the owner. A subject that moves takes its keys with it.
 	Whose func(subject string) (project string, err error)
+	// Added says a project is new, for an app that keeps more about each. It is
+	// part of the same transaction: an error leaves the project out.
+	Added func(tx *sql.Tx, p Project) error
 	// Removed says a project is going, its own keys already stopped. The app
 	// decides what happens to its things, and calls StopReports for each it
 	// lets go of.
@@ -485,8 +491,27 @@ func (s *Store) addProject(tx *sql.Tx, id, name string) (Project, error) {
 		return Project{}, err
 	}
 	p := Project{ID: id, Name: name, AddedAt: s.cfg.Now().UTC()}
-	_, err := tx.Exec(`INSERT INTO access_projects (id, name, added_at) VALUES (?, ?, ?)`, p.ID, p.Name, stamp(p.AddedAt))
-	return p, err
+	if _, err := tx.Exec(`INSERT INTO access_projects (id, name, added_at) VALUES (?, ?, ?)`, p.ID, p.Name, stamp(p.AddedAt)); err != nil {
+		return Project{}, err
+	}
+	if s.cfg.Added != nil {
+		if err := s.cfg.Added(tx, p); err != nil {
+			return Project{}, err
+		}
+	}
+	return p, nil
+}
+
+// Adopt takes in a project the app had before this, so that keys can be asked
+// for and its older ones are shown with it. Its owner knows it by its name, so
+// that stays as it is, even if a new project could not have it. A project that
+// is here already is left alone, so an app may do this at every start.
+func (s *Store) Adopt(p Project) error {
+	if !ValidID(p.ID) {
+		return refuse("project must be an id: %s", IDRule)
+	}
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO access_projects (id, name, added_at) VALUES (?, ?, ?)`, p.ID, p.Name, stamp(p.AddedAt))
+	return err
 }
 
 // RemoveProject stops a project's keys, lets the app deal with its things, and

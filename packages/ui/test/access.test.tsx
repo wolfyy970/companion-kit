@@ -33,7 +33,7 @@ describe("who may use the server", () => {
     const key = (o: Partial<AccessKey>): AccessKey => ({ id: "k", access: "read", holder: "x", ...o });
     const html = renderToStaticMarkup(
       <ProjectKeys
-        projects={[{ id: "shop", name: "Shop" }, { id: "mail", name: "Mail" }]}
+        projects={[{ id: "shop", name: "Shop" }, { id: "mail", name: "Mail" }, { id: "till", name: "Till" }]}
         keys={[
           key({ id: "1", access: "write", project: "shop", holder: "Claude" }),
           key({ id: "2", access: "read", project: "shop", holder: "Codex" }),
@@ -42,6 +42,7 @@ describe("who may use the server", () => {
           key({ id: "5", access: "", holder: "billing bot", older: true, can: "Works on problems" }),
           key({ id: "6", access: "report", holder: "Disk check" }),
           key({ id: "7", access: "report", project: "gone", holder: "Left over" }),
+          key({ id: "8", access: "write", project: "till", holder: "Its first key", older: true, can: "Write access to Till" }),
         ]}
         ownKeyId="4"
         holds={(id) => (id === "shop" ? "1 website" : "Nothing yet")}
@@ -53,6 +54,8 @@ describe("who may use the server", () => {
     const text = words(html);
     expect(text).toContain("Shop 1 website Remove project Claude Write access to Shop Not used yet Remove Codex Read access Not used yet Remove Nightly backup Only sends readings");
     expect(text).toContain("Mail Nothing yet Remove project No keys. Its agent can ask again.");
+    // A key from before this that belongs to a project is one of the project's.
+    expect(text).toContain("Till Nothing yet Remove project Its first key Write access to Till Remove Yours");
     expect(text).toContain("Yours Mira's Mac Owner access Not used yet This app Disk check Only sends readings Not used yet Remove Left over Only sends readings Not used yet Remove Older keys billing bot Works on problems Remove");
     expect(html).not.toContain('aria-label="Remove Mira');
   });
