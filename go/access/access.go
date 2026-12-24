@@ -534,32 +534,29 @@ func (s *Store) endProject(tx *sql.Tx, id string) error {
 // that stays as it is, even if a new project could not have it. A project that
 // is here already is left alone, so an app may do this at every start.
 //
-// One that was added at another time is another project, which took the id while
-// an older version of the app ran. The keys and requests of the one that was
-// here end, and the app is not told: what it has under the id is the new one's.
-// Report keys go by their subject, so the app calls StopReports for each that
-// is gone.
+// AddedAt says which project it is, so the app gives the time it was handed when
+// the project was added, to the nanosecond and in any zone. One that was added at
+// another time is another project, which took the id while an older version of the
+// app ran. The keys and requests of the one that was here end, and the app is not
+// told: what it has under the id is the new one's. Report keys go by their
+// subject, so the app calls StopReports for each that is gone.
 func (s *Store) Adopt(p Project) error {
 	if !ValidID(p.ID) {
 		return refuse("project must be an id: %s", IDRule)
+	}
+	if p.AddedAt.IsZero() {
+		return refuse("the project %s has to say when it was added. Without that it can't be told from another that had its id", p.ID)
 	}
 	return s.tx(func(tx *sql.Tx) error {
 		here, err := FindProject(tx, p.ID)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		if err == nil && sameTime(here.AddedAt, p.AddedAt) {
+		if err == nil && here.AddedAt.Equal(p.AddedAt) {
 			return nil
 		}
 		return s.putProject(tx, p)
 	})
-}
-
-// sameTime reports whether an app and the kit wrote down the same moment. The
-// app may keep it to the second, cut off or rounded, and nobody adds a project,
-// removes it and adds another within one. A time that is not known tells nothing.
-func sameTime(a, b time.Time) bool {
-	return a.IsZero() || b.IsZero() || a.Sub(b).Abs() < time.Second
 }
 
 // RemoveProject stops a project's keys, lets the app deal with its things, and

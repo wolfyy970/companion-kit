@@ -277,7 +277,7 @@ func TestARequestIsOnlyForTheProjectTheOwnerSaw(t *testing.T) {
 func TestTheOwnerIsToldWhenANameIsNotEnough(t *testing.T) {
 	w := open(t, nil)
 	for id, name := range map[string]string{"shop": "Shop", "shop-2": "SHOP", "mail": "Mail"} {
-		w.must(w.Adopt(Project{ID: id, Name: name}))
+		w.must(w.Adopt(Project{id, name, w.now}))
 	}
 	for id, want := range map[string]bool{"shop": true, "shop-2": true, "mail": false, "new": false} {
 		_, r := w.ask(Ask{Project: id, Access: Read, Holder: "x"})
@@ -619,38 +619,66 @@ func TestAProjectInTheIDOfAnotherHasNoneOfItsKeys(t *testing.T) {
 	works(again, nil)
 }
 
-// An app may write the time down in its own way, with fewer digits or in
-// another zone, or not have it.
-func TestAProjectThatIsTheSameKeepsItsKeys(t *testing.T) {
-	at := time.Date(2026, 3, 4, 9, 41, 7, 987654321, time.UTC)
-	for what, written := range map[string]time.Time{
-		"as it is":            at,
-		"in another zone":     at.In(time.FixedZone("x", -5*3600)),
-		"in microseconds":     at.Truncate(time.Microsecond),
-		"in milliseconds":     at.Truncate(time.Millisecond),
-		"in seconds":          at.Truncate(time.Second),
-		"rounded to a second": at.Round(time.Second),
-		"not at all":          {},
+// What comes under an id is the same project only if it was added at the very
+// same moment, in whatever zone the app writes that down.
+func TestAProjectIsTheSameByItsExactTime(t *testing.T) {
+	at := time.Date(2026, 3, 4, 9, 41, 7, 987654320, time.UTC)
+	written, err := time.Parse(time.RFC3339Nano, at.In(time.FixedZone("x", 20700)).Format(time.RFC3339Nano))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, x := range map[string]struct {
+		time time.Time
+		same bool
+	}{
+		"as it is":                      {at, true},
+		"in another zone":               {at.In(time.FixedZone("x", -5*3600)), true},
+		"as text, in the app's own":     {written, true},
+		"a nanosecond later":            {at.Add(1), false},
+		"a nanosecond before":           {at.Add(-1), false},
+		"in the same microsecond":       {at.Truncate(time.Microsecond), false},
+		"in the same second":            {at.Truncate(time.Second), false},
+		"in the second it's nearest to": {at.Round(time.Second), false},
 	} {
-		for _, turned := range []bool{false, true} { // the kit has it from the app
-			w := open(t, nil)
-			here, there := at, written
-			if turned {
-				here, there = written, at
-			}
-			w.must(w.Adopt(Project{"shop", "Shop", here}))
-			_, raw, err := w.MakeKey(Write, "shop", "Claude", "Owner")
-			w.must(err)
-			secret, _ := w.ask(shop)
-			w.must(w.Adopt(Project{"shop", "Shop", there}))
-			if _, err := w.Key(raw); err != nil {
-				t.Errorf("%s, turned=%v: the key stopped: %v", what, turned, err)
-			}
-			if _, _, err := w.Collect(secret); !errors.Is(err, ErrPending) {
-				t.Errorf("%s, turned=%v: the request went: %v", what, turned, err)
-			}
+		w := open(t, nil)
+		w.must(w.Adopt(Project{"shop", "Shop", at}))
+		_, raw, err := w.MakeKey(Write, "shop", "Claude", "Owner")
+		w.must(err)
+		secret, _ := w.ask(shop)
+		w.must(w.Adopt(Project{"shop", "Shop", x.time}))
+		wantKey, wantRequest := error(nil), ErrPending
+		if !x.same {
+			wantKey, wantRequest = ErrNoKey, ErrExpired
+		}
+		if _, err := w.Key(raw); !errors.Is(err, wantKey) {
+			t.Errorf("%s: the key: %v, want %v", what, err, wantKey)
+		}
+		if _, _, err := w.Collect(secret); !errors.Is(err, wantRequest) {
+			t.Errorf("%s: the request: %v, want %v", what, err, wantRequest)
 		}
 	}
+}
+
+// Without its time nobody can say whether a project is the one that is here.
+func TestAProjectWithoutATimeIsNotTakenIn(t *testing.T) {
+	w := open(t, nil)
+	refused := func() {
+		t.Helper()
+		var input *InputError
+		if err := w.Adopt(Project{ID: "shop", Name: "Shop"}); !errors.As(err, &input) || !strings.Contains(err.Error(), "when it was added") {
+			t.Errorf("without a time: %v", err)
+		}
+	}
+	refused()
+	if projects, err := w.Projects(); err != nil || len(projects) != 0 {
+		t.Errorf("projects %v, %v", projects, err)
+	}
+	w.must(w.Adopt(Project{"shop", "Shop", w.now}))
+	_, raw, err := w.MakeKey(Write, "shop", "Claude", "Owner")
+	w.must(err)
+	refused()
+	_, err = w.Key(raw)
+	w.must(err)
 }
 
 // An app that keeps more about a project hears of it before anybody can use it.
@@ -677,7 +705,7 @@ func TestTheAppIsToldOfANewProject(t *testing.T) {
 	_, r = w.ask(Ask{Project: "mail", Access: Read, Holder: "y"}) // there already
 	_, err = w.Answer(r.ID, true, "", "Owner")
 	w.must(err)
-	w.must(w.Adopt(Project{ID: "old", Name: "Old"}))
+	w.must(w.Adopt(Project{"old", "Old", w.now}))
 	if len(told) != 2 || told[0].ID != "shop" || told[1].ID != "mail" || told[1].Name != "Mail" {
 		t.Errorf("told of %+v", told)
 	}
