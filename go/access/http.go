@@ -49,9 +49,9 @@ func (s *Store) Handle(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/connect/key", s.connectKey)
 	// From when agents asked for access. An agent that still does is sent to where
 	// it says how it is now, and an app that still looks finds that nobody asks.
-	// Both go once no app from before is in use: Atlas 0.1.0 and Watchtower 0.7.0
-	// are the only ones that look at /v1/requests, and it must not be an error for
-	// them. MOVING.md has it with the other things that go when all have moved.
+	// Both go once no app is in use that has v0.2.0, v0.2.1 or v0.3.0 of the kit.
+	// Until then it must not be an error for one to look at /v1/requests. MOVING.md
+	// says which apps those are, with the other things that go when all have moved.
 	mux.HandleFunc("POST /v1/connect", func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusGone, "nobody can ask for a key here any more. The owner copies it for you: GET /llms.txt says how")
 	})

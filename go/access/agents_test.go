@@ -270,21 +270,21 @@ func TestAnAgentThatIsGoneCanBeTakenOffTheList(t *testing.T) {
 // One app must not come up twice, whatever the agents call it.
 func TestTheSameAppIsNotAddedTwice(t *testing.T) {
 	w := open(t, nil)
-	w.must(add(w, "jms", "Job Match Studio"))
+	w.must(add(w, "hbs", "Harbour Book Shop"))
 	w.must(add(w, "clash", "Something else"))
 	shared, _, err := w.AgentKey(Read, "Owner")
 	w.must(err)
 	last := ""
 	for _, c := range []struct{ apps, want string }{
-		{`["jms"]`, "jms"},
-		{`[{"name":"job match  studio"}]`, "jms"},
-		{`[{"name":"JMS"}]`, "jms"},
-		{`[{"name":"Job Match Studio","repo":"wolfyy970/job-match-studio"}]`, "jms"}, // now it is known
-		{`[{"name":"The matcher","repo":"git@github.com:wolfyy970/Job-Match-Studio.git"}]`, "jms"},
+		{`["hbs"]`, "hbs"},
+		{`[{"name":"harbour book  shop"}]`, "hbs"},
+		{`[{"name":"HBS"}]`, "hbs"},
+		{`[{"name":"Harbour Book Shop","repo":"mira/harbour-book-shop"}]`, "hbs"}, // now it is known
+		{`[{"name":"The shelf","repo":"git@github.com:mira/Harbour-Book-Shop.git"}]`, "hbs"},
 		{`[{"name":"Org Chart App","repo":"wolfyy970/org-chart-app"}]`, "org-chart-app"},
 		{`[{"name":"Org chart","repo":"https://www.github.com/wolfyy970/org-chart-app/"}]`, "org-chart-app"},
 		{`[{"name":"org chart app"}]`, "org-chart-app"},
-		{`[{"name":"JMS","repo":"somebody/jms"}]`, "jms-2"},
+		{`[{"name":"HBS","repo":"somebody/hbs"}]`, "hbs-2"},
 		{`[{"name":"Café Zürich!","repo":"https://git.example.com/a/b/c"}]`, "cafe-zurich"},
 		{`[{"name":"Магазин"}]`, "app-"},
 		{`[{"name":"магазин"}]`, "app-"},
