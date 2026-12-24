@@ -1,0 +1,458 @@
+/**
+ * Opening an app: finding its server, the key for it, and coming back to it. It draws what `createConnection` in
+ * @companion/desktop says and sends back what the person does. An app hands over its name, its mark and that state.
+ */
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
+import { Button } from "../primitives/Button.js";
+import { Input } from "../primitives/Input.js";
+import type { FoundServer, OpenAction, OpenView, WayView } from "./types.js";
+import { awayWords, problemWords, whenWords } from "./words.js";
+
+export interface FirstScreenProps {
+  /** What people call the app. */
+  app: string;
+  mark: ReactNode;
+  /** The state as it was last heard. Null until then. */
+  view: OpenView | null;
+  onAction: (action: OpenAction) => void;
+  /** Where a person gets an access key, when it isn't in the app on another device. */
+  keyHint?: string;
+  /** The app itself, as high as it is given room for. It is there while its server is open, never after its key was refused. */
+  children?: ReactNode;
+}
+
+export function FirstScreen({ app, mark, view, onAction, keyHint, children }: FirstScreenProps) {
+  const covered = view !== null && view.at !== "in" && !(view.at === "away" && view.open);
+  return (
+    <>
+      {view?.open && children !== undefined ? (
+        // A server that is opened anew gets a new app: nothing of the one before is left in it.
+        <div key={view.open.turn} className="ck-first__frame" hidden={covered}>
+          {view.at === "away" ? <AwayStrip app={app} view={view} onAction={onAction} /> : null}
+          <div className="ck-first__app">{children}</div>
+        </div>
+      ) : null}
+      {covered || !view ? <Screen app={app} mark={mark} view={view} onAction={onAction} keyHint={keyHint} /> : null}
+    </>
+  );
+}
+
+/**
+ * A button that works can't have the focus. Once it is done, and nobody has gone elsewhere meanwhile, whoever pressed
+ * it is back on it.
+ */
+function useFocusBack(trying: boolean) {
+  const button = useRef<HTMLButtonElement>(null);
+  const was = useRef(trying);
+  useEffect(() => {
+    if (was.current && !trying && (!document.activeElement || document.activeElement === document.body)) button.current?.focus();
+    was.current = trying;
+  }, [trying]);
+  return button;
+}
+
+type Part = { app: string; view: OpenView; onAction: (action: OpenAction) => void };
+
+/** What was last known stays on the screen, with its age, while its server is away. */
+function AwayStrip({ app, view, onAction }: Part) {
+  const { title } = awayWords(view, app, Date.now());
+  const when = whenWords(view.answeredAt, Date.now());
+  return (
+    <div className="ck-first__strip electrobun-webkit-app-region-drag" role="status">
+      <span className="ck-first__strip-text">
+        <strong>{title}.</strong> {view.problem === "way" ? view.said : when ? `This is from ${when}.` : null}
+      </span>
+      <Button size="sm" pending={view.trying} onClick={() => onAction({ do: "again" })}>
+        Try again
+      </Button>
+      <Button size="sm" variant="quiet" onClick={() => onAction({ do: "choose" })}>
+        Choose another
+      </Button>
+    </div>
+  );
+}
+
+function Screen({ app, mark, view, onAction, keyHint }: { app: string; mark: ReactNode; view: OpenView | null; onAction: Part["onAction"]; keyHint: string | undefined }) {
+  const title = !view ? `Open ${app}` : view.at === "away" ? awayWords(view, app, Date.now()).title : (view.question?.title ?? `Open ${app}`);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const place = `${view?.at} ${view?.at === "key" ? view.server?.id : ""}`;
+  const before = useRef(place);
+  useEffect(() => {
+    // What had the focus is gone: whoever uses the keyboard or a screen reader goes on from the new heading.
+    if (before.current !== place && (!document.activeElement || document.activeElement === document.body)) heading.current?.focus();
+    before.current = place;
+  }, [place]);
+  const part = view && { app, view, onAction };
+  return (
+    <div className="ck-first ck-root" data-at={view?.at ?? "opening"}>
+      <div className="ck-first__drag electrobun-webkit-app-region-drag" />
+      <main className="ck-first__card" aria-labelledby="ck-first-title">
+        <header className="ck-first__head">
+          <span className="ck-first__mark" aria-hidden="true">
+            {mark}
+          </span>
+          <h1 id="ck-first-title" ref={heading} tabIndex={-1}>
+            {title}
+          </h1>
+          {view?.at === "choosing" && view.back ? (
+            <button type="button" className="ck-first__link" onClick={() => onAction({ do: "back" })}>
+              Back
+            </button>
+          ) : null}
+        </header>
+        {!part || part.view.at === "opening" ? (
+          <Opening view={view} onAction={onAction} />
+        ) : part.view.at === "choosing" ? (
+          <Choosing {...part} />
+        ) : part.view.at === "key" ? (
+          <AskKey key={part.view.server?.id} {...part} hint={keyHint} />
+        ) : part.view.at === "asking" ? (
+          <Asking key={part.view.question?.id ?? "wait"} {...part} />
+        ) : (
+          <Away {...part} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+function Working({ children }: { children: ReactNode }) {
+  return (
+    <p className="ck-first__working">
+      <span className="ck-spinner" aria-hidden="true" />
+      {children}
+    </p>
+  );
+}
+
+function Opening({ view, onAction }: { view: OpenView | null; onAction: Part["onAction"] }) {
+  return (
+    <section>
+      <Working>{view?.said ?? (view?.server ? `Opening ${view.server.name}…` : "Opening…")}</Working>
+      {view?.server ? (
+        <div className="ck-first__buttons">
+          <Button onClick={() => onAction({ do: "choose" })}>Choose another</Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function Away({ app, view, onAction }: Part) {
+  const again = useFocusBack(view.trying);
+  return (
+    <section>
+      <p className="ck-first__text">{awayWords(view, app, Date.now()).text}</p>
+      <div className="ck-first__buttons">
+        <Button ref={again} variant="primary" pending={view.trying} onClick={() => onAction({ do: "again" })}>
+          Try again
+        </Button>
+        <Button onClick={() => onAction({ do: "choose" })}>Choose another</Button>
+      </div>
+      {view.trying && view.said ? <Working>{view.said}</Working> : null}
+    </section>
+  );
+}
+
+/** A server's name and address, with what can be done about it at the end. */
+function ServerCard({ server, quiet, children }: { server: { name: string; address: string }; quiet?: boolean | undefined; children: ReactNode }) {
+  return (
+    <div className="ck-first__server" data-quiet={quiet || undefined}>
+      <span className="ck-first__names">
+        <strong>{server.name}</strong>
+        <span>
+          <span className="ck-mono">{server.address}</span>
+          {quiet ? ", not answering now" : ""}
+        </span>
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function Problem({ children, id, past }: { children: ReactNode; id?: string; past?: boolean }) {
+  return (
+    <p className="ck-first__problem" role="alert" id={id} data-past={past || undefined}>
+      {children}
+    </p>
+  );
+}
+
+/** What the list and what is under it look like. It is held still while the pointer or the focus is under the list. */
+interface Shown {
+  found: FoundServer[];
+  search: OpenView["search"];
+}
+
+/** Stands for the address field where a server or a way in has its id. */
+const ADDRESS = "address";
+
+function Choosing({ app, view, onAction }: Part) {
+  const [held, setHeld] = useState(false);
+  const [shown, setShown] = useState<Shown>(view);
+  const [typing, setTyping] = useState(false);
+  const [address, setAddress] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const worked = useFocusBack(view.trying);
+
+  // What is known stays up to date. What would move something waits until nobody is on it.
+  const now: Shown = held ? { search: shown.search, found: shown.found.map((s) => view.found.find((f) => f.id === s.id) ?? s) } : view;
+  if (!held && (shown.found !== view.found || shown.search !== view.search)) setShown({ found: view.found, search: view.search });
+  const more = view.found.length - now.found.length;
+  const { found, search } = now;
+
+  const pressed = view.server?.id;
+  const listed = found.some((s) => s.id === pressed) || view.ways.some((w) => w.id === pressed);
+  const typed = !listed && (pressed !== undefined || view.problem !== null);
+  const nobody = search !== "looking" && found.length === 0;
+  const open = typing || typed || nobody;
+  if (open && !typing) setTyping(true); // Once it is there it stays: somebody may be on their way to it.
+
+  const connect = (event: FormEvent) => {
+    event.preventDefault();
+    onAction({ do: "address", address });
+  };
+  // What was said about one stays until it is tried again, and its room until there is something new to say: a line that
+  // went would move the buttons under it.
+  const [said, setSaid] = useState<Record<string, string>>({});
+  const about = typed ? ADDRESS : pressed;
+  const words = view.problem && !view.trying ? problemWords(view.problem, app, view.server, view.said) : null;
+  if (words && about && said[about] !== words) setSaid({ ...said, [about]: words });
+  const problem = (id: string, name?: string) =>
+    said[id] ? (
+      <Problem id={name} past={view.trying && about === id}>
+        {said[id]}
+      </Problem>
+    ) : null;
+  const busy = (id: string) => view.trying && pressed === id;
+  const wait = (e: { currentTarget: HTMLElement; relatedTarget: EventTarget | null }) => setHeld(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget));
+
+  return (
+    <>
+      <section aria-labelledby="ck-first-network">
+        <div className="ck-first__line">
+          <h2 id="ck-first-network">On your network</h2>
+          {more > 0 ? (
+            <button type="button" className="ck-first__link" onClick={() => setHeld(false)}>
+              Show {more} more
+            </button>
+          ) : null}
+        </div>
+        {found.length ? (
+          <ul className="ck-first__list">
+            {found.map((server) => (
+              <li key={server.id}>
+                <ServerCard server={server} quiet={server.quiet}>
+                  <Button
+                    ref={pressed === server.id ? worked : undefined}
+                    variant={found.length === 1 ? "primary" : "secondary"}
+                    pending={busy(server.id)}
+                    aria-label={`Connect to ${server.name}, ${server.address}`}
+                    onClick={() => onAction({ do: "connect", server: server.id })}
+                  >
+                    Connect
+                  </Button>
+                </ServerCard>
+                {problem(server.id)}
+              </li>
+            ))}
+          </ul>
+        ) : search === "looking" ? (
+          <Working>Looking…</Working>
+        ) : (
+          <p className="ck-first__text">{search === "failed" ? "Couldn't look on your network. Trying again." : `No ${app} found yet. Still looking.`}</p>
+        )}
+      </section>
+      <div className="ck-first__below" onPointerEnter={() => setHeld(true)} onPointerLeave={(e) => setHeld(e.currentTarget.contains(document.activeElement))} onFocus={() => setHeld(true)} onBlur={wait}>
+        {open ? (
+          <form className="ck-first__form" onSubmit={connect}>
+            <label htmlFor="ck-first-address">Enter an address</label>
+            <div className="ck-first__entry">
+              <Input
+                id="ck-first-address"
+                ref={field}
+                placeholder="http://name.local"
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                value={address}
+                invalid={typed && words !== null}
+                aria-describedby={said[ADDRESS] ? "ck-first-address-problem" : undefined}
+                onChange={(e) => setAddress(e.target.value)}
+              />
+              <Button ref={typed ? worked : undefined} type="submit" pending={typed && view.trying}>
+                Connect
+              </Button>
+            </div>
+            {problem(ADDRESS, "ck-first-address-problem")}
+          </form>
+        ) : (
+          <button
+            type="button"
+            className="ck-first__link"
+            onClick={() => {
+              setTyping(true);
+              requestAnimationFrame(() => field.current?.focus());
+            }}
+          >
+            Enter an address
+          </button>
+        )}
+        {view.ways.map((way) => (
+          <WayIn key={way.id} button={pressed === way.id ? worked : undefined} way={way} busy={busy(way.id)} said={busy(way.id) ? view.said : undefined} problem={problem(way.id)} onAction={onAction} />
+        ))}
+      </div>
+      <Heard app={app} shown={now} more={more} />
+    </>
+  );
+}
+
+function WayIn({ way, button, busy, said, problem, onAction }: { way: WayView; button: Ref<HTMLButtonElement> | undefined; busy: boolean; said: string | undefined; problem: ReactNode; onAction: Part["onAction"] }) {
+  return (
+    <section className="ck-first__way" aria-label={way.label}>
+      <h2>{way.label}</h2>
+      <div className="ck-first__line">
+        <p className="ck-first__text">{said ?? way.about}</p>
+        <Button ref={button} pending={busy} aria-label={`${way.button}: ${way.label}`} onClick={() => onAction({ do: "way", way: way.id })}>
+          {way.button}
+        </Button>
+      </div>
+      {problem}
+    </section>
+  );
+}
+
+/** Tells a screen reader what is new, each thing once, and not that another search went by. */
+function Heard({ app, shown, more }: { app: string; shown: Shown; more: number }) {
+  const told = useRef(new Set<string>());
+  const [text, setText] = useState("");
+  const { found, search } = shown;
+  const things: Array<[id: string, words: string]> = found.map((s) => [s.id, `${s.name}, ${s.address}`]);
+  if (more > 0) things.push([`more ${more}`, `${more} more`]);
+  const names = things.map(([id]) => id).join("\n");
+  useEffect(() => {
+    const news = things.filter(([id]) => !told.current.has(id));
+    for (const [id] of news) told.current.add(id);
+    if (news.length) return setText(`Found ${news.map(([, words]) => words).join("; ")}.`);
+    if (found.length || search === "looking" || told.current.has(search)) return;
+    told.current.add(search);
+    setText(search === "failed" ? "Couldn't look on your network." : `No ${app} found yet.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [names, search]);
+  return (
+    <p className="ck-visually-hidden" aria-live="polite">
+      {text}
+    </p>
+  );
+}
+
+function AskKey({ app, view, onAction, hint }: Part & { hint: string | undefined }) {
+  const [key, setKey] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const { server, problem, trying } = view;
+  useEffect(() => {
+    // Not when the key was taken back: then somebody may be typing something else.
+    if (problem !== "taken-back") field.current?.focus();
+    if (problem) field.current?.select();
+  }, [problem, trying]);
+  if (!server) return null;
+  const words = problem && !trying ? problemWords(problem, app, server) : null;
+  return (
+    <section>
+      <ServerCard server={server}>
+        <button type="button" className="ck-first__link" onClick={() => onAction({ do: "back" })}>
+          Back
+        </button>
+      </ServerCard>
+      <form
+        className="ck-first__form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (key.trim() && !trying) onAction({ do: "key", server: server.id, key });
+        }}
+      >
+        <label htmlFor="ck-first-key">Access key</label>
+        <div className="ck-first__entry">
+          <Input
+            id="ck-first-key"
+            ref={field}
+            type="password"
+            placeholder="Paste it here"
+            autoComplete="off"
+            value={key}
+            invalid={words !== null}
+            aria-describedby={words ? "ck-first-key-problem ck-first-key-hint" : "ck-first-key-hint"}
+            onChange={(e) => setKey(e.target.value)}
+          />
+          <Button type="submit" variant="primary" pending={trying}>
+            Connect
+          </Button>
+        </div>
+        {words ? <Problem id="ck-first-key-problem">{words}</Problem> : null}
+        <p className="ck-first__hint" id="ck-first-key-hint">
+          {hint ?? `Make one in ${app} on another device, under Settings, Access and keys.`}
+        </p>
+      </form>
+    </section>
+  );
+}
+
+function Asking({ view, onAction }: Part) {
+  const [text, setText] = useState("");
+  const { question } = view;
+  if (!question) {
+    return (
+      <section>
+        <Working>{view.said ?? "One moment…"}</Working>
+      </section>
+    );
+  }
+  const answer = (id: string) => onAction({ do: "answer", question: question.id, answer: id, ...(question.field ? { text } : {}) });
+  return (
+    <section>
+      <p className="ck-first__text">{question.text}</p>
+      {question.facts?.length ? (
+        <dl className="ck-first__facts">
+          {question.facts.map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      <form
+        className="ck-first__form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (question.answers[0]) answer(question.answers[0].id);
+        }}
+      >
+        {question.field ? (
+          <>
+            <label htmlFor="ck-first-answer">{question.field}</label>
+            <Input id="ck-first-answer" autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+          </>
+        ) : null}
+        <div className="ck-first__buttons">
+          {question.answers.map(({ id, label }, i) =>
+            i === 0 ? (
+              <Button key={id} type="submit" variant="primary">
+                {label}
+              </Button>
+            ) : (
+              <Button key={id} onClick={() => answer(id)}>
+                {label}
+              </Button>
+            ),
+          )}
+          {view.back ? (
+            <Button variant="quiet" onClick={() => onAction({ do: "back" })}>
+              Back
+            </Button>
+          ) : null}
+        </div>
+      </form>
+    </section>
+  );
+}

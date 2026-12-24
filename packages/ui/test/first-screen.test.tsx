@@ -1,0 +1,267 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { Window } from "happy-dom";
+import type { OpenAction, OpenView } from "../src/open/types.js";
+
+// A page, before React and the kit look for one. This file runs in a process of its own (package.json, "test").
+const page = new Window({ url: "http://localhost/" });
+const names = ["navigator", "HTMLElement", "Element", "Node", "Event", "MouseEvent", "KeyboardEvent", "FocusEvent", "HTMLInputElement", "SVGElement", "getComputedStyle", "MutationObserver"];
+const g = globalThis as unknown as Record<string, unknown>;
+for (const name of names) g[name] = (page as unknown as Record<string, unknown>)[name];
+Object.assign(g, { document: page.document, window: page, requestAnimationFrame: (run: () => void) => setTimeout(run, 0), IS_REACT_ACT_ENVIRONMENT: true });
+
+const { act, useState } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { FirstScreen } = await import("../src/open/index.js");
+
+const attic = { id: "http://attic.local:4400", name: "attic", address: "attic.local" };
+const basil = { id: "http://basil.lan:4400", name: "basil", address: "basil.lan" };
+const percy = { id: "http://percy.lan:4400", name: "percy", address: "percy.lan" };
+const mac = { id: "mac", label: "Use this Mac", about: "Keep notes on this Mac.", button: "Set up" };
+const base: OpenView = { at: "choosing", server: null, trying: false, problem: null, open: null, back: false, found: [], search: "looking", ways: [] };
+
+let clean = () => {};
+afterEach(() => clean());
+
+async function show(first: Partial<OpenView>, children?: React.ReactNode) {
+  const actions: OpenAction[] = [];
+  const holder = document.createElement("div");
+  document.body.append(holder);
+  const root = createRoot(holder);
+  let view: OpenView = { ...base, ...first };
+  const draw = (next: Partial<OpenView> = {}) =>
+    act(async () => {
+      view = { ...view, ...next };
+      root.render(
+        <FirstScreen app="Notes" mark="N" view={view} onAction={(a) => actions.push(a)}>
+          {children}
+        </FirstScreen>,
+      );
+    });
+  clean = () => {
+    act(() => root.unmount());
+    holder.remove();
+  };
+  await draw();
+  const text = () => (holder.querySelector("main")?.textContent ?? holder.textContent ?? "").replace(/\s+/g, " ").trim();
+  const button = (label: string) => {
+    const found = [...holder.querySelectorAll("button")].filter((b) => !b.closest("[hidden]") && (b.getAttribute("aria-label") ?? b.textContent) === label);
+    expect([label, found.length]).toEqual([label, 1]);
+    return found[0]!;
+  };
+  const press = (label: string) => act(async () => button(label).click());
+  const field = (label: string) => {
+    const id = [...holder.querySelectorAll("label")].find((l) => l.textContent === label)?.getAttribute("for");
+    return holder.querySelector<HTMLInputElement>(`#${id}`)!;
+  };
+  const type = (label: string, value: string) =>
+    act(async () => {
+      const input = field(label);
+      Object.getOwnPropertyDescriptor(page.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new page.Event("input", { bubbles: true }) as unknown as Event);
+    });
+  const submit = (label: string) => act(async () => field(label).form!.dispatchEvent(new page.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event));
+  const rows = () => [...holder.querySelectorAll("li strong")].map((s) => s.textContent);
+  const heard = () => holder.querySelector("[aria-live]")?.textContent ?? "";
+  return { holder, actions, draw, text, button, press, field, type, submit, rows, heard };
+}
+
+describe("choosing a server", () => {
+  it("looks, and offers an address and this Mac from the start", async () => {
+    const s = await show({ ways: [mac] });
+    expect(s.text()).toBe("NOpen NotesOn your networkLooking…Enter an addressUse this MacKeep notes on this Mac.Set up");
+    await s.press("Set up: Use this Mac");
+    expect(s.actions).toEqual([{ do: "way", way: "mac" }]);
+  });
+
+  it("gives each server a button of its own that names it", async () => {
+    const s = await show({ search: "done", found: [attic, { ...basil, name: "attic" }] });
+    await s.press("Connect to attic, basil.lan");
+    expect(s.actions).toEqual([{ do: "connect", server: basil.id }]);
+    expect(s.holder.querySelectorAll(".ck-btn--primary")).toHaveLength(0);
+    await s.draw({ found: [attic] });
+    expect(s.holder.querySelectorAll(".ck-btn--primary")).toHaveLength(1);
+  });
+
+  it("opens the address field when nothing is found, and says when it couldn't look", async () => {
+    const s = await show({ search: "done" });
+    expect(s.text()).toContain("No Notes found yet. Still looking.");
+    await s.type("Enter an address", "attic.local");
+    await s.submit("Enter an address");
+    expect(s.actions).toEqual([{ do: "address", address: "attic.local" }]);
+    await s.draw({ search: "failed" });
+    expect(s.text()).toContain("Couldn't look on your network. Trying again.");
+    // It stays, with what was typed, when a server turns up after all.
+    await s.draw({ search: "done", found: [attic] });
+    expect(s.field("Enter an address").value).toBe("attic.local");
+  });
+
+  it("says what went wrong beside the server or the address it is about", async () => {
+    const s = await show({ search: "done", found: [attic, basil], server: basil, trying: true });
+    expect(s.button("Connect to basil, basil.lan").disabled).toBe(true);
+    expect(s.button("Connect to attic, attic.local").disabled).toBe(false);
+    await s.draw({ trying: false, problem: "no-answer" });
+    expect(s.holder.querySelectorAll("li")[1]!.textContent).toContain("It doesn't answer.");
+    await s.draw({ server: percy, problem: "not-it" });
+    expect(s.holder.querySelector("form")!.textContent).toContain("There's no Notes at this address.");
+    await s.draw({ server: null, problem: "plain-http" });
+    expect(s.holder.querySelector("form")!.textContent).toContain("Use https:// for an address outside your network.");
+  });
+
+  it("keeps the room of what was said, so the button under it doesn't move when it is pressed", async () => {
+    const s = await show({ search: "done", found: [attic, basil], server: attic, problem: "no-answer" });
+    const line = () => s.holder.querySelectorAll("li")[0]!.querySelector("[role=alert]")!;
+    expect(line().textContent).toContain("It doesn't answer.");
+    await s.draw({ server: basil, trying: true, problem: null });
+    expect(line().hasAttribute("data-past")).toBe(false);
+    await s.draw({ server: attic });
+    expect(line().hasAttribute("data-past")).toBe(true);
+    await s.draw({ trying: false, problem: "trouble" });
+    expect(line().textContent).toContain("Notes has a problem there.");
+  });
+
+  it("leaves the keyboard where it was when a server didn't open", async () => {
+    const s = await show({ search: "done", found: [attic, basil] });
+    s.button("Connect to basil, basil.lan").focus();
+    await s.draw({ server: basil, trying: true });
+    // A browser takes the focus from a button that can't be pressed.
+    (document.activeElement as HTMLElement).blur();
+    await s.draw({ trying: false, problem: "no-answer" });
+    expect(document.activeElement).toBe(s.button("Connect to basil, basil.lan"));
+    // To another page of the screen it goes along to the heading.
+    await s.draw({ server: basil, trying: true });
+    (document.activeElement as HTMLElement).blur();
+    await s.draw({ at: "away", trying: false });
+    expect(document.activeElement?.tagName).toBe("H1");
+  });
+
+  it("moves nothing under the pointer or the focus, and says that there is more", async () => {
+    const s = await show({ search: "done", found: [attic], ways: [mac] });
+    const below = s.holder.querySelector(".ck-first__below")!;
+    const over = (type: string) => act(async () => void below.dispatchEvent(new page.MouseEvent(type, { bubbles: true, relatedTarget: null }) as unknown as Event));
+    await over("pointerover");
+    await s.draw({ found: [attic, basil] });
+    expect(s.rows()).toEqual(["attic"]);
+    expect(s.text()).toContain("Show 1 more");
+    await over("pointerout");
+    expect(s.rows()).toEqual(["attic", "basil"]);
+
+    await s.press("Enter an address");
+    await act(async () => s.field("Enter an address").focus());
+    await s.draw({ found: [attic, basil, percy] });
+    expect(s.rows()).toEqual(["attic", "basil"]);
+    await s.press("Show 1 more");
+    expect(s.rows()).toEqual(["attic", "basil", "percy"]);
+  });
+
+  it("tells a screen reader each server once, and nothing when only another search went by", async () => {
+    const s = await show({});
+    expect(s.heard()).toBe("");
+    await s.draw({ search: "done" });
+    expect(s.heard()).toBe("No Notes found yet.");
+    await s.draw({ found: [attic] });
+    expect(s.heard()).toBe("Found attic, attic.local.");
+    await s.draw({ found: [{ ...attic }], search: "failed" });
+    await s.draw({ found: [{ ...attic, quiet: true }], search: "done" });
+    expect(s.heard()).toBe("Found attic, attic.local.");
+    await s.draw({ found: [attic, basil] });
+    expect(s.heard()).toBe("Found basil, basil.lan.");
+  });
+});
+
+describe("the access key", () => {
+  it("is asked for beside the server it is for, and sent with its name", async () => {
+    const s = await show({ at: "key", server: attic, back: true });
+    expect(s.text()).toBe("NOpen Notesatticattic.localBackAccess keyConnectMake one in Notes on another device, under Settings, Access and keys.");
+    expect(document.activeElement).toBe(s.field("Access key"));
+    expect(s.field("Access key").type).toBe("password");
+    await s.type("Access key", "key-a");
+    await s.submit("Access key");
+    expect(s.actions).toEqual([{ do: "key", server: attic.id, key: "key-a" }]);
+  });
+
+  it("is dropped when the server changes, or the person goes back", async () => {
+    const s = await show({ at: "key", server: attic, back: true });
+    await s.type("Access key", "key-a");
+    await s.draw({ server: basil });
+    expect(s.field("Access key").value).toBe("");
+    await s.type("Access key", "key-b");
+    await s.press("Back");
+    await s.draw({ at: "choosing" });
+    await s.draw({ at: "key" });
+    expect(s.field("Access key").value).toBe("");
+  });
+
+  it("wrong, too little, taken back and no answer are said in different words", async () => {
+    const s = await show({ at: "key", server: attic });
+    const said = new Set<string>();
+    for (const problem of ["wrong-key", "too-little", "taken-back", "no-answer", "trouble", "not-kept"] as const) {
+      await s.draw({ problem });
+      said.add(s.holder.querySelector("[role=alert]")!.textContent!);
+      expect(s.field("Access key").getAttribute("aria-invalid")).toBe("true");
+    }
+    expect(said.size).toBe(6);
+  });
+});
+
+describe("a server that is away", () => {
+  it("is named, with when it last answered", async () => {
+    const at = new Date();
+    at.setHours(9, 41, 0, 0);
+    const s = await show({ at: "away", server: attic, problem: "no-answer", answeredAt: at.toISOString() });
+    expect(s.text()).toBe("NCan't reach atticNotes on attic.local last answered today at 9:41 AM. It opens by itself when it's back.Try againChoose another");
+    await s.press("Try again");
+    await s.press("Choose another");
+    expect(s.actions).toEqual([{ do: "again" }, { do: "choose" }]);
+    await s.draw({ answeredAt: undefined as never });
+    expect(s.text()).toContain("Notes on attic.local doesn't answer.");
+  });
+});
+
+function Counter() {
+  const [n, setN] = useState(0);
+  return <button onClick={() => setN(n + 1)}>{`Pressed ${n}`}</button>;
+}
+
+describe("the app itself", () => {
+  const open = { server: attic, turn: 1 };
+
+  it("goes on as it was while its server is away or another one is looked for", async () => {
+    const s = await show({ at: "in", server: attic, open }, <Counter />);
+    await s.press("Pressed 0");
+    await s.draw({ at: "away", problem: "no-answer" });
+    expect(s.holder.textContent).toContain("Can't reach attic.");
+    s.button("Pressed 1");
+    await s.draw({ at: "choosing", back: true, server: null, problem: null });
+    expect(s.holder.querySelector("[hidden]")!.textContent).toBe("Pressed 1");
+    await s.press("Back");
+    await s.draw({ at: "in" });
+    s.button("Pressed 1");
+    expect(s.holder.querySelector("main")).toBeNull();
+    expect(s.holder.textContent).toBe("Pressed 1");
+  });
+
+  it("is gone when the key is refused, and starts anew with another server", async () => {
+    const s = await show({ at: "in", server: attic, open }, <Counter />);
+    await s.press("Pressed 0");
+    await s.draw({ at: "key", problem: "taken-back", open: null });
+    expect(s.holder.textContent).not.toContain("Pressed");
+    expect(s.text()).toContain("The access key for attic no longer works. Paste a new one.");
+    await s.draw({ at: "in", problem: null, server: basil, open: { server: basil, turn: 5 } });
+    s.button("Pressed 0");
+  });
+});
+
+describe("a way in", () => {
+  it("asks what it has to ask, and names the question it answers", async () => {
+    const question = { id: 3, title: "Connect to Shop?", text: "It reads the data of Shop.", facts: [["File", "~/shop/settings.env"]] as const, field: "Recovery key", answers: [{ id: "yes", label: "Connect" }, { id: "no", label: "Not now" }] };
+    const s = await show({ at: "asking", back: true, server: { id: "mac", name: "This Mac", address: "This Mac" }, question });
+    expect(s.text()).toBe("NConnect to Shop?It reads the data of Shop.File~/shop/settings.envRecovery keyConnectNot nowBack");
+    await s.type("Recovery key", "k1");
+    await s.submit("Recovery key");
+    await s.press("Not now");
+    expect(s.actions).toEqual([
+      { do: "answer", question: 3, answer: "yes", text: "k1" },
+      { do: "answer", question: 3, answer: "no", text: "k1" },
+    ]);
+  });
+});
