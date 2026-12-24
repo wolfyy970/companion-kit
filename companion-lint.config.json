@@ -4,7 +4,8 @@
     "icons": true,
     "pro-boundary": true,
     "transport-boundary": true,
-    "hygiene": true
+    "hygiene": true,
+    "kit": false
   },
   "allowedTokenFiles": [
     "tokens.css",
