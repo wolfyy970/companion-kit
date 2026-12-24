@@ -14,7 +14,7 @@ export interface CommandItem {
   /** A few words on the right. */
   detail?: string;
   keywords?: string[];
-  /** "Meta+1", shown as Cmd+1 on a Mac and Ctrl+1 elsewhere. */
+  /** "Meta+1", shown as ⌘1 on a Mac and Ctrl+1 elsewhere. */
   shortcut?: string;
   icon?: ReactNode;
   onSelect: () => void;

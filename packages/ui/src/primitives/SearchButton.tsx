@@ -4,7 +4,7 @@ import { Icon } from "./Icon.js";
 import { Kbd } from "./Kbd.js";
 
 export interface SearchButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
-  /** What opens it from the keyboard, written out: "Cmd+K". */
+  /** What opens it from the keyboard, as `formatShortcut` writes it: "⌘K". */
   shortcut: string;
   /** Only the icon, where there is no room for more. */
   iconOnly?: boolean;

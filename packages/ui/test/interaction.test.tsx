@@ -183,7 +183,7 @@ describe("AppShell in the DOM", () => {
     const options = all('[role="option"]');
     const said = options.map((o) => o.textContent ?? "");
     for (const part of ["Queue", "3 to review", "Fleet", "Settings", "Add a project", "Refresh"]) expect(said.some((t) => t.includes(part))).toBe(true);
-    expect(said.find((t) => t.startsWith("Fleet"))).toMatch(/(Cmd|Ctrl)\+2/);
+    expect(said.find((t) => t.startsWith("Fleet"))).toMatch(/(⌘|Ctrl\+)2/);
     await act(async () => options.find((o) => o.textContent?.startsWith("3 to review"))!.click());
     expect(did).toEqual(["review"]);
     expect(all('[role="option"]')).toHaveLength(0);

@@ -65,7 +65,7 @@ describe("AppShell", () => {
   });
 
   it("shows no number keys in the sidebar", () => {
-    expect(words(shell())).not.toMatch(/Cmd\+[1-9,]/);
+    expect(words(shell())).not.toMatch(/(⌘|Ctrl\+)[1-9,]/);
   });
 
   it("says under its name how it is with the server, and when it was read", () => {
@@ -342,11 +342,11 @@ describe("primitives", () => {
   });
 
   it("Kbd renders a single keycap or a keycap group", () => {
-    expect(renderToStaticMarkup(<Kbd>Cmd+K</Kbd>)).toContain('class="ck-kbd"');
-    const group = renderToStaticMarkup(<Kbd keys={["Cmd", "K"]} />);
+    expect(renderToStaticMarkup(<Kbd>⌘K</Kbd>)).toContain('class="ck-kbd"');
+    const group = renderToStaticMarkup(<Kbd keys={["⌘", "K"]} />);
     expect(group).toContain("ck-kbd-group");
     expect(group.match(/<kbd/g)?.length).toBe(2);
-    expect(text(group)).toContain("Cmd");
+    expect(text(group)).toContain("⌘");
     expect(text(group)).toContain("K");
   });
 
