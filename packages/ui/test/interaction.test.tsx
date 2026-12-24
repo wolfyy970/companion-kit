@@ -145,10 +145,9 @@ describe("AppShell in the DOM", () => {
     first.close();
     const next = open({ connection: { state: "live", readOnly: true } });
     expect(next.named("Expand the sidebar")).toBeTruthy();
-    // The foot has no room for words then, so they are said beside the page.
-    expect(next.container.querySelector(".ck-shell__main")!.textContent).toContain("Read only");
+    // There is no room for words then, so they are on hover.
+    expect(next.all(".ck-rail__state")[0]!.title).toBe("Live, read only");
     act(() => next.named("Expand the sidebar").click());
-    expect(next.container.querySelector(".ck-shell__main")!.textContent).not.toContain("Read only");
     next.close();
   });
 
@@ -208,6 +207,12 @@ describe("AppShell in the DOM", () => {
     act(() => named("Fleet").click());
     expect(did).toEqual(["fleet"]);
     expect(all('[role="dialog"]')).toHaveLength(0);
+    // The top bar has the state, Refresh and Search as well, and Search in the drawer closes it.
+    for (const part of [".ck-rail__state", '[aria-label="Refresh"]', '[aria-label="Search"]']) expect(all(`.ck-topbar ${part}`)).toHaveLength(1);
+    act(() => named("Open navigation").click());
+    act(() => all(".ck-rail__search")[0]!.click());
+    expect(all(".ck-drawer")).toHaveLength(0);
+    expect(all('[role="option"]').length).toBeGreaterThan(0);
     close();
   });
 

@@ -123,6 +123,8 @@ const ASK_FOR_MS = 5000;
 const SLOW_AFTER_MS = 8000;
 /** A server may answer one route with 401 for ever: between two checks of a key there is at least this long. */
 const CHECK_AGAIN_MS = 30_000;
+/** An app that reads all the time shows that it does: this often at most, the windows hear when the server last answered. */
+const SAY_ANSWERED_MS = 20_000;
 const SEARCH_FOR_MS = 12_000;
 /** The pause after a search: short while there is nothing to choose from. */
 const SEARCH_AGAIN_MS = { empty: 3000, found: 8000 };
@@ -154,6 +156,7 @@ export function createConnection(o: ConnectionOptions) {
   /** How many typed keys were taken for an address. A refusal is only about the key as it was when this was read. */
   const typedAt = new Map<string, number>();
   const watching = new Set<(view: OpenView) => void>();
+  let toldAt = -Infinity;
   let closed = false;
 
   let turn = 0;
@@ -200,6 +203,7 @@ export function createConnection(o: ConnectionOptions) {
 
   function tell(): void {
     if (closed) return;
+    toldAt = time.now();
     const so = view();
     for (const watcher of watching) {
       try {
@@ -643,6 +647,7 @@ export function createConnection(o: ConnectionOptions) {
       }
       signal.throwIfAborted();
       last!.at = stamp();
+      if (Math.abs(time.now() - toldAt) >= SAY_ANSWERED_MS) tell();
       if (response.status === 401) void doubt(to);
       return new Response(response.body && until(signal, response.body), { status: response.status, statusText: response.statusText, headers: response.headers });
     },

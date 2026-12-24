@@ -68,15 +68,28 @@ describe("AppShell", () => {
     expect(words(shell())).not.toMatch(/Cmd\+[1-9,]/);
   });
 
-  it("names the server while it is live, and the state in words when it isn't", () => {
-    const foot = (connection: ShellConnection) => words(shell({ connection }));
-    expect(foot({ state: "live", serverLabel: "basil.lan" })).toContain("Connected to basil.lan");
-    expect(foot({ state: "live" })).toContain("Connected");
-    expect(foot({ state: "live", readOnly: true })).toContain("Read only");
-    expect(foot({ state: "reconnecting", serverLabel: "basil.lan", lastReadAt: ago(2) })).toMatch(/Reconnecting\s*basil.lan\s*Last read 2 min ago/);
-    expect(foot({ state: "offline" })).toContain("Offline");
-    expect(foot({ state: "unauthorized" })).toContain("Access key refused");
-    expect(foot({ state: "unknown" })).toContain("Connecting");
+  it("says under its name how it is with the server, and when it was read", () => {
+    const line = (connection: ShellConnection) => {
+      const html = renderToStaticMarkup(shell({ connection }));
+      return text(/class="ck-rail__status">(.*?)<button/.exec(html)![1]!);
+    };
+    expect(line({ state: "live", serverLabel: "basil", lastReadAt: ago(0) })).toBe("Live, read just now");
+    expect(line({ state: "live" })).toBe("Live");
+    expect(line({ state: "live", readOnly: true, lastReadAt: ago(0) })).toBe("Live, read only");
+    expect(line({ state: "reconnecting", lastReadAt: ago(2) })).toBe("Reconnecting, read 2 min ago");
+    expect(line({ state: "offline", lastReadAt: ago(8), readOnly: true })).toBe("Offline, read 8 min ago");
+    expect(line({ state: "offline" })).toBe("Offline");
+    expect(line({ state: "unauthorized", lastReadAt: ago(8) })).toBe("Access key refused");
+    expect(line({ state: "unknown" })).toBe("Connecting");
+  });
+
+  it("has the state, Refresh and Search at the top of the sidebar, in this order, and Settings once at its end", () => {
+    const html = renderToStaticMarkup(shell({ onRefresh: noop }));
+    const at = ["ck-rail__brand-name", "ck-rail__state", 'aria-label="Refresh"', "ck-rail__search", "Queue", ">Settings<", "ck-shell__main"].map((part) => html.indexOf(part));
+    expect(at.every((n) => n > 0)).toBe(true);
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
+    for (const part of ['aria-label="Refresh"', 'class="ck-rail__search"', ">Settings<"]) expect(html.split(part)).toHaveLength(2);
+    expect(html).not.toContain("ck-banner");
   });
 
   it("keeps the drag lane that Electrobun looks for, only in a Mac window", () => {
@@ -90,26 +103,19 @@ describe("AppShell", () => {
     for (const inspector of [undefined, null]) expect(renderToStaticMarkup(shell({ inspector }))).not.toContain("<aside");
   });
 
-  it("puts agents that ask to be let in above the page, under the app's name", () => {
-    const request = { id: "r", phrase: "amber-cedar-41", access: "read" as const, project: "shop", project_name: "Shop", holder: "Claude" };
-    expect(words(shell({ accessRequests: { requests: [request], onAnswer: noop } }))).toContain("Shop wants to look at Kit");
-  });
-
   describe("when the server can't be read", () => {
-    const request = { id: "r", phrase: "amber-cedar-41", access: "read" as const, project: "shop", project_name: "Shop", holder: "Claude" };
     const read: Partial<AppShellProps<string>> = {
       brand: { name: "Kit", mark: null, open: "Harbour Books" },
       settings: { waiting: { count: 2, todo: "approve" } },
-      accessRequests: { requests: [request], onAnswer: noop },
       inspector: { title: "nightly-backup", content: "Runs at 03:00", onClose: noop },
     };
-    const WHAT_WAS_READ = ["Page", "Harbour Books", "1 to answer", "2 to approve", "Shop wants", "nightly-backup", "Runs at 03:00"];
+    const WHAT_WAS_READ = ["Page", "Harbour Books", "1 to answer", "2 to approve", "nightly-backup", "Runs at 03:00"];
     const said = (state: ShellConnection["state"], more: Partial<AppShellProps<string>> = {}) => words(shell({ ...read, connection: { state, serverLabel: "basil.lan", lastReadAt: ago(8) }, ...more }));
 
-    it("offline keeps everything that was read, and says how old it is above the page and in the foot", () => {
+    it("offline keeps everything that was read, and says how old it is above the page and under its name", () => {
       const offline = said("offline");
       for (const part of WHAT_WAS_READ) expect(offline).toContain(part);
-      expect(offline.match(/Last read 8 min ago/g)).toHaveLength(2);
+      expect(offline.match(/read 8 min ago/gi)).toHaveLength(2);
     });
 
     it("a refused access key hides all of it, says why, and leaves the ways around the app", () => {
@@ -130,23 +136,18 @@ describe("AppShell", () => {
 });
 
 describe("ConnectionBanner", () => {
-  const offer = { serverLabel: "percy.lan", onSwitch: noop, onKeep: noop };
-
   it("says nothing while all is well, or while the app tries again by itself", () => {
     for (const state of ["live", "unknown", "reconnecting"] as const) expect(words(<ConnectionBanner state={state} serverLabel="basil.lan" lastReadAt={ago(1)} />)).toBe("");
-  });
-
-  it("offers another server, and says which one stays", () => {
-    const html = words(<ConnectionBanner state="live" serverLabel="basil.lan" offer={offer} />);
-    expect(html).toContain("Found another server, percy.lan.");
-    expect(html).toContain("Keep basil.lan");
   });
 
   it("says what is wrong, how old the page is, and what can be done", () => {
     const offline = words(<ConnectionBanner state="offline" serverLabel="basil.lan" lastReadAt={ago(8)} onReconnect={noop} />);
     expect(offline).toContain("Can't reach basil.lan. Last read 8 min ago.");
     expect(offline).toContain("Try again");
-    expect(words(<ConnectionBanner state="offline" />)).toContain("Nothing has been read yet.");
+    expect(offline).not.toContain("Choose another");
+    expect(words(<ConnectionBanner state="offline" onChangeServer={noop} />)).toBe("Can't reach the server. Nothing has been read yet.Choose another");
+    expect(words(<ConnectionBanner state="offline" serverLabel="basil" problem="basil has a problem." lastReadAt={ago(8)} />)).toBe("basil has a problem. Last read 8 min ago.");
+    expect(renderToStaticMarkup(<ConnectionBanner state="offline" onReconnect={noop} trying />)).toContain('aria-busy="true"');
     expect(words(<ConnectionBanner state="unauthorized" onOpenSettings={noop} />)).toContain("Access key refused");
   });
 });
@@ -156,8 +157,8 @@ describe("When", () => {
     const now = new Date(2026, 11, 24, 21, 30);
     const at = (d: Date) => renderToStaticMarkup(<When iso={d.toISOString()} now={now} />);
     expect(at(new Date(2026, 11, 24, 21, 28))).toContain(">2 min ago<");
-    expect(at(new Date(2026, 11, 24, 9, 1))).toContain(">09:01<");
-    expect(at(new Date(2026, 11, 24, 9, 1))).toContain('title="Dec 24, 2026, 09:01"');
+    expect(at(new Date(2026, 11, 24, 9, 1))).toContain(">9:01 AM<");
+    expect(at(new Date(2026, 11, 24, 9, 1))).toContain('title="Dec 24, 2026, 9:01 AM"');
     expect(renderToStaticMarkup(<When iso="last Tuesday" />)).toBe("last Tuesday");
   });
 });
@@ -187,7 +188,7 @@ describe("SettingsShell", () => {
 
   it("always has the server and light or dark, and lists the rest only when there is something in it", () => {
     expect(sections(<SettingsShell {...base} />)).toEqual(["Server & Connection", "Appearance"]);
-    expect(sections(<SettingsShell {...base} panes={{ desktop: <p />, keys: <p /> }} />)).toEqual(["Server & Connection", "Access & Keys", "Appearance", "Desktop & Alerts"]);
+    expect(sections(<SettingsShell {...base} panes={{ desktop: <p />, agents: <p /> }} />)).toEqual(["Server & Connection", "Agents", "Appearance", "Desktop & Alerts"]);
   });
 
   it("takes one section of the app's own", () => {
@@ -197,25 +198,25 @@ describe("SettingsShell", () => {
   });
 
   it("shows the same rows for the server and signing out, and then what the app adds", () => {
-    const html = words(<SettingsShell {...base} onChangeServer={noop} panes={{ server: <p>Machines</p> }} />);
-    for (const part of ["basil.lan", "Connected.", "Last read 3 min ago.", "Read only", "Change server", "kim@harbour.example", "Sign out", "Machines"]) expect(html).toContain(part);
+    const html = words(<SettingsShell {...base} connection={{ ...base.connection, onChangeServer: noop }} panes={{ server: <p>Machines</p> }} />);
+    for (const part of ["basil.lan", "Live.", "Last read 3 min ago.", "Read only", "Change server", "kim@harbour.example", "Sign out", "Machines"]) expect(html).toContain(part);
     expect(words(<SettingsShell {...base} account={null} />)).not.toContain("Sign out");
   });
 
   it("keeps the server, signing out, light or dark and this computer when the access key is refused, and nothing that was read", () => {
     const own = { label: "Sending", icon: UserIcon, pane: <p>Sender</p> };
-    const panes = { server: <p>Machines</p>, keys: <p>Keys</p>, agent: <p>Agent</p>, desktop: <p>Menu bar</p> };
+    const panes = { server: <p>Machines</p>, agents: <p>Agents</p>, desktop: <p>Menu bar</p> };
     const all = { ...base, ownSection: own, panes };
-    expect(sections(<SettingsShell {...all} connection={{ state: "offline" }} />)).toHaveLength(6);
-    const refused = { ...all, connection: { state: "unauthorized" } as ShellConnection };
+    expect(sections(<SettingsShell {...all} connection={{ state: "offline" }} />)).toHaveLength(5);
+    const refused = { ...all, connection: { state: "unauthorized", onChangeServer: noop } as ShellConnection };
     expect(sections(<SettingsShell {...refused} />)).toEqual(["Server & Connection", "Appearance", "Desktop & Alerts"]);
-    const html = words(<SettingsShell {...refused} onChangeServer={noop} />);
+    const html = words(<SettingsShell {...refused} />);
     for (const part of ["Access key refused.", "Change server", "Sign out"]) expect(html).toContain(part);
     expect(html).not.toContain("Machines");
   });
 
   it("opens the server's section where the one asked for isn't there", () => {
-    expect(words(<SettingsShell {...base} section="desktop" />)).toContain("Connected.");
+    expect(words(<SettingsShell {...base} section="desktop" />)).toContain("Live.");
   });
 });
 

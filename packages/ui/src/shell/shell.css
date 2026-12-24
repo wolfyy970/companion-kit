@@ -79,8 +79,8 @@
 /* ---------- the Mac window's top strip ----------
  * It lies over the sidebar and the page and is transparent, so both run up to the top edge.
  * Electrobun moves the window on a mousedown whose target is inside the class
- * `electrobun-webkit-app-region-drag`, so the lane has to take the pointer. The strip with
- * Search and Refresh lies above it and passes everything but its buttons through.
+ * `electrobun-webkit-app-region-drag`, so the lane has to take the pointer. The strip that
+ * collapses the sidebar lies above it and passes everything but its buttons through.
  */
 .ck-titlebar {
   position: absolute;
@@ -168,7 +168,7 @@
 .ck-rail__brand-name,
 .ck-rail__brand-open,
 .ck-rail__label,
-.ck-rail__connection-text > span {
+.ck-rail__state-words {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -183,6 +183,68 @@
 .ck-rail__brand-open {
   color: var(--color-muted);
   font-size: 11.5px;
+}
+
+/* The dot stands under the middle of the icons, and the words begin where the labels do. */
+.ck-rail__status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-height: 28px;
+  padding: 0 var(--space-sm) 0 20px;
+}
+
+.ck-rail__state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.ck-rail__state .ck-dot {
+  margin: 0 5px;
+}
+
+.ck-rail__state .ck-icon {
+  margin: 0 1px;
+}
+
+.ck-rail__state[data-state="reconnecting"] .ck-icon {
+  color: var(--color-status-warn);
+}
+
+.ck-rail__state:is([data-state="offline"], [data-state="unauthorized"]) .ck-icon {
+  color: var(--color-status-danger);
+}
+
+/* It looks like a field, and opens the one that is. */
+.ck-rail__search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  height: 32px;
+  margin: var(--space-xs) var(--space-sm) 0;
+  padding: 0 6px 0 11px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+  color: var(--color-muted);
+  font: 400 13px/1.3 var(--font-sans);
+  text-align: left;
+  cursor: text;
+}
+
+.ck-rail__search:hover {
+  border-color: var(--color-muted);
+}
+
+.ck-rail__search .ck-kbd {
+  background: var(--color-surface);
 }
 
 .ck-rail__places {
@@ -204,8 +266,7 @@
   position: relative;
 }
 
-.ck-rail__item,
-.ck-rail__connection {
+.ck-rail__item {
   position: relative;
   display: flex;
   align-items: center;
@@ -223,8 +284,7 @@
   cursor: pointer;
 }
 
-.ck-rail__item:hover,
-.ck-rail__connection:hover {
+.ck-rail__item:hover {
   background: var(--color-well);
   color: var(--color-ink);
 }
@@ -312,48 +372,12 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
   padding: var(--space-sm);
   border-top: 1px solid var(--color-hairline);
 }
 
-.ck-rail__connection {
-  padding-block: 6px;
-  font-size: 12px;
-}
-
-/* The dot stands under the middle of the icons. */
-.ck-rail__connection .ck-dot {
-  margin: 0 5px;
-}
-
-.ck-rail__connection:not([data-state="live"]) .ck-icon {
-  margin: 0 1px;
-  color: var(--color-status-warn);
-}
-
-.ck-rail__connection:is([data-state="offline"], [data-state="unauthorized"]) .ck-icon {
-  color: var(--color-status-danger);
-}
-
-.ck-rail__connection[data-state="unknown"] .ck-icon {
-  color: inherit;
-}
-
-.ck-rail__connection-text {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  font-weight: 400;
-}
-
-.ck-rail__connection-state {
-  color: var(--color-ink);
-  font-weight: 500;
-}
-
 /* ---------- sidebar, collapsed ---------- */
-.ck-rail[data-collapsed] :is(.ck-rail__brand-text, .ck-rail__label, .ck-rail__connection-text) {
+.ck-rail[data-collapsed] :is(.ck-rail__brand-text, .ck-rail__label, .ck-rail__state-words) {
   /* Out of sight and still read out. */
   position: absolute;
   width: 1px;
@@ -366,9 +390,34 @@
   justify-content: center;
 }
 
-.ck-rail[data-collapsed] :is(.ck-rail__item, .ck-rail__connection) {
+.ck-rail[data-collapsed] .ck-rail__item {
   justify-content: center;
   padding: 0;
+}
+
+.ck-rail[data-collapsed] .ck-rail__status {
+  flex-direction: column;
+  padding: 0;
+}
+
+.ck-rail[data-collapsed] .ck-rail__state {
+  height: 20px;
+}
+
+.ck-rail[data-collapsed] .ck-rail__search {
+  justify-content: center;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+  cursor: pointer;
+}
+
+.ck-rail[data-collapsed] .ck-rail__search:hover {
+  background: var(--color-well);
+}
+
+.ck-rail[data-collapsed] .ck-rail__search .ck-kbd {
+  display: none;
 }
 
 .ck-rail[data-collapsed] .ck-rail__waiting {
@@ -409,10 +458,6 @@
   padding: 0 var(--space-md);
 }
 
-.ck-topstrip__spacer {
-  flex: 1;
-}
-
 .ck-shell[data-desktop-chrome] .ck-topstrip {
   pointer-events: none;
 }
@@ -421,19 +466,6 @@
   pointer-events: auto;
   -webkit-app-region: no-drag;
   app-region: no-drag;
-}
-
-.ck-shell__status {
-  color: var(--color-muted);
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-
-.ck-shell__asks {
-  flex: none;
-  display: grid;
-  gap: var(--space-sm);
-  padding: var(--space-sm) var(--space-xl);
 }
 
 .ck-shell__body {
@@ -450,8 +482,8 @@
   overflow: auto;
 }
 
-/* Below a bar or a request the page starts as far down as it does below the empty strip. */
-.ck-shell:not([data-narrow]) .ck-shell__main:has(> [role="status"] > .ck-banner, > .ck-shell__asks) .ck-shell__content {
+/* Below a bar the page starts as far down as it does below the empty strip. */
+.ck-shell:not([data-narrow]) .ck-shell__main:has(> [role="status"] > .ck-banner) .ck-shell__content {
   padding-top: 40px;
 }
 
@@ -473,6 +505,15 @@
 .ck-topbar .ck-rail__brand-name {
   flex: 1;
   margin-left: var(--space-xs);
+}
+
+/* Only the sign: the words are in the drawer. */
+.ck-topbar .ck-rail__state-words {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 .ck-topbar .ck-iconbtn {
@@ -507,7 +548,7 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-.ck-drawer :is(.ck-rail__item, .ck-rail__connection) {
+.ck-drawer :is(.ck-rail__item, .ck-rail__search) {
   min-height: 44px;
   font-size: 14px;
 }
@@ -1540,10 +1581,6 @@
   font-size: 12.5px;
 }
 
-.ck-banner + .ck-banner {
-  border-top: 0;
-}
-
 .ck-banner__glyph {
   color: var(--color-status-danger);
 }
@@ -1704,7 +1741,7 @@
 /* The Mac's own buttons lie over whatever the window shows, so here too. */
 .ck-preview__buttons {
   position: absolute;
-  top: 19px;
+  top: 13px;
   left: 19px;
   z-index: 100;
   display: flex;

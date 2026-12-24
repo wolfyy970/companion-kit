@@ -68,7 +68,7 @@ export interface OpenView {
   said?: string;
   /** Asked by a way in. Its number is what an answer names. */
   question?: Question & { id: number };
-  /** When `server` last answered, ISO 8601. */
+  /** When `server` last answered, ISO 8601. While it is open this may be 20 seconds behind. */
   answeredAt?: string;
   /** Whose things are on the screen. They stay while it is away or another is chosen, and go when its key does. */
   open: { server: ServerView; turn: number } | null;

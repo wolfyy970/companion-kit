@@ -27,24 +27,36 @@ describe("PreviewHarness", () => {
   const show = (props: Parameters<typeof PreviewHarness>[0]) => text(renderToStaticMarkup(<PreviewHarness {...props} />));
 
   it("shows each scenario in the shell, with the state it stands for", () => {
-    for (const state of PREVIEW_SCENARIOS) expect(show({ scenario: state })).toContain("Invitations");
+    const inBrowser = (scenario: (typeof PREVIEW_SCENARIOS)[number]) => show({ scenario, viewport: "phone" });
+    for (const state of PREVIEW_SCENARIOS) if (state !== "choosing" && state !== "key") expect(inBrowser(state)).toContain("Invitations");
+    expect(inBrowser("auth")).toContain("Access key refused");
+    expect(inBrowser("loading")).toContain("Connecting");
     expect(show({ scenario: "offline" })).toContain("Offline");
-    expect(show({ scenario: "auth" })).toContain("Access key refused");
-    expect(show({ scenario: "loading" })).toContain("Connecting");
-    expect(show({ scenario: "readonly" })).toContain("Read only");
+    expect(show({ scenario: "readonly" })).toContain("Live, read only");
     expect(show({ scenario: "settings" })).toContain("Server & Connection");
     expect(show({ scenario: "conversation" })).toContain("Needs you");
-    expect(show({ scenario: "request" })).toContain("Harbour Books wants to look at Mail");
+  });
+
+  it("goes the way of a Mac app from the first launch on: a server, its key, the app, and the key taken back", () => {
+    const app = PREVIEW_APPS.watch;
+    expect(show({ app, scenario: "choosing" })).toContain("On your network");
+    expect(show({ app, scenario: "key" })).toContain("Make one in Watch on another device");
+    expect(show({ app, scenario: "populated" })).toContain("Live, read");
+    expect(show({ app, scenario: "offline" })).toContain("Can't reach basil. Last read");
+    expect(show({ app, scenario: "unread" })).toContain("Watch on basil.lan doesn't answer.");
+    expect(show({ app, scenario: "auth" })).toContain("The access key for basil no longer works. Paste a new one.");
+    // Whatever isn't open has nothing of the app around it.
+    for (const scenario of ["choosing", "key", "unread", "auth"] as const) expect(show({ app, scenario })).not.toContain("Machines");
   });
 
   it("shows what was last read when offline, that nothing was when nothing was, and neither with a refused key", () => {
     const app = PREVIEW_APPS.map;
     const READ = ["Harbour Books", "8 to look at", "Healthy"];
-    const offline = show({ app, scenario: "offline" });
+    const offline = show({ app, scenario: "offline", viewport: "phone" });
     for (const part of [...READ, "Last read"]) expect(offline).toContain(part);
-    const unread = show({ app, scenario: "unread" });
-    expect(unread).toContain("There is nothing to show until harbour.local answers for the first time.");
-    const refused = show({ app, scenario: "auth" });
+    const unread = show({ app, scenario: "unread", viewport: "phone" });
+    expect(unread).toContain("There is nothing to show until harbour answers for the first time.");
+    const refused = show({ app, scenario: "auth", viewport: "phone" });
     expect(refused).toContain("Hidden while the access key is refused");
     for (const part of READ) {
       expect(unread).not.toContain(part);

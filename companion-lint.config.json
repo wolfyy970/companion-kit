@@ -37,6 +37,7 @@
     "packages/ui/src/shell/index.ts",
     "packages/ui/src/shell/types.ts",
     "packages/ui/src/preview/PreviewHarness.tsx",
+    "packages/ui/test/first-screen.test.tsx",
     "packages/ui/test/interaction.test.tsx",
     "packages/ui/test/shell.test.tsx",
     "packages/ui/test/ssr.test.tsx",

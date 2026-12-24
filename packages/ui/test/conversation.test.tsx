@@ -47,8 +47,8 @@ describe("words (time)", () => {
 
   it("formats the clock and relative words", () => {
     const now = local(2026, 12, 22, 12, 5);
-    expect(clock(local(2026, 12, 22, 0, 3))).toBe("00:03");
-    expect(clock(local(2026, 12, 22, 13, 3))).toBe("13:03");
+    expect(clock(local(2026, 12, 22, 0, 3))).toBe("12:03 AM");
+    expect(clock(local(2026, 12, 22, 13, 3))).toBe("1:03 PM");
     expect(ago(now - 10 * 1000, now)).toBe("just now");
     expect(ago(now - 15 * 60000, now)).toBe("15 min ago");
     expect(ago(now - 5 * 3600000, now)).toBe("5 h ago");
@@ -60,13 +60,13 @@ describe("words (time)", () => {
 
   it("labels times, days and tooltips", () => {
     const now = local(2026, 12, 22, 12, 5);
-    expect(at(local(2026, 12, 22, 11, 34), now)).toBe("11:34");
-    expect(at(local(2026, 12, 21, 13, 3), now)).toBe("13:03 yesterday");
-    expect(at(local(2026, 12, 20, 19, 22), now)).toBe("19:22 Dec 20");
+    expect(at(local(2026, 12, 22, 11, 34), now)).toBe("11:34 AM");
+    expect(at(local(2026, 12, 21, 13, 3), now)).toBe("1:03 PM yesterday");
+    expect(at(local(2026, 12, 20, 19, 22), now)).toBe("7:22 PM Dec 20");
     expect(dayLabel(local(2026, 12, 22, 8, 0), now)).toBe("Today");
     expect(dayLabel(local(2026, 12, 21, 23, 59), now)).toBe("Yesterday");
     expect(dayDivider(local(2026, 12, 20, 8, 0), now)).toBe("Sun, Dec 20");
-    expect(fullStamp(local(2026, 12, 22, 11, 34))).toBe("Dec 22, 2026, 11:34");
+    expect(fullStamp(local(2026, 12, 22, 11, 34))).toBe("Dec 22, 2026, 11:34 AM");
     expect(localDay(local(2026, 12, 21, 23, 59)) + 1).toBe(localDay(local(2026, 12, 22, 0, 0)));
   });
 });

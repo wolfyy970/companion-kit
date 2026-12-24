@@ -1,5 +1,5 @@
 import { useContext, useState, type ReactNode } from "react";
-import { ComputerDesk01Icon, Key01Icon, Plug01Icon, ServerStack01Icon, Sun03Icon } from "@hugeicons/core-free-icons";
+import { ComputerDesk01Icon, Plug01Icon, ServerStack01Icon, Sun03Icon } from "@hugeicons/core-free-icons";
 import { NarrowContext } from "./narrow.js";
 import { STATE_WORDS, type ShellConnection } from "./types.js";
 import type { ColorSchemePreference } from "../tokens/color-scheme.js";
@@ -10,7 +10,7 @@ import { Button } from "../primitives/Button.js";
 import { When } from "../time.js";
 
 /** "own" is the one section an app may add. */
-export type SettingsSectionId = "server" | "own" | "keys" | "agent" | "appearance" | "desktop";
+export type SettingsSectionId = "server" | "own" | "agents" | "appearance" | "desktop";
 
 export interface SettingsShellProps {
   /** Which section is open. Controlled, or pass defaultSection for uncontrolled. */
@@ -19,8 +19,6 @@ export interface SettingsShellProps {
   defaultSection?: SettingsSectionId;
   /** The same object `AppShell` gets. */
   connection: ShellConnection;
-  /** Go and choose another server. Without it the app has only this one. */
-  onChangeServer?: () => void;
   /** Who is signed in, if there is a name for them, and how to stop. Null where there is nothing to sign out of. */
   account: { name?: string; onSignOut: () => void } | null;
   colorScheme: ColorSchemePreference;
@@ -38,8 +36,8 @@ const COLOR_OPTIONS: ReadonlyArray<{ value: ColorSchemePreference; label: string
 ];
 
 /** Where it is connected, and signing out: the same rows in every app. */
-function ServerRows({ connection, onChangeServer, account }: Pick<SettingsShellProps, "connection" | "onChangeServer" | "account">) {
-  const { state, serverLabel, address, lastReadAt, latencyMs, readOnly, unencrypted } = connection;
+function ServerRows({ connection, account }: Pick<SettingsShellProps, "connection" | "account">) {
+  const { state, serverLabel, address, lastReadAt, latencyMs, readOnly, unencrypted, onChangeServer } = connection;
   const [leaving, setLeaving] = useState(false);
   return (
     <>
@@ -95,7 +93,7 @@ function ServerRows({ connection, onChangeServer, account }: Pick<SettingsShellP
  * section of its own. When the access key is refused, only what is about this computer
  * stays of that.
  */
-export function SettingsShell({ section, onSectionChange, defaultSection = "server", connection, onChangeServer, account, colorScheme, onColorSchemeChange, panes: given = {}, ownSection: givenSection }: SettingsShellProps) {
+export function SettingsShell({ section, onSectionChange, defaultSection = "server", connection, account, colorScheme, onColorSchemeChange, panes: given = {}, ownSection: givenSection }: SettingsShellProps) {
   const [inner, setInner] = useState<SettingsSectionId>(defaultSection);
   const narrow = useContext(NarrowContext);
   const refused = connection.state === "unauthorized";
@@ -109,14 +107,13 @@ export function SettingsShell({ section, onSectionChange, defaultSection = "serv
       icon: ServerStack01Icon,
       pane: (
         <>
-          <ServerRows connection={connection} onChangeServer={onChangeServer} account={account} />
+          <ServerRows connection={connection} account={account} />
           {panes.server}
         </>
       ),
     },
     ...(ownSection ? [{ id: "own" as const, ...ownSection }] : []),
-    { id: "keys", label: "Access & Keys", icon: Key01Icon, pane: panes.keys },
-    { id: "agent", label: "Connect an AI Agent", icon: Plug01Icon, pane: panes.agent },
+    { id: "agents", label: "Agents", icon: Plug01Icon, pane: panes.agents },
     {
       id: "appearance",
       label: "Appearance",

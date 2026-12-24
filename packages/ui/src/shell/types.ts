@@ -55,30 +55,31 @@ export interface ShellBrand {
  * - `reconnecting`: the app tries again by itself. There is nothing for anybody to do.
  * - `offline`: it did not work. The app goes on trying, and goes on showing what it last read:
  *   the shell says how old that is, from `lastReadAt`.
- * - `unauthorized`: the server refused the access key. The shell hides what was read with it.
+ * - `unauthorized`: the server refused the access key, and the shell hides what was read with it. Only for an app in a
+ *   browser: in a Mac app `FirstScreen` puts the screen for a new key in place of the whole app.
  */
 export type ConnectionState = "live" | "reconnecting" | "offline" | "unauthorized" | "unknown";
 
-/** Another server that was found. It is offered, never switched to. */
-export interface ServerOffer {
-  serverLabel: string;
-  onSwitch: () => void;
-  onKeep: () => void;
-  /** The switch is under way. */
-  pending?: boolean;
-}
-
-/** Where the app reads from. The same object goes to `AppShell` and to `SettingsShell`. */
+/**
+ * Where the app reads from. The same object goes to `AppShell` and to `SettingsShell`. A Mac app gets it from
+ * `shellConnection`, and an app in a browser makes it from what came of its own requests.
+ */
 export interface ShellConnection {
   state: ConnectionState;
-  /** The server as a person knows it: "basil.lan". Without one it says "Connected". */
+  /** The server as a person knows it: "basil". It is on the bar when something is wrong, on hover, and in Settings. */
   serverLabel?: string;
   /** The app may look and change nothing. */
   readOnly?: boolean;
-  /** The last good read, ISO 8601. Absent, nothing has been read yet. */
+  /** The last good read, ISO 8601: "Live, read just now". Absent, nothing has been read yet. */
   lastReadAt?: string;
+  /** What is wrong while it is offline, in a sentence, if it is something else than that the server doesn't answer. */
+  problem?: string;
+  /** Try again now. */
   onReconnect?: () => void;
-  offer?: ServerOffer;
+  /** Somebody pressed that, and it is under way. */
+  trying?: boolean;
+  /** Go and choose another server. Without it the app has only this one. */
+  onChangeServer?: () => void;
   /** Shown in Settings only. */
   address?: string;
   /** Shown in Settings only. */
@@ -89,7 +90,7 @@ export interface ShellConnection {
 
 /** The words for each state, the same wherever it is shown. */
 export const STATE_WORDS: Record<ConnectionState, string> = {
-  live: "Connected",
+  live: "Live",
   reconnecting: "Reconnecting",
   offline: "Offline",
   unauthorized: "Access key refused",

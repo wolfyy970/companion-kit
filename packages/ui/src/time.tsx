@@ -29,20 +29,16 @@ function localParts(ms: number): Parts {
   return { y: d.getFullYear(), mo: d.getMonth(), d: d.getDate(), h: d.getHours(), mi: d.getMinutes() };
 }
 
-function pad2(n: number): string {
-  return n < 10 ? "0" + n : String(n);
-}
-
 /** Day number in the viewer's zone, so midnight is where they live. */
 export function localDay(ms: number): number {
   const p = localParts(ms);
   return Math.floor(Date.UTC(p.y, p.mo, p.d) / 86400000);
 }
 
-/** "09:41", "13:05". */
+/** "9:41 AM", "1:05 PM". */
 export function clock(ms: number): string {
-  const p = localParts(ms);
-  return `${pad2(p.h)}:${pad2(p.mi)}`;
+  const { h, mi } = localParts(ms);
+  return `${h % 12 || 12}:${String(mi).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 }
 
 function dayWord(ms: number, nowMs: number): "today" | "yesterday" | "other" {
@@ -90,8 +86,8 @@ export function ago(ms: number, nowMs: number): string {
 }
 
 /**
- * A time in something read from top to bottom, such as a conversation: the clock time today, "13:03 yesterday",
- * "19:22 Dec 21" (with the year when it is not this year).
+ * A time in something read from top to bottom, such as a conversation: the clock time today, "1:03 PM yesterday",
+ * "7:22 PM Dec 21" (with the year when it is not this year).
  */
 export function at(ms: number, nowMs: number): string {
   if (!Number.isFinite(ms)) return "";
@@ -105,7 +101,7 @@ export function at(ms: number, nowMs: number): string {
   return `${c} ${p.y === nowYear ? date : `${date}, ${p.y}`}`;
 }
 
-/** The full stamp for a tooltip: "Dec 22, 2026, 11:34". */
+/** The full stamp for a tooltip: "Dec 22, 2026, 11:34 AM". */
 export function fullStamp(ms: number): string {
   if (!Number.isFinite(ms)) return "";
   const p = localParts(ms);
@@ -115,7 +111,7 @@ export function fullStamp(ms: number): string {
 export interface WhenProps {
   /** ISO 8601. */
   iso: string;
-  /** "ago" (the default): "2 min ago". "at": "13:03 yesterday". */
+  /** "ago" (the default): "2 min ago". "at": "1:03 PM yesterday". */
   form?: "ago" | "at";
   /** The clock to go by. Without it the words keep up by themselves. */
   now?: Date;

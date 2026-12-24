@@ -11,7 +11,9 @@ Object.assign(g, { document: page.document, window: page, requestAnimationFrame:
 
 const { act, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { FirstScreen } = await import("../src/open/index.js");
+const { FirstScreen, shellConnection } = await import("../src/open/index.js");
+const { AppShell } = await import("../src/shell/index.js");
+const { Activity01Icon } = await import("@hugeicons/core-free-icons");
 
 const attic = { id: "http://attic.local:4400", name: "attic", address: "attic.local" };
 const basil = { id: "http://basil.lan:4400", name: "basil", address: "basil.lan" };
@@ -183,7 +185,7 @@ describe("choosing a server", () => {
 describe("the access key", () => {
   it("is asked for beside the server it is for, and sent with its name", async () => {
     const s = await show({ at: "key", server: attic, back: true });
-    expect(s.text()).toBe("NOpen Notesatticattic.localBackAccess keyConnectMake one in Notes on another device, under Settings, Access and keys.");
+    expect(s.text()).toBe("NOpen Notesatticattic.localBackAccess keyConnectMake one in Notes on another device, under Settings, Agents.");
     expect(document.activeElement).toBe(s.field("Access key"));
     expect(s.field("Access key").type).toBe("password");
     await s.type("Access key", "key-a");
@@ -217,15 +219,14 @@ describe("the access key", () => {
 
 describe("a server that is away", () => {
   it("is named, with when it last answered", async () => {
-    const at = new Date();
-    at.setHours(9, 41, 0, 0);
-    const s = await show({ at: "away", server: attic, problem: "no-answer", answeredAt: at.toISOString() });
-    expect(s.text()).toBe("NCan't reach atticNotes on attic.local last answered today at 9:41 AM. It opens by itself when it's back.Try againChoose another");
+    const answeredAt = new Date(Date.now() - 8 * 60_000).toISOString();
+    const s = await show({ at: "away", server: attic, problem: "no-answer", answeredAt });
+    expect(s.text()).toBe("NCan't reach atticNotes on attic.local doesn't answer. It opens by itself when it's back. It last answered 8 min ago.Try againChoose another");
     await s.press("Try again");
     await s.press("Choose another");
     expect(s.actions).toEqual([{ do: "again" }, { do: "choose" }]);
     await s.draw({ answeredAt: undefined as never });
-    expect(s.text()).toContain("Notes on attic.local doesn't answer.");
+    expect(s.text()).not.toContain("last answered");
   });
 });
 
@@ -241,8 +242,8 @@ describe("the app itself", () => {
     const s = await show({ at: "in", server: attic, open }, <Counter />);
     await s.press("Pressed 0");
     await s.draw({ at: "away", problem: "no-answer" });
-    expect(s.holder.textContent).toContain("Can't reach attic.");
-    s.button("Pressed 1");
+    // Nothing is said here: that is the shell's.
+    expect(s.holder.textContent).toBe("Pressed 1");
     await s.draw({ at: "choosing", back: true, server: null, problem: null });
     expect(s.holder.querySelector("[hidden]")!.textContent).toBe("Pressed 1");
     await s.press("Back");
@@ -260,6 +261,79 @@ describe("the app itself", () => {
     expect(s.text()).toContain("The access key for attic no longer works. Paste a new one.");
     await s.draw({ at: "in", problem: null, server: basil, open: { server: basil, turn: 5 } });
     s.button("Pressed 0");
+  });
+});
+
+describe("the shell of the app", () => {
+  const open = { server: attic, turn: 1 };
+  const view: OpenView = { ...base, at: "in", server: attic, open };
+  const say = (more: Partial<OpenView> = {}) => shellConnection({ app: "Notes", view: { ...view, ...more }, onAction: () => {} });
+
+  it("is told where the app is, and only what is wrong when something is", () => {
+    expect(say()).toMatchObject({ state: "live", serverLabel: "attic", address: "attic.local", unencrypted: true });
+    // One request that failed is looked into first.
+    expect(say({ trying: true, answeredAt: "2026-12-24T09:41:00.000Z" })).toMatchObject({ state: "live", lastReadAt: "2026-12-24T09:41:00.000Z" });
+    const away = say({ at: "away", problem: "no-answer", trying: true, answeredAt: "2026-12-24T09:41:00.000Z" });
+    expect(away).toMatchObject({ state: "offline", serverLabel: "attic", trying: true, lastReadAt: "2026-12-24T09:41:00.000Z" });
+    expect(away.problem).toBeUndefined();
+    expect(shellConnection({ app: "Notes", view: null, onAction: () => {} })).toEqual({ state: "unknown" });
+  });
+
+  it("says in the first screen's words what is wrong with a server that answers, a locked Keychain and a way in", () => {
+    expect(say({ at: "away", problem: "trouble" }).problem).toBe("attic has a problem.");
+    expect(say({ at: "away", problem: "keychain" }).problem).toBe("The Keychain didn't give the access key for attic. Unlock it, then try again.");
+    const here = { id: "mac", name: "This Mac", address: "This Mac" };
+    const way = say({ at: "away", problem: "way", said: "The data is in use.", server: here, open: { server: here, turn: 1 } });
+    expect(way).toMatchObject({ state: "offline", serverLabel: "This Mac", problem: "The data is in use.", unencrypted: false });
+    expect(way.address).toBeUndefined();
+  });
+
+  it("knows what others could read along", () => {
+    const at = (id: string) => say({ open: { server: { ...attic, id }, turn: 1 } }).unencrypted;
+    expect(["http://attic.local:4400", "https://attic.local", "http://localhost:4400", "http://127.0.0.1:4400"].map(at)).toEqual([true, false, false, false]);
+  });
+
+  it("is the one that says that the server is away, once, and leads on from there", async () => {
+    const did: string[] = [];
+    const actions: OpenAction[] = [];
+    const app = (more: Partial<OpenView> = {}) => (
+      <AppShell
+        brand={{ name: "Notes", mark: "N" }}
+        places={[{ id: "notes", label: "All notes", icon: Activity01Icon }]}
+        activeId="notes"
+        onSelect={(id) => did.push(id)}
+        connection={shellConnection({ app: "Notes", view: { ...view, ...more }, onAction: (a) => actions.push(a) })}
+      >
+        A note
+      </AppShell>
+    );
+    const away = { at: "away", problem: "no-answer", answeredAt: new Date(Date.now() - 8 * 60_000).toISOString() } as const;
+    const s = await show({ ...view, ...away }, app(away));
+    expect(s.holder.textContent!.match(/Can't reach attic/g)).toHaveLength(1);
+    expect(s.holder.textContent).toContain("Can't reach attic. Last read 8 min ago.");
+    expect(s.holder.textContent).toContain("A note");
+    await s.press("Try again");
+    await s.press("Choose another");
+    expect(actions).toEqual([{ do: "again" }, { do: "choose" }]);
+
+    // Its keys do nothing while it is out of sight.
+    const press = () => act(async () => void page.dispatchEvent(new page.KeyboardEvent("keydown", { key: "1", code: "Digit1", metaKey: true, bubbles: true })));
+    await press();
+    await s.draw({ at: "choosing", server: null, problem: null, back: true });
+    await press();
+    expect(did).toEqual(["notes"]);
+  });
+});
+
+describe("a page without the app in it", () => {
+  // As in an app whose screens come from its server: they are another page.
+  it("is there until the server is open, also when the app was open before", async () => {
+    const open = { server: attic, turn: 1 };
+    const s = await show({ at: "away", server: attic, problem: "no-answer", open });
+    expect(s.text()).toContain("Can't reach attic");
+    s.button("Try again");
+    await s.draw({ at: "in", problem: null });
+    expect(s.holder.textContent).toBe("");
   });
 });
 

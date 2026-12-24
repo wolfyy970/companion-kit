@@ -15,9 +15,11 @@ import {
   UserMultiple02Icon,
   WifiOff01Icon,
 } from "@hugeicons/core-free-icons";
-import type { AccessRequest } from "../access/AccessScreens.js";
+import { FirstScreen } from "../open/FirstScreen.js";
+import { shellConnection } from "../open/shell-connection.js";
+import type { OpenAction, OpenView, ServerView } from "../open/types.js";
 import { AppShell } from "../shell/AppShell.js";
-import type { ConnectionState, ShellBrand, ShellPlace } from "../shell/types.js";
+import type { ConnectionState, ShellBrand, ShellConnection, ShellPlace } from "../shell/types.js";
 import { SettingsShell, SettingsRow, type SettingsShellProps } from "../shell/SettingsShell.js";
 import type { CommandItem } from "../command/CommandPalette.js";
 import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
@@ -31,13 +33,16 @@ import { Button } from "../primitives/Button.js";
 import { Icon } from "../primitives/Icon.js";
 import type { ColorSchemePreference } from "../tokens/color-scheme.js";
 
-export const PREVIEW_SCENARIOS = ["populated", "readonly", "empty", "loading", "offline", "unread", "auth", "error", "request", "conversation", "settings"] as const;
+/** From the first launch on: "choosing" a server, the "key" for it, and then the app. */
+export const PREVIEW_SCENARIOS = ["choosing", "key", "populated", "readonly", "empty", "loading", "offline", "unread", "auth", "error", "conversation", "settings"] as const;
 export type PreviewScenario = (typeof PREVIEW_SCENARIOS)[number];
-export type PreviewViewport = "desktop" | "compact" | "phone";
+/** Three widths of a Mac window, and a phone's browser. */
+export type PreviewViewport = "desktop" | "compact" | "narrow" | "phone";
 
 export const PREVIEW_VIEWPORTS: ReadonlyArray<{ id: PreviewViewport; label: string; width: number }> = [
   { id: "desktop", label: "1360", width: 1360 },
   { id: "compact", label: "900", width: 900 },
+  { id: "narrow", label: "600", width: 600 },
   { id: "phone", label: "375", width: 375 },
 ];
 
@@ -45,8 +50,8 @@ export const PREVIEW_VIEWPORTS: ReadonlyArray<{ id: PreviewViewport; label: stri
 export interface PreviewApp {
   brand: ShellBrand;
   places: ReadonlyArray<ShellPlace>;
-  /** Absent, it says "Connected". */
-  serverLabel?: string;
+  /** Where its server is, "basil.lan". */
+  server?: string;
   ownSection?: SettingsShellProps["ownSection"];
 }
 
@@ -68,7 +73,7 @@ export const PREVIEW_APPS: Readonly<Record<"mail" | "map" | "queue" | "watch", P
   },
   map: {
     brand: { name: "Map", mark: <Icon icon={MapsIcon} size={14} />, open: "Harbour Books" },
-    serverLabel: "harbour.local",
+    server: "harbour.local",
     places: [
       { id: "map", label: "Map", icon: MapsIcon },
       { id: "schedules", label: "Schedules", icon: Clock01Icon },
@@ -77,7 +82,7 @@ export const PREVIEW_APPS: Readonly<Record<"mail" | "map" | "queue" | "watch", P
   },
   queue: {
     brand: { name: "Queue", mark: <Icon icon={Layers01Icon} size={14} /> },
-    serverLabel: "SynologyNAS2.local",
+    server: "SynologyNAS2.local",
     places: [
       { id: "queue", label: "Queue", icon: Layers01Icon },
       { id: "fleet", label: "Fleet", icon: Activity01Icon },
@@ -86,7 +91,7 @@ export const PREVIEW_APPS: Readonly<Record<"mail" | "map" | "queue" | "watch", P
   },
   watch: {
     brand: { name: "Watch", mark: <Icon icon={Activity01Icon} size={14} /> },
-    serverLabel: "basil.lan",
+    server: "basil.lan",
     places: [
       { id: "now", label: "Now", icon: Activity01Icon, waiting: { count: 1, todo: "look at", urgent: true } },
       { id: "machines", label: "Machines", icon: ServerStack01Icon },
@@ -108,6 +113,8 @@ export interface PreviewHarnessProps {
   onThemeChange?: (theme: ColorSchemePreference) => void;
   /** Hide the floating dev toolbar. */
   hideToolbar?: boolean;
+  /** How wide, and whether it is a Mac window. Defaults to the ?viewport= URL param, then "desktop". */
+  viewport?: PreviewViewport;
   /** Read ?state=, ?app=, ?theme= and ?viewport= on mount. Default true in a browser. */
   readUrl?: boolean;
   /**
@@ -119,10 +126,30 @@ export interface PreviewHarnessProps {
 
 const NOW = new Date("2026-12-22T17:05:00Z");
 
-/** An agent that asks to be let in. */
-const REQUEST: AccessRequest = { id: "request", phrase: "amber-cedar-41", access: "read", project: "harbour-books", project_name: "Harbour Books", holder: "Claude" };
+const viewOfServer = (host: string): ServerView => ({ id: `http://${host}:4400`, name: host.split(".")[0]!, address: host });
+/** Another one on the network, to choose from. */
+const OTHER = viewOfServer("percy.lan");
 
-/** Where a scenario isn't "live". "unread" is offline as well, with nothing read before. */
+/** What `createConnection` would say in a Mac app. `behind` is there while another server is chosen from inside the app. */
+function viewOf(scenario: PreviewScenario, server: ServerView, own: ServerView, readAt: string, behind: boolean): OpenView {
+  const view: OpenView = { at: "in", server, trying: false, problem: null, answeredAt: readAt, open: { server, turn: 1 }, back: false, found: [own, OTHER], search: "done", ways: [] };
+  switch (scenario) {
+    case "choosing":
+      return { ...view, at: "choosing", server: null, back: behind, open: behind ? view.open : null };
+    case "key":
+      return { ...view, at: "key", back: true, open: null };
+    case "auth":
+      return { ...view, at: "key", back: true, open: null, problem: "taken-back" };
+    case "offline":
+      return { ...view, at: "away", problem: "no-answer" };
+    case "unread":
+      return { ...view, at: "away", problem: "no-answer", open: null };
+    default:
+      return view;
+  }
+}
+
+/** Where a scenario isn't "live" in a browser. "unread" is offline as well, with nothing read before. */
 const CONNECTION: Partial<Record<PreviewScenario, ConnectionState>> = { offline: "offline", unread: "offline", auth: "unauthorized", loading: "unknown", error: "reconnecting" };
 
 function sampleTopics(): Topic[] {
@@ -198,20 +225,23 @@ function fromUrl<T extends string>(key: string, known: readonly T[]): T | null {
  * scenario and a quiet floating dev toolbar, so every app gets instant visual QA
  * without a live server.
  */
-export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", onThemeChange, hideToolbar = false, readUrl = true, overlayOnly = false }: PreviewHarnessProps) {
+export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", onThemeChange, hideToolbar = false, viewport: givenViewport, readUrl = true, overlayOnly = false }: PreviewHarnessProps) {
   // The first render reads nothing from the window, so that the server and the browser agree.
   const [innerScenario, setInnerScenario] = useState<PreviewScenario>("populated");
   const [example, setExample] = useState<ExampleId>("mail");
-  const [viewport, setViewport] = useState<PreviewViewport>("desktop");
+  const [innerViewport, setViewport] = useState<PreviewViewport>("desktop");
   const [innerTheme, setInnerTheme] = useState<ColorSchemePreference>(theme);
-  const [readAt, setReadAt] = useState(NOW.toISOString());
+  const [now, setNow] = useState(NOW);
   const [place, setPlace] = useState<string | null>(null);
+  /** The server that was pressed, if it wasn't the app's own. */
+  const [picked, setPicked] = useState<string | null>(null);
+  /** What was shown when somebody went to choose another server. */
+  const [behind, setBehind] = useState<PreviewScenario | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
 
   useEffect(() => {
-    // Always 8 minutes ago, so that it looks the same whenever it is opened.
-    setReadAt(new Date(Date.now() - 8 * 60_000).toISOString());
+    setNow(new Date());
     if (!readUrl) return;
     setInnerScenario((was) => fromUrl("state", PREVIEW_SCENARIOS) ?? was);
     setExample((was) => fromUrl("app", EXAMPLES) ?? was);
@@ -220,12 +250,17 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
   }, [readUrl]);
 
   const shown = app ?? PREVIEW_APPS[example];
-  const { serverLabel, ownSection } = shown;
+  const own = viewOfServer(shown.server ?? "basil.lan");
+  const server = [own, OTHER].find((s) => s.id === picked) ?? own;
+  const viewport = givenViewport ?? innerViewport;
+  const macWindow = viewport !== "phone";
   const active = scenario ?? innerScenario;
   // Before the first read an app knows neither what is open nor what waits.
   const nothingRead = active === "loading" || active === "unread";
   const brand = nothingRead ? { ...shown.brand, open: undefined } : shown.brand;
   const places = nothingRead ? shown.places.map((p) => ({ ...p, waiting: undefined })) : shown.places;
+  // While all is well it was read just now, and otherwise always 8 minutes ago, so that it looks the same whenever it is opened.
+  const readAt = new Date(now.getTime() - (CONNECTION[active] ? 8 * 60_000 : 0)).toISOString();
   const activeTheme = onThemeChange ? theme : innerTheme;
   const setTheme = onThemeChange ?? setInnerTheme;
   const activePlace = places.find((p) => p.id === place) ?? places[0];
@@ -251,17 +286,33 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
 
   const adapter = useMemo(sampleAdapter, []);
 
-  const state = CONNECTION[active] ?? "live";
-  const connection = {
-    state,
-    serverLabel,
-    readOnly: active === "readonly",
-    lastReadAt: nothingRead ? undefined : readAt,
-    onReconnect: () => setScenario("populated"),
-    address: serverLabel && `http://${serverLabel}:4400`,
-    latencyMs: state === "live" ? 12 : undefined,
-    unencrypted: Boolean(serverLabel),
+  const onAction = (action: OpenAction) => {
+    switch (action.do) {
+      case "choose":
+        setBehind(active);
+        return setScenario("choosing");
+      case "connect":
+        setPicked(action.server);
+        return setScenario("key");
+      case "address":
+        return setScenario("key");
+      case "back":
+        return setScenario((active === "choosing" && behind) || "choosing");
+      case "key":
+      case "again":
+        setBehind(null);
+        return setScenario("populated");
+      case "sign-out":
+        setBehind(null);
+        return setScenario("choosing");
+    }
   };
+  // The same three facts go to the first screen and to the shell, as in an app.
+  const opening = { app: brand.name, view: viewOf(active, server, own, readAt, behind !== null), onAction };
+  const state = CONNECTION[active] ?? "live";
+  const connection: ShellConnection = macWindow
+    ? { ...shellConnection(opening), readOnly: active === "readonly", latencyMs: active === "offline" ? undefined : 12 }
+    : { state, serverLabel: server.name, readOnly: active === "readonly", lastReadAt: nothingRead ? undefined : readAt, onReconnect: () => setScenario("populated") };
 
   const commands: CommandItem[] = [
     { id: "theme", group: "Appearance", label: activeTheme === "dark" ? "Light" : "Dark", onSelect: () => setTheme(activeTheme === "dark" ? "light" : "dark") },
@@ -278,7 +329,7 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
           </div>
         );
       case "unread":
-        return <EmptyState icon={WifiOff01Icon} title={`There is nothing to show until ${serverLabel ?? "the server"} answers for the first time.`} />;
+        return <EmptyState icon={WifiOff01Icon} title={`There is nothing to show until ${server.name} answers for the first time.`} />;
       case "error":
         return (
           <ErrorState
@@ -294,13 +345,12 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
         return (
           <SettingsShell
             connection={connection}
-            onChangeServer={serverLabel ? () => undefined : undefined}
-            account={{ name: "you@harbour.example", onSignOut: () => undefined }}
+            account={{ name: "you@harbour.example", onSignOut: () => onAction({ do: "sign-out" }) }}
             colorScheme={activeTheme}
             onColorSchemeChange={setTheme}
-            ownSection={ownSection}
+            ownSection={shown.ownSection}
             panes={{
-              keys: (
+              agents: (
                 <>
                   <OneTimeTokenReveal token="ck_ro_1a2b3c4d5e6f7g8h9i0j" label="Read-only key" />
                   <SettingsRow title="Read and write key" description="Used by the agent on this machine.">
@@ -308,7 +358,6 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
                   </SettingsRow>
                 </>
               ),
-              agent: <SettingsRow title="Streamable HTTP MCP" description="Point an MCP client at the server's address with a read-only key." />,
               desktop: (
                 <SettingsRow title="Menu bar" description="Keep the app running in the menu bar.">
                   <InlineConfirm actionId="preview-tray" label="Enable" confirmLabel="Confirm enable" onConfirm={() => undefined} />
@@ -317,7 +366,7 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
             }}
           />
         );
-      // Offline the page stays as it was. With "auth" the shell hides it, so it is handed over all the same.
+      // Offline the page stays as it was. With "auth" it is hidden for the app, so it is handed over all the same.
       default:
         return (
           <div style={{ padding: "8px 26px 24px", display: "grid", gap: 16, justifyItems: "start" }}>
@@ -340,41 +389,46 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
     }
   };
   const main = renderScenario?.(active) ?? page();
-  const macWindow = viewport !== "phone";
+  const shell = overlayOnly ? null : (
+    <AppShell
+      brand={brand}
+      places={places}
+      activeId={active === "settings" ? "settings" : (activePlace?.id ?? null)}
+      onSelect={(id) => {
+        if (id === "settings") return openSettings();
+        setPlace(id);
+        if (active === "settings") setScenario("populated");
+      }}
+      connection={connection}
+      commands={commands}
+      desktopChrome={macWindow}
+      onRefresh={() => setNow(new Date())}
+      inspector={
+        inspectorOpen
+          ? {
+              title: "Details",
+              subtitle: "What was picked",
+              content: <p style={{ margin: 0, color: "var(--color-muted)", fontSize: 13 }}>Everything there is to know about it.</p>,
+              onClose: () => setInspectorOpen(false),
+            }
+          : null
+      }
+    >
+      {main}
+    </AppShell>
+  );
 
   return (
     <div className="ck-preview" data-scenario={active} data-viewport={viewport}>
       <div className="ck-preview__frame" style={{ maxWidth: PREVIEW_VIEWPORTS.find((v) => v.id === viewport)!.width }}>
         {overlayOnly ? (
           main
+        ) : macWindow || active === "choosing" || active === "key" ? (
+          <FirstScreen {...opening} mark={brand.mark}>
+            {shell}
+          </FirstScreen>
         ) : (
-          <AppShell
-            brand={brand}
-            places={places}
-            activeId={active === "settings" ? "settings" : (activePlace?.id ?? null)}
-            onSelect={(id) => {
-              if (id === "settings") return openSettings();
-              setPlace(id);
-              if (active === "settings") setScenario("populated");
-            }}
-            connection={connection}
-            commands={commands}
-            accessRequests={active === "request" ? { requests: [REQUEST], onAnswer: () => setScenario("populated") } : undefined}
-            desktopChrome={macWindow}
-            onRefresh={() => setReadAt(new Date().toISOString())}
-            inspector={
-              inspectorOpen
-                ? {
-                    title: "Details",
-                    subtitle: "What was picked",
-                    content: <p style={{ margin: 0, color: "var(--color-muted)", fontSize: 13 }}>Everything there is to know about it.</p>,
-                    onClose: () => setInspectorOpen(false),
-                  }
-                : null
-            }
-          >
-            {main}
-          </AppShell>
+          shell
         )}
         {macWindow && !overlayOnly ? <MacButtons /> : null}
       </div>
@@ -419,7 +473,7 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
  * The window's three buttons, which macOS draws and no app does: whatever lies under them
  * can't be read or pressed. They stand where a real window of the kit has them. AppKit puts
  * the first at 9, 9 with 14px across, Electrobun 2.0.8 adds the kit's `trafficLightOffset`
- * of 10, 10 and puts one every 20px: from 19 to 73px across, and from 19 to 33px down.
+ * of 10, 4 and puts one every 20px: from 19 to 73px across, and from 13 to 27px down.
  */
 function MacButtons() {
   return (

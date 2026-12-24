@@ -7,16 +7,16 @@ import {
   Search01Icon,
   Settings01Icon,
   SidebarLeftIcon,
+  ViewIcon,
   WifiOff01Icon,
 } from "@hugeicons/core-free-icons";
 import { Inspector } from "./Inspector.js";
 import { NarrowContext, useNarrow } from "./narrow.js";
 import { STATE_WORDS, type ConnectionState, type ShellBrand, type ShellConnection, type ShellInspector, type ShellPlace, type WaitingForOwner } from "./types.js";
-import { AccessRequests, type AccessRequestsProps } from "../access/AccessScreens.js";
 import { CommandPalette, type CommandItem } from "../command/CommandPalette.js";
 import { detectPlatform, dispatchShortcut, formatShortcut, isEditableTarget } from "../command/shortcuts.js";
 import { Icon, type IconSvgElement } from "../primitives/Icon.js";
-import { Button, IconButton } from "../primitives/Button.js";
+import { IconButton } from "../primitives/Button.js";
 import { ConnectionBanner } from "../status/ConnectionBanner.js";
 import { EmptyState } from "../status/States.js";
 import { When } from "../time.js";
@@ -30,8 +30,6 @@ export interface AppShellProps<Id extends string> {
   connection: ShellConnection;
   /** Settings itself is always there. Only for an address of its own, or for something in it that waits. */
   settings?: { href?: string; waiting?: WaitingForOwner };
-  /** Agents that ask to be let in (contract/access.md). They are shown above the page. */
-  accessRequests?: Omit<AccessRequestsProps, "app">;
   /** What else can be found with Cmd+K. The places, Settings and Refresh are already in it. */
   commands?: ReadonlyArray<CommandItem>;
   searchPlaceholder?: string;
@@ -107,25 +105,26 @@ const STATE_ICON: Record<Exclude<ConnectionState, "live">, IconSvgElement> = {
   unknown: RefreshIcon,
 };
 
-/** Where the app is connected: a dot and a name while all is well, and the state in words when it isn't. */
-function Connection({ connection, onOpen }: { connection: ShellConnection; onOpen: () => void }) {
-  const { state, serverLabel, readOnly, lastReadAt } = connection;
+/**
+ * How it is with the server, in one line: "Live, read just now". A dot while all is well, and otherwise a glyph with a
+ * shape of its own. Where there is no room for the words they are read out, and shown on hover.
+ */
+function State({ connection: { state, serverLabel, readOnly, lastReadAt } }: { connection: ShellConnection }) {
   const live = state === "live";
+  const words = `${STATE_WORDS[state]}${live && readOnly ? ", read only" : ""}`;
+  const icon = live ? (readOnly ? ViewIcon : null) : STATE_ICON[state];
   return (
-    <button type="button" className="ck-rail__connection" data-state={state} onClick={onOpen} title={`${STATE_WORDS[state]}${serverLabel ? `: ${serverLabel}` : ""}`}>
-      {live ? <span className="ck-dot" data-tone="ok" aria-hidden="true" /> : <Icon icon={STATE_ICON[state]} size={14} />}
-      <span className="ck-rail__connection-text">
-        {live && serverLabel ? <span className="ck-visually-hidden">Connected to </span> : null}
-        <span className="ck-rail__connection-state">{live ? (serverLabel ?? STATE_WORDS.live) : STATE_WORDS[state]}</span>
-        {!live && serverLabel ? <span>{serverLabel}</span> : null}
-        {!live && lastReadAt ? (
-          <span>
-            Last read <When iso={lastReadAt} />
-          </span>
+    <span className="ck-rail__state" data-state={state} title={serverLabel ? `${words}: ${serverLabel}` : words}>
+      {icon ? <Icon icon={icon} size={14} /> : <span className="ck-dot" data-tone="ok" aria-hidden="true" />}
+      <span className="ck-rail__state-words">
+        {words}
+        {lastReadAt && state !== "unauthorized" && !(live && readOnly) ? (
+          <>
+            , read <When iso={lastReadAt} />
+          </>
         ) : null}
-        {readOnly ? <span>Read only</span> : null}
       </span>
-    </button>
+    </span>
   );
 }
 
@@ -140,7 +139,6 @@ function withoutWhatWasRead<Id extends string>(props: AppShellProps<Id>): AppShe
     brand: { ...brand, open: undefined },
     places: places.map((p) => ({ ...p, waiting: undefined })),
     settings: { ...settings, waiting: undefined },
-    accessRequests: undefined,
     commands: undefined,
     inspector: undefined,
     children:
@@ -160,9 +158,10 @@ function withoutWhatWasRead<Id extends string>(props: AppShellProps<Id>): AppShe
 let lastCollapsed = false;
 
 /**
- * The frame of every app: the sidebar, the strip with Search and Refresh, what is wrong if
- * something is, and the page. It is drawn from facts alone. Offline, all of it stays, with
- * its age. When the access key is refused, the shell itself hides what was read.
+ * The frame of every app: the sidebar with the state of the server, Refresh, Search and the
+ * places, what is wrong if something is, and the page. It is drawn from facts alone. Offline,
+ * all of it stays, with its age. In a browser the shell itself hides what was read once the
+ * access key is refused; in a Mac app there is no shell then, only `FirstScreen`.
  */
 export function AppShell<Id extends string>(props: AppShellProps<Id>) {
   return <Frame {...(props.connection.state === "unauthorized" ? withoutWhatWasRead(props) : props)} />;
@@ -175,7 +174,6 @@ function Frame<Id extends string>({
   onSelect,
   connection,
   settings,
-  accessRequests,
   commands,
   searchPlaceholder,
   onRefresh,
@@ -207,14 +205,22 @@ function Frame<Id extends string>({
     [onSelect],
   );
   const openSettings = useCallback(() => select("settings"), [select]);
+  const search = () => {
+    setDrawerOpen(false);
+    setSearching(true);
+  };
 
   const toggleRail = useCallback(() => {
     if (narrow) return setDrawerOpen((v) => !v);
     setRailCollapsed((v) => (lastCollapsed = !v));
   }, [narrow]);
 
+  // While another server is chosen, `FirstScreen` keeps the app out of sight. Its keys are not the person's then.
+  const outOfSight = () => Boolean(shellRef.current?.closest("[hidden]"));
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (outOfSight()) return;
       const handlers: Record<string, (() => void) | undefined> = {
         toggleRail,
         refresh: onRefresh,
@@ -233,7 +239,7 @@ function Frame<Id extends string>({
   const closeInspector = inspector?.onClose;
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || outOfSight()) return;
       if (drawer) setDrawerOpen(false);
       else closeInspector?.();
     };
@@ -277,6 +283,7 @@ function Frame<Id extends string>({
     ];
   }, [collapsed, commands, onRefresh, openSettings, places, select, toggleRail]);
 
+  const refresh = onRefresh ? <IconButton label="Refresh" icon={RefreshIcon} size="sm" onClick={onRefresh} /> : null;
   const rail = (
     <nav id="ck-rail" className="ck-rail" data-collapsed={collapsed || undefined} aria-label="Main">
       <div className="ck-rail__brand">
@@ -289,6 +296,15 @@ function Frame<Id extends string>({
         </span>
         {narrow ? <IconButton label="Close navigation" icon={Cancel01Icon} size="sm" onClick={() => setDrawerOpen(false)} /> : null}
       </div>
+      <div className="ck-rail__status">
+        <State connection={connection} />
+        {refresh}
+      </div>
+      <button type="button" className="ck-rail__search" title={collapsed ? "Search" : undefined} onClick={search}>
+        <Icon icon={Search01Icon} />
+        <span className="ck-rail__label">Search</span>
+        <kbd className="ck-kbd">{formatShortcut("Meta+K", platform)}</kbd>
+      </button>
       <ul className="ck-rail__places">
         {places.map((p) => (
           <li key={p.id}>
@@ -297,16 +313,10 @@ function Frame<Id extends string>({
         ))}
       </ul>
       <div className="ck-rail__foot">
-        <Connection connection={connection} onOpen={openSettings} />
         <Row place={{ id: "settings", label: "Settings", icon: Settings01Icon, ...settings }} active={activeId === "settings"} collapsed={collapsed} onSelect={openSettings} />
       </div>
     </nav>
   );
-
-  // Without the foot's words on the screen they are said up here, unless the banner says them.
-  const quiet = connection.state === "reconnecting" || connection.state === "unknown";
-  const notice = quiet ? STATE_WORDS[connection.state] : connection.readOnly ? "Read only" : null;
-  const status = notice && (narrow || collapsed) ? <span className="ck-shell__status">{notice}</span> : null;
 
   return (
     <div
@@ -337,27 +347,16 @@ function Frame<Id extends string>({
               {brand.mark}
             </span>
             <span className="ck-rail__brand-name">{brand.name}</span>
-            {status}
-            <IconButton label="Search" icon={Search01Icon} onClick={() => setSearching(true)} />
-            {onRefresh ? <IconButton label="Refresh" icon={RefreshIcon} onClick={onRefresh} /> : null}
+            <State connection={connection} />
+            {refresh}
+            <IconButton label="Search" icon={Search01Icon} size="sm" onClick={search} />
           </header>
         ) : (
           <div className="ck-topstrip">
             <IconButton label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"} icon={SidebarLeftIcon} size="sm" aria-expanded={!collapsed} aria-controls="ck-rail" onClick={toggleRail} />
-            {status}
-            <span className="ck-topstrip__spacer" />
-            <Button variant="quiet" size="sm" icon={Search01Icon} onClick={() => setSearching(true)}>
-              Search <kbd className="ck-kbd">{formatShortcut("Meta+K", platform)}</kbd>
-            </Button>
-            {onRefresh ? <IconButton label="Refresh" icon={RefreshIcon} size="sm" onClick={onRefresh} /> : null}
           </div>
         )}
         <ConnectionBanner {...connection} onOpenSettings={activeId === "settings" ? undefined : openSettings} />
-        {accessRequests && accessRequests.requests.length > 0 ? (
-          <div className="ck-shell__asks">
-            <AccessRequests app={brand.name} {...accessRequests} />
-          </div>
-        ) : null}
         <div className="ck-shell__body">
           <main className="ck-shell__content">
             <NarrowContext.Provider value={narrow}>{children}</NarrowContext.Provider>

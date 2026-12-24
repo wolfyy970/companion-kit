@@ -28,7 +28,7 @@ export interface CompanionDesktopConfig {
   legacyKeychainServices?: string[];
   /** Default window size. */
   defaultWindowSize?: { width: number; height: number };
-  /** Where the Mac's three buttons lie. Leave it out: the default { x: 10, y: 4 } puts them level with the shell's Search. */
+  /** Where the Mac's three buttons lie. Leave it out: the default { x: 10, y: 4 } puts them in the middle of the shell's lane. */
   trafficLightOffset?: { x: number; y: number };
   /** Profile A (typed RPC) or Profile B (loopback HTTP proxy). */
   profile: "rpc" | "proxy";

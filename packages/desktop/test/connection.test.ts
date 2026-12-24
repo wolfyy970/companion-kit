@@ -155,6 +155,17 @@ test("a request that gets no answer has the server looked at, and what was shown
   expect(t.see()).toMatchObject({ at: "in", open });
 });
 
+test("the windows hear when the server last answered, and not at every request", async () => {
+  const t = await openedOnA();
+  const heard: Array<string | undefined> = [];
+  t.connection.watch((v) => heard.push(v.answeredAt));
+  for (let i = 0; i < 10; i++) {
+    await t.time.pass(5000);
+    await t.connection.fetch("/v1/notes");
+  }
+  expect(heard).toEqual(["2026-12-24T09:41:00.000Z", "2026-12-24T09:41:20.000Z", "2026-12-24T09:41:40.000Z"]);
+});
+
 test("one request that fails doesn't close a server that answers", async () => {
   const t = await openedOnA();
   const good = server(["key-a"]);

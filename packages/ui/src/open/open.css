@@ -239,50 +239,6 @@
   overflow-wrap: anywhere;
 }
 
-/* The app, and the strip over it while its server is away. */
-.ck-first__frame:not([hidden]) {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
-}
-
-.ck-first__app {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-/* It takes the place of the title bar, so its words start beside the window's own buttons. */
-.ck-first__strip {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-sm);
-  min-height: var(--titlebar-height);
-  padding: var(--space-xs) var(--space-md) var(--space-xs) 84px;
-  background: var(--color-well);
-  border-bottom: 1px solid var(--color-hairline);
-  color: var(--color-muted);
-  font-size: 13px;
-  -webkit-app-region: drag;
-  app-region: drag;
-}
-
-.ck-first__strip button {
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-
-.ck-first__strip-text {
-  flex: 1 1 200px;
-}
-
-.ck-first__strip strong {
-  color: var(--color-ink);
-  font-weight: 600;
-}
-
 @media (max-width: 480px) {
   .ck-first {
     padding: 56px 0 0;

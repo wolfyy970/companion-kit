@@ -5,34 +5,43 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
+import { When } from "../time.js";
 import type { FoundServer, OpenAction, OpenView, WayView } from "./types.js";
-import { awayWords, problemWords, unusedWords, whenWords } from "./words.js";
+import { awayWords, problemWords, unusedWords } from "./words.js";
 
-export interface FirstScreenProps {
+/** What an app gives to the first screen and to `shellConnection` alike. */
+export interface Opening {
   /** What people call the app. */
   app: string;
-  mark: ReactNode;
   /** The state as it was last heard. Null until then. */
   view: OpenView | null;
   onAction: (action: OpenAction) => void;
+}
+
+export interface FirstScreenProps extends Opening {
+  mark: ReactNode;
   /** Where a person gets an access key, when it isn't in the app on another device. */
   keyHint?: string;
-  /** The app itself, as high as it is given room for. It is there while its server is open, never after its key was refused. */
+  /**
+   * The app itself, in its `AppShell`. It stays while its server is away, and the shell says so. It is out of sight
+   * while another is chosen, and gone once its key was refused. Without it, as in a page that only opens an app whose
+   * screens come from its server, this screen is there until the server is open.
+   */
   children?: ReactNode;
 }
 
 export function FirstScreen({ app, mark, view, onAction, keyHint, children }: FirstScreenProps) {
-  const covered = view !== null && view.at !== "in" && !(view.at === "away" && view.open);
+  const open = children === undefined ? null : view?.open;
+  const shown = open && (view?.at === "in" || view?.at === "away");
   return (
     <>
-      {view?.open && children !== undefined ? (
+      {open ? (
         // A server that is opened anew gets a new app: nothing of the one before is left in it.
-        <div key={view.open.turn} className="ck-first__frame" hidden={covered}>
-          {view.at === "away" ? <AwayStrip app={app} view={view} onAction={onAction} /> : null}
-          <div className="ck-first__app">{children}</div>
+        <div key={open.turn} hidden={!shown}>
+          {children}
         </div>
       ) : null}
-      {covered || !view ? <Screen app={app} mark={mark} view={view} onAction={onAction} keyHint={keyHint} /> : null}
+      {!shown && view?.at !== "in" ? <Screen app={app} mark={mark} view={view} onAction={onAction} keyHint={keyHint} /> : null}
     </>
   );
 }
@@ -53,27 +62,8 @@ function useFocusBack(trying: boolean) {
 
 type Part = { app: string; view: OpenView; onAction: (action: OpenAction) => void };
 
-/** What was last known stays on the screen, with its age, while its server is away. */
-function AwayStrip({ app, view, onAction }: Part) {
-  const { title } = awayWords(view, app, Date.now());
-  const when = whenWords(view.answeredAt, Date.now());
-  return (
-    <div className="ck-first__strip electrobun-webkit-app-region-drag" role="status">
-      <span className="ck-first__strip-text">
-        <strong>{title}.</strong> {view.problem === "way" ? view.said : when ? `This is from ${when}.` : null}
-      </span>
-      <Button size="sm" pending={view.trying} onClick={() => onAction({ do: "again" })}>
-        Try again
-      </Button>
-      <Button size="sm" variant="quiet" onClick={() => onAction({ do: "choose" })}>
-        Choose another
-      </Button>
-    </div>
-  );
-}
-
 function Screen({ app, mark, view, onAction, keyHint }: { app: string; mark: ReactNode; view: OpenView | null; onAction: Part["onAction"]; keyHint: string | undefined }) {
-  const title = !view ? `Open ${app}` : view.at === "away" ? awayWords(view, app, Date.now()).title : (view.question?.title ?? `Open ${app}`);
+  const title = !view ? `Open ${app}` : view.at === "away" ? awayWords(view, app).title : (view.question?.title ?? `Open ${app}`);
   const heading = useRef<HTMLHeadingElement>(null);
   const place = `${view?.at} ${view?.at === "key" ? view.server?.id : ""}`;
   const before = useRef(place);
@@ -142,7 +132,15 @@ function Away({ app, view, onAction }: Part) {
   const again = useFocusBack(view.trying);
   return (
     <section>
-      <p className="ck-first__text">{awayWords(view, app, Date.now()).text}</p>
+      <p className="ck-first__text">
+        {awayWords(view, app).text}
+        {view.problem === "no-answer" && view.answeredAt ? (
+          <>
+            {" "}
+            It last answered <When iso={view.answeredAt} />.
+          </>
+        ) : null}
+      </p>
       <div className="ck-first__buttons">
         <Button ref={again} variant="primary" pending={view.trying} onClick={() => onAction({ do: "again" })}>
           Try again
@@ -390,7 +388,7 @@ function AskKey({ app, view, onAction, hint }: Part & { hint: string | undefined
         </div>
         {words ? <Problem id="ck-first-key-problem">{words}</Problem> : null}
         <p className="ck-first__hint" id="ck-first-key-hint">
-          {hint ?? `Make one in ${app} on another device, under Settings, Access and keys.`}
+          {hint ?? `Make one in ${app} on another device, under Settings, Agents.`}
         </p>
       </form>
     </section>

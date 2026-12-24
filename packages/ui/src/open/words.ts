@@ -1,4 +1,3 @@
-import { clock, dayLabel, parseWhen } from "../conversation/words.js";
 import type { OpenView, Problem, ServerView } from "./types.js";
 
 /** Every word of the first screen, the same in every app. */
@@ -39,16 +38,8 @@ export function unusedWords(problem: Problem, app: string): string {
   return `${until} It can't be used as it is. Check it, then connect.`;
 }
 
-/** "today at 9:41 AM", "yesterday at 7:22 PM", "on Mon, Dec 21 at 7:22 PM". Empty without a time. */
-export function whenWords(iso: string | undefined, now: number): string {
-  const ms = parseWhen(iso ?? "");
-  if (!Number.isFinite(ms)) return "";
-  const day = dayLabel(ms, now);
-  return `${/day$/.test(day) ? day.toLowerCase() : `on ${day}`} at ${clock(ms)}`;
-}
-
 /** What is said in place of an app whose server doesn't open. */
-export function awayWords(view: OpenView, app: string, now: number): { title: string; text: string } {
+export function awayWords(view: OpenView, app: string): { title: string; text: string } {
   const name = view.server?.name ?? app;
   const place = `${app} on ${view.server?.address ?? "your network"}`;
   switch (view.problem) {
@@ -60,9 +51,7 @@ export function awayWords(view: OpenView, app: string, now: number): { title: st
       return { title: `${name} has a problem`, text: `${place} answers that something is wrong. It opens by itself when it works again.` };
     case "not-it":
       return { title: `Can't reach ${name}`, text: `Something else answers at ${view.server?.address}. ${app} opens by itself when it's back.` };
-    default: {
-      const when = whenWords(view.answeredAt, now);
-      return { title: `Can't reach ${name}`, text: `${place} ${when ? `last answered ${when}` : "doesn't answer"}. It opens by itself when it's back.` };
-    }
+    default:
+      return { title: `Can't reach ${name}`, text: `${place} doesn't answer. It opens by itself when it's back.` };
   }
 }
