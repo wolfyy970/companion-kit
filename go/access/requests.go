@@ -46,6 +46,7 @@ type Request struct {
 	Project     string    `json:"project,omitempty"`
 	ProjectName string    `json:"project_name,omitempty"`
 	NewProject  bool      `json:"new_project,omitempty"` // allowing it adds the project
+	SameName    bool      `json:"same_name,omitempty"`   // another project has the name too, so the owner needs the id
 	Holder      string    `json:"holder"`
 	AskedAt     time.Time `json:"asked_at"`
 	ExpiresAt   time.Time `json:"expires_at"`
@@ -127,12 +128,15 @@ func (s *Store) Ask(a Ask) (secret string, r Request, err error) {
 		if a.From.Asker != "" && asked >= maxAsks {
 			return ErrTooMany
 		}
-		isNew := false
+		isNew, sameName := false, false
 		if a.Access != Owner {
 			p, err := FindProject(tx, a.Project)
 			switch {
 			case err == nil:
 				a.Name = p.Name // what the owner called it, not what the asker says
+				if _, sameName, err = lookalike(tx, p.ID, p.Name); err != nil {
+					return err
+				}
 			case !errors.Is(err, ErrNotFound):
 				return err
 			default:
@@ -147,7 +151,7 @@ func (s *Store) Ask(a Ask) (secret string, r Request, err error) {
 			phrase = newPhrase()
 		}
 		r = Request{ID: "req_" + random(12), Phrase: phrase, Access: a.Access, Project: a.Project, ProjectName: a.Name,
-			NewProject: isNew, Holder: a.Holder, AskedAt: now, ExpiresAt: now.Add(requestLife)}
+			NewProject: isNew, SameName: sameName, Holder: a.Holder, AskedAt: now, ExpiresAt: now.Add(requestLife)}
 		if full = len(waiting) >= maxWaiting; full {
 			if err := makeRoom(tx, a.From, now); err != nil {
 				return err
@@ -221,8 +225,17 @@ func taken(waiting []Request, phrase string) bool {
 // Waiting lists the requests the owner has not answered.
 func (s *Store) Waiting() (out []Request, err error) {
 	err = s.tx(func(tx *sql.Tx) error {
-		out, err = s.waiting(tx, s.cfg.Now())
-		return err
+		if out, err = s.waiting(tx, s.cfg.Now()); err != nil {
+			return err
+		}
+		for i, r := range out {
+			if r.Project != "" && !r.NewProject {
+				if _, out[i].SameName, err = lookalike(tx, r.Project, r.ProjectName); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 	return out, err
 }

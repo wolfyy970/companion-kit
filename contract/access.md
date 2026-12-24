@@ -73,6 +73,7 @@ What the owner sees comes from these two lists, so every field counts. Leave out
 | `project` | The project's id. Empty for an owner |
 | `project_name` | Its name: the owner's for a project that is there, whatever the asker says |
 | `new_project` | `true` when allowing it adds the project |
+| `same_name` | `true` when another project that is there has this name, or one a person could take for it. The owner is then shown the id beside the name. Only projects from before this can |
 | `holder` | Who says they are asking |
 | `asked_at`, `expires_at` | |
 

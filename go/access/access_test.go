@@ -243,6 +243,28 @@ func TestARequestIsOnlyForTheProjectTheOwnerSaw(t *testing.T) {
 	}
 }
 
+// Projects from before may have one name between them, and only then does the
+// owner need more than the name.
+func TestTheOwnerIsToldWhenANameIsNotEnough(t *testing.T) {
+	w := open(t, nil)
+	for id, name := range map[string]string{"shop": "Shop", "shop-2": "SHOP", "mail": "Mail"} {
+		w.must(w.Adopt(Project{ID: id, Name: name}))
+	}
+	for id, want := range map[string]bool{"shop": true, "shop-2": true, "mail": false, "new": false} {
+		_, r := w.ask(Ask{Project: id, Access: Read, Holder: "x"})
+		waiting, err := w.Waiting()
+		w.must(err)
+		for _, r := range []Request{r, w.asked[len(w.asked)-1], waiting[len(waiting)-1]} {
+			text, err := json.Marshal(r)
+			w.must(err)
+			if r.Project != id || strings.Contains(string(text), `"same_name":true`) != want {
+				t.Errorf("%s: %s", id, text)
+			}
+		}
+		w.now = w.now.Add(time.Second)
+	}
+}
+
 func TestOneAddressCantTakeEveryPlace(t *testing.T) {
 	c := newCrowd(t, nil)
 	_, err := c.AddProject("shop", "Shop") // allowing the first of several for a new one ends the others

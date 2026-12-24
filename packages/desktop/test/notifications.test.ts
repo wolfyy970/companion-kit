@@ -103,9 +103,10 @@ test("BoundedDedupeRing evicts the oldest key past its capacity", () => {
 });
 
 test("a request for access says who wants what, and never the phrase", () => {
-  const say = (access: string) =>
-    accessRequestNotification("Notes", { id: "req_1", access, project: "shop", project_name: "Shop", holder: "Mira's Mac", phrase: "amber-cedar-41" } as never);
+  const say = (access: string, more = {}) =>
+    accessRequestNotification("Notes", { ...more, id: "req_1", access, project: "shop", project_name: "Shop", holder: "Mira's Mac", phrase: "amber-cedar-41" } as never);
   expect(say("write")).toEqual({ id: "req_1", title: "Shop wants to set up Notes", body: "Open Notes to allow or refuse it." });
   expect(say("read").title).toBe("Shop wants to look at Notes");
+  expect(say("read", { same_name: true }).title).toBe("Shop (shop) wants to look at Notes");
   expect(say("owner").title).toBe("Mira's Mac wants to sign in to Notes");
 });

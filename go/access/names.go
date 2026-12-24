@@ -65,17 +65,26 @@ func alike(a, b string) bool {
 	return x[0] == y[0] || x[1] == y[1] || x[2] == y[2]
 }
 
-// nameFree refuses a second project under a name that is taken, or that a
-// person could take for it. The owner goes by the name when they tap Allow.
-func nameFree(q rowsQuerier, id, name string) error {
+// lookalike finds another project whose name a person could take for this one.
+func lookalike(q rowsQuerier, id, name string) (Project, bool, error) {
 	projects, err := listProjects(q)
 	if err != nil {
-		return err
+		return Project{}, false, err
 	}
 	for _, p := range projects {
 		if p.ID != id && alike(p.Name, name) {
-			return refuse("there is already a project called %s, with the id %s. Use that id if it is yours, or another name", p.Name, p.ID)
+			return p, true, nil
 		}
 	}
-	return nil
+	return Project{}, false, nil
+}
+
+// nameFree refuses a second project under a name that is taken, or that a
+// person could take for it. The owner goes by the name when they tap Allow.
+func nameFree(q rowsQuerier, id, name string) error {
+	p, found, err := lookalike(q, id, name)
+	if err == nil && found {
+		return refuse("there is already a project called %s, with the id %s. Use that id if it is yours, or another name", p.Name, p.ID)
+	}
+	return err
 }
