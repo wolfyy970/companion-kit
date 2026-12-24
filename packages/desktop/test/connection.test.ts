@@ -854,6 +854,24 @@ test("a server that is away at the first launch still has its key from before", 
   expect(t.see().at).toBe("in");
 });
 
+test("what was before is asked for until something has worked, also after quitting while its server is away", async () => {
+  let key: string | null = null;
+  const before = async () => ({ last: { server: { id: A, name: "" } }, key });
+  const t = setUp({ last: undefined, before });
+  await t.connection.start();
+  expect(t.see().at).toBe("away");
+  await t.connection.close();
+  expect(t.store.last).toBeUndefined();
+  // The app couldn't read its old key the first time.
+  key = "key-a";
+  t.net.at.set(A, server(["key-a"]));
+  const next = createConnection({ ...t.options, before });
+  await next.start();
+  expect(next.view().at).toBe("in");
+  await next.close();
+  expect(t.store.last).toMatchObject({ server: { id: A } });
+});
+
 test("a key from before that the Keychain won't take is used, and tried again at the next launch", async () => {
   const before = async () => ({ last: { server: { id: A, name: "" } }, key: "key-a" });
   const t = setUp({ last: undefined, before });

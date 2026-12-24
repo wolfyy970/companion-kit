@@ -642,7 +642,7 @@ export function createConnection(o: ConnectionOptions) {
       closed = true;
       begin({});
       offSearch();
-      if (last) remember();
+      if (opened) remember(); // With the time it last answered. What was only taken over hasn't worked yet.
       forget();
       watching.clear();
       await Promise.all(ways.map((way) => way.close?.()));

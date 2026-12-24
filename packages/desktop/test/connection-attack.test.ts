@@ -119,12 +119,12 @@ for (let seed = 1; seed <= attacks; seed++) {
         if (roll() < 0.1) return false;
         must(typedFor(value) === id, `${value} is kept for ${id}`);
         must(value !== key(id, "old") || !kept.has(id) || kept.get(id) === value, `the key from before is put over another for ${id}`);
-        signedOut.delete(id);
         return memory.keys.set(id, value);
       },
       delete: async (id) => {
         await slowly();
         must(!kept.has(id) || signedOut.has(id) || refused.has(`${id} ${kept.get(id)}`), `the key for ${id} is gone, and no check refused it`);
+        signedOut.delete(id);
         return memory.keys.delete(id);
       },
     };
@@ -158,7 +158,16 @@ for (let seed = 1; seed <= attacks; seed++) {
     const make = () =>
       createConnection({
         defaultPort: 4400,
-        store: { load: store.load, save: (last) => (last && saved.push(structuredClone(last)), store.save(last)) },
+        store: {
+          load: store.load,
+          save: (last) => {
+            if (last) {
+              saved.push(structuredClone(last));
+              must(worked.has(last.server!.id), `${last.server!.id} is saved, and never worked`);
+            }
+            store.save(last);
+          },
+        },
         keys,
         check,
         time,
@@ -299,7 +308,6 @@ for (let seed = 1; seed <= attacks; seed++) {
     expect(wrong).toEqual([]);
     const sentOnce = net.asked.filter((a) => a.path.startsWith("/v1/request-")).map((a) => a.path);
     expect(new Set(sentOnce).size).toBe(sentOnce.length);
-    for (const { server } of saved) expect(worked.has(server!.id)).toBe(true);
     // It came to something: servers were opened, false ones pressed, and stray 401s and old settings came by.
     count.refused = refused.size;
     if (process.env.ATTACKS) console.log(`${seed}: ${net.asked.length} requests, ${JSON.stringify(count)}`);
