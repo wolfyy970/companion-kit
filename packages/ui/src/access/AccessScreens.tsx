@@ -7,6 +7,7 @@ import { useState } from "react";
 import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
 import { ago, parseWhen } from "../conversation/words.js";
 import { Button } from "../primitives/Button.js";
+import { CodeBlock } from "../primitives/CodeBlock.js";
 import { CopyButton } from "../primitives/CopyButton.js";
 import { Badge } from "../primitives/StatusBits.js";
 
@@ -237,19 +238,80 @@ function onlyHere(base: string): boolean {
   }
 }
 
-/** What the owner tells an agent to get it connected. base is the server's address, from GET /v1/connect. */
-export function ConnectAgent({ app, base, onCopy }: { app: string; base: string; onCopy?: (text: string) => void | Promise<void> }) {
-  const text = `Set up ${app} for this project. Start at ${base.replace(/\/+$/, "")}/llms.txt`;
+/** What each access lets an agent do in this app, to go after "you can". */
+export interface AccessCan {
+  read: string;
+  write: string;
+}
+
+/** As the contract has it, for a server that doesn't say it yet. */
+const CONTRACT_CAN: AccessCan = {
+  read: "see everything and change nothing",
+  write: "see everything, and change only what belongs to your project",
+};
+
+/** What an agent that knows nothing yet is told. The server's guide holds the steps. */
+function agentPrompt(app: string, base: string, access: keyof AccessCan, can: string): string {
+  const only = access === "read" ? " Don't ask for write access: you aren't meant to change anything there." : "";
+  const then = access === "write" ? ", and then set this project up there as that page says" : "";
+  return [
+    `Get ${access.toUpperCase()} access to ${app} for this project. With it you can ${can}.`,
+    `Open ${base.replace(/\/+$/, "")}/llms.txt first. It says how to ask for a key of your own. Ask for ${access} access, and I allow it in ${app}.${only} Never put a key in this chat.`,
+    `When you have the key, tell me which access ${app} says it has${then}. If you can't open that address, stop and tell me why.`,
+  ].join("\n\n");
+}
+
+export interface ConnectAgentProps {
+  app: string;
+  /** The server's address, from GET /v1/connect. */
+  base: string;
+  /** The app's own words, from GET /v1/connect. */
+  can?: AccessCan;
+  onCopy?: (text: string) => void | Promise<void>;
+}
+
+/** The two prompts that get an agent connected, one for each access. Neither has a key in it. */
+export function ConnectAgent({ app, base, can = CONTRACT_CAN, onCopy }: ConnectAgentProps) {
   return (
     <div className="ck-connect">
-      <p>Tell your agent:</p>
-      <div className="ck-connect__say">
-        <span>{text}</span>
-        <CopyButton value={text} {...(onCopy ? { onCopy } : {})} />
-      </div>
-      <p className="ck-keys__empty">
-        It asks for access, and you allow it here.{onlyHere(base) ? " This address only works for agents on the server's own machine." : ""}
-      </p>
+      <p>Give your agent one of these prompts. It asks for access, and you allow it here.</p>
+      {(["read", "write"] as const).map((access) => (
+        <PromptToCopy key={access} access={access} can={can[access]} text={agentPrompt(app, base, access, can[access])} {...(onCopy ? { onCopy } : {})} />
+      ))}
+      {onlyHere(base) ? <p className="ck-keys__empty">This address only works for agents on the server's own machine.</p> : null}
     </div>
+  );
+}
+
+function PromptToCopy({ access, can, text, onCopy }: { access: keyof AccessCan; can: string; text: string; onCopy?: ConnectAgentProps["onCopy"] }) {
+  const [shown, setShown] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const title = access === "read" ? "Read access" : "Write access";
+  return (
+    <section className="ck-connect__prompt" aria-label={title}>
+      <div className="ck-connect__what">
+        <h3 className="ck-keys__title">{title}</h3>
+        <p className="ck-keys__empty">Your agent can {can}.</p>
+      </div>
+      <CopyButton
+        value={text}
+        label={`Copy prompt for ${access}`}
+        onCopied={() => setFailed(false)}
+        onError={() => {
+          setFailed(true);
+          setShown(true);
+        }}
+        {...(onCopy ? { onCopy } : {})}
+      />
+      <details className="ck-connect__text" open={shown} onToggle={(e) => setShown(e.currentTarget.open)}>
+        <summary>Show the prompt</summary>
+        <CodeBlock code={text} hideCopy />
+      </details>
+      {failed ? (
+        <p className="ck-connect__failed" role="status">
+          It couldn't be copied. Select the text to copy it.
+        </p>
+      ) : null}
+    </section>
   );
 }

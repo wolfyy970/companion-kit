@@ -80,7 +80,7 @@ const { ConversationBoard } = await import("../src/conversation/ConversationBoar
 const { Icon } = await import("../src/primitives/Icon.js");
 const { DashboardSquare01Icon } = await import("@hugeicons/core-free-icons");
 const { Dialog } = await import("../src/primitives/Dialog.js");
-const { AccessRequests, ProjectKeys } = await import("../src/access/index.js");
+const { AccessRequests, ConnectAgent, ProjectKeys } = await import("../src/access/index.js");
 
 const host = () => {
   const div = win.document.createElement("div");
@@ -506,6 +506,25 @@ describe("access in the DOM", () => {
     await act(async () => press("Refuse"));
     expect(sent).toEqual([["req_1", { allow: true }], ["req_1", { allow: true, access: "read" }], ["req_1", { allow: false }]]);
     act(() => root.unmount());
+  });
+
+  it("copies the prompt for the access that was tapped, and shows it when it can't", async () => {
+    const copied: string[] = [];
+    const say = (onCopy: (text: string) => void) => render(<ConnectAgent app="Notes" base="http://192.0.2.10:8090" onCopy={onCopy} />);
+    const { root } = say((text) => void copied.push(text));
+    await act(async () => press("Copy prompt for read"));
+    await act(async () => press("Copy prompt for write"));
+    expect(copied.map((text) => text.split(" ").slice(0, 3).join(" "))).toEqual(["Get READ access", "Get WRITE access"]);
+    expect(win.document.querySelectorAll("details[open]").length).toBe(0);
+    act(() => root.unmount());
+
+    const { root: broken } = say(() => {
+      throw new Error("no clipboard");
+    });
+    await act(async () => press("Copy prompt for write"));
+    expect(win.document.querySelector("details[open]")?.textContent).toContain("Get WRITE access");
+    expect(win.document.querySelector('[role="status"]')?.textContent).toBe("It couldn't be copied. Select the text to copy it.");
+    act(() => broken.unmount());
   });
 
   it("removes a key or a project only after it says what stops", async () => {

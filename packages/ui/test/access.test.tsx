@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AccessRequests, ConnectAgent, ProjectKeys, type AccessKey, type AccessRequest } from "../src/access/index";
+import { AccessRequests, ConnectAgent, ProjectKeys, type AccessKey, type AccessRequest, type ConnectAgentProps } from "../src/access/index";
 
 const noop = () => undefined;
 const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
@@ -83,9 +83,30 @@ describe("who may use the server", () => {
     expect(html).not.toContain('aria-label="Remove Mira');
   });
 
-  it("gives an address that works from other machines, or says that it doesn't", () => {
+  it("has a prompt for read and one for write, each with its own access and no key", () => {
+    const prompts = (props: Partial<ConnectAgentProps>) => {
+      const html = renderToStaticMarkup(<ConnectAgent app="Notes" base="http://192.0.2.10:8090/" {...props} />);
+      return { text: words(html), said: [...html.matchAll(/<code[^>]*>(.*?)<\/code>/gs)].map((m) => m[1]!.replace(/&#x27;/g, "'")) };
+    };
+    const { text, said } = prompts({ can: { read: "read every note and change none", write: "read every note, and write your project's" } });
+    expect(text).toContain("Read access Your agent can read every note and change none. Copy prompt for read");
+    expect(text).toContain("Write access Your agent can read every note, and write your project's. Copy prompt for write");
+    expect(said).toEqual([
+      "Get READ access to Notes for this project. With it you can read every note and change none.\n\n" +
+        "Open http://192.0.2.10:8090/llms.txt first. It says how to ask for a key of your own. Ask for read access, and I allow it in Notes. " +
+        "Don't ask for write access: you aren't meant to change anything there. Never put a key in this chat.\n\n" +
+        "When you have the key, tell me which access Notes says it has. If you can't open that address, stop and tell me why.",
+      "Get WRITE access to Notes for this project. With it you can read every note, and write your project's.\n\n" +
+        "Open http://192.0.2.10:8090/llms.txt first. It says how to ask for a key of your own. Ask for write access, and I allow it in Notes. " +
+        "Never put a key in this chat.\n\n" +
+        "When you have the key, tell me which access Notes says it has, and then set this project up there as that page says. If you can't open that address, stop and tell me why.",
+    ]);
+    // A server from before this doesn't say what each access means there.
+    expect(prompts({}).said[0]).toContain("With it you can see everything and change nothing.");
+  });
+
+  it("says when the address only works on the server's own machine", () => {
     const say = (base: string) => words(renderToStaticMarkup(<ConnectAgent app="Notes" base={base} />));
-    expect(say("http://192.0.2.10:8090/")).toContain("Set up Notes for this project. Start at http://192.0.2.10:8090/llms.txt");
     expect(say("http://192.0.2.10:8090")).not.toContain("only works");
     for (const here of ["http://127.0.0.1:8090", "http://localhost:8090", "http://[::1]:8090"]) {
       expect(say(here)).toContain("This address only works for agents on the server's own machine.");
