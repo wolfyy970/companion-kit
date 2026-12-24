@@ -42,9 +42,21 @@
   white-space: nowrap;
 }
 
+/*
+ * Small text in a small box. Fonts differ in how much room they leave above and below their
+ * letters, so the box is centered on the capitals and not on the line.
+ */
+.ck-kbd,
+.ck-rail__waiting,
+.ck-badge__label,
+.ck-btn__label,
+.ck-rail__label {
+  text-box: trim-both cap alphabetic;
+}
+
 .ck-kbd {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  align-content: center;
   height: 18px;
   padding: 0 var(--space-xs);
   border-radius: var(--radius-sm);
@@ -54,7 +66,8 @@
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
-  line-height: 1;
+  line-height: 16px;
+  text-align: center;
   white-space: nowrap;
 }
 

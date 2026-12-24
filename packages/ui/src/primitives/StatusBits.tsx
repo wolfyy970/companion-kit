@@ -19,7 +19,7 @@ export function Badge({ tone = "neutral", dot = false, icon, className, children
   return (
     <span className={["ck-badge", `ck-badge--${tone}`, className].filter(Boolean).join(" ")} data-tone={tone} {...rest}>
       {dot ? <span className="ck-dot" data-tone={tone} aria-hidden="true" /> : icon ? <Icon icon={icon} size={12} /> : null}
-      {children}
+      <span className="ck-badge__label">{children}</span>
     </span>
   );
 }
