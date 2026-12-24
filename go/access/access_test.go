@@ -838,6 +838,56 @@ func TestRemovingAProjectTakesItsRequestsToo(t *testing.T) {
 	w.is(w.RemoveProject("shop"), ErrNotFound)
 }
 
+// Clocks are put back, by hand or by a server that starts without the time.
+func TestWhatIsEndedStaysEndedWhateverTheClockSays(t *testing.T) {
+	for how, end := range map[string]func(*world) error{
+		"replaced": func(w *world) error { return w.Adopt(Project{"shop", "Another shop", w.now}) },
+		"removed":  func(w *world) error { return w.RemoveProject("shop") },
+		"removed, and there is another": func(w *world) error {
+			return errors.Join(w.RemoveProject("shop"), add(w, "shop", "Another shop"))
+		},
+	} {
+		t.Run(how, func(t *testing.T) {
+			w := open(t, nil)
+			before := w.now
+			w.now = w.now.Add(48 * time.Hour)
+			w.must(add(w, "shop", "Shop"))
+			w.now = w.now.Add(time.Minute)
+			waiting, seen := w.ask(shop)
+			allowed, yes := w.ask(shop)
+			_, err := w.Answer(yes.ID, true, "", "Owner")
+			w.must(err)
+			refused, no := w.ask(shop)
+			_, err = w.Answer(no.ID, false, "", "Owner")
+			w.must(err)
+
+			w.now = w.now.Add(time.Minute)
+			w.must(end(w))
+			for _, now := range []time.Time{w.now, seen.AskedAt, seen.AskedAt.Add(-time.Second), before} {
+				w.now = now
+				for secret, want := range map[string]error{waiting: ErrExpired, allowed: ErrExpired, refused: ErrRefused} {
+					if _, _, err := w.Collect(secret); !errors.Is(err, want) {
+						t.Errorf("at %s: collecting: %v, want %v", now, err, want)
+					}
+				}
+				if left, err := w.Waiting(); err != nil || len(left) != 0 {
+					t.Errorf("at %s: the owner is asked about %+v, %v", now, left, err)
+				}
+				_, err := w.Answer(seen.ID, true, "", "Owner")
+				w.is(err, ErrNotFound)
+				if keys, err := w.Keys(); err != nil || len(keys) != 0 {
+					t.Errorf("at %s: the keys are %+v, %v", now, keys, err)
+				}
+			}
+		})
+	}
+}
+
+func add(w *world, id, name string) error {
+	_, err := w.AddProject(id, name)
+	return err
+}
+
 // The app may take a while to let go of a project's things, and somebody may
 // ask for a key in the meantime.
 func TestNoKeyOutlivesItsProject(t *testing.T) {

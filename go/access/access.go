@@ -513,17 +513,19 @@ func (s *Store) putProject(tx *sql.Tx, p Project) error {
 }
 
 // endProject ends all that anybody holds for an id: the keys stop, and the
-// requests have run out. It is the end of a project that goes, and comes before
-// one that is new: whoever still waits for the id then asked for another
-// project, and the owner may have that one on the screen. They can ask again,
-// and the owner is shown the project that is there.
+// requests are over. It is the end of a project that goes, and comes before one
+// that is new: whoever still waits for the id then asked for another project,
+// and the owner may have that one on the screen. They can ask again, and the
+// owner is shown the project that is there.
 func (s *Store) endProject(tx *sql.Tx, id string) error {
 	now := stamp(s.cfg.Now())
 	if _, err := tx.Exec(`UPDATE access_keys SET stopped_at = ? WHERE project = ? AND stopped_at IS NULL`, now, id); err != nil {
 		return err
 	}
-	// They ran out when they were made, so that a clock put back can't revive one.
-	_, err := tx.Exec(`UPDATE access_requests SET expires_at = MIN(asked_at, ?) WHERE project = ?`, now, id)
+	// By its state and not by a time, so that a clock put back can't revive one.
+	// Every version of the kit takes "collected" for a request that is over. One
+	// that was refused is over too, and its asker goes on hearing that it was.
+	_, err := tx.Exec(`UPDATE access_requests SET state = 'collected' WHERE project = ? AND state IN ('waiting', 'allowed')`, id)
 	return err
 }
 

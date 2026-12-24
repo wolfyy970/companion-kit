@@ -351,7 +351,7 @@ func (s *Store) Collect(secret string) (k Key, raw string, err error) {
 		switch {
 		case state == "refused":
 			return ErrRefused
-		case state == "collected" || expires <= stamp(now):
+		case state == "collected" || expires <= stamp(now): // collected, or over before it was: see endProject
 			return ErrExpired
 		case state == "waiting":
 			return ErrPending

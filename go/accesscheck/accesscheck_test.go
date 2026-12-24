@@ -298,7 +298,7 @@ func (n *notes) wrap(next http.Handler, owner string) http.Handler {
 			r.Body = io.NopCloser(bytes.NewReader(raw))
 		case n.is("a request is allowed for another project than the owner saw") && r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/v1/requests/"):
 			next.ServeHTTP(w, r)
-			_, _ = n.db.Exec(`UPDATE access_requests SET expires_at = '9999-01-01T00:00:00.000000000Z' WHERE state = 'waiting'`) // a fault that fails to happen fails the test
+			_, _ = n.db.Exec(`UPDATE access_requests SET state = 'waiting' WHERE state = 'collected' AND allowed_by = ''`) // a fault that fails to happen fails the test
 			return
 		case n.is("a key in the address works") && r.URL.Query().Get("key") != "":
 			r.Header.Set("Authorization", "Bearer "+r.URL.Query().Get("key"))
