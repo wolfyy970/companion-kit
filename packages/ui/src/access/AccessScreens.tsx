@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
-import { ago, parseWhen } from "../conversation/words.js";
+import { When } from "../time.js";
 import { Button } from "../primitives/Button.js";
 import { CopyButton } from "../primitives/CopyButton.js";
 import { Badge } from "../primitives/StatusBits.js";
@@ -144,7 +144,7 @@ type Removing = { kind: "key"; key: AccessKey } | { kind: "project"; project: Ac
 
 /** Every key that works: each project's, then the owner's and any other, then the older ones that have no project. */
 export function ProjectKeys(props: ProjectKeysProps) {
-  const { projects, keys, ownKeyId, holds, now = new Date(), disabled = false } = props;
+  const { projects, keys, ownKeyId, holds, now, disabled = false } = props;
   const [removing, setRemoving] = useState<Removing | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -155,7 +155,7 @@ export function ProjectKeys(props: ProjectKeysProps) {
     <li key={k.id} className="ck-keys__row">
       <span className="ck-keys__holder">{k.holder}</span>
       <span className="ck-keys__may">{mayDo(k, project)}</span>
-      <span className="ck-keys__used">{k.last_used_at ? `Used ${ago(parseWhen(k.last_used_at), now.getTime())}` : k.older ? "" : "Not used yet"}</span>
+      <span className="ck-keys__used">{k.last_used_at ? <>Used <When iso={k.last_used_at} now={now} /></> : k.older ? "" : "Not used yet"}</span>
       {k.id === ownKeyId ? (
         <Badge>This app</Badge>
       ) : (

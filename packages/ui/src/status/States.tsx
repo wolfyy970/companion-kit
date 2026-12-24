@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { Alert02Icon, ArrowRight01Icon, CircleArrowReload01Icon, InformationCircleIcon, Search01Icon, LockPasswordIcon } from "@hugeicons/core-free-icons";
+import { Alert02Icon, ArrowRight01Icon, CircleArrowReload01Icon, Search01Icon, LockPasswordIcon } from "@hugeicons/core-free-icons";
 import { Icon, type IconSvgElement } from "../primitives/Icon.js";
-import { Button, ButtonProps } from "../primitives/Button.js";
+import { Button } from "../primitives/Button.js";
 import { CopyButton } from "../primitives/CopyButton.js";
 
 export interface EmptyStateProps {
@@ -86,56 +86,6 @@ export function ErrorState({ title = "Something went wrong", description, detail
   );
 }
 
-export interface RecoveryStateProps {
-  /** What was lost or out of date. */
-  title: string;
-  description?: string;
-  /** The moment of the last good read, already formatted. */
-  lastReadAt?: string;
-  onReconnect?: () => void;
-  onOpenSettings?: () => void;
-  children?: ReactNode;
-  className?: string;
-}
-
-/**
- * The recovery panel: shown in place of stale content when the app cannot
- * prove its data is current. Never pretends the last read is live.
- */
-export function RecoveryState({ title, description, lastReadAt, onReconnect, onOpenSettings, children, className }: RecoveryStateProps) {
-  return (
-    <div className={["ck-state", className].filter(Boolean).join(" ")} data-kind="recovery" role="status">
-      <span className="ck-state__glyph ck-state__glyph--warn" aria-hidden="true">
-        <Icon icon={InformationCircleIcon} size={20} />
-      </span>
-      <h2 className="ck-state__title">{title}</h2>
-      {description ? <p className="ck-state__desc">{description}</p> : null}
-      {lastReadAt ? (
-        <p className="ck-state__meta">
-          Last good read <span className="ck-mono">{lastReadAt}</span>
-        </p>
-      ) : (
-        <p className="ck-state__meta">No read has succeeded yet.</p>
-      )}
-      {children}
-      {(onReconnect || onOpenSettings) && (
-        <div className="ck-state__actions">
-          {onReconnect ? (
-            <Button variant="primary" icon={CircleArrowReload01Icon} onClick={onReconnect}>
-              Reconnect
-            </Button>
-          ) : null}
-          {onOpenSettings ? (
-            <Button variant="quiet" onClick={onOpenSettings}>
-              Open Settings
-            </Button>
-          ) : null}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export interface OneTimeTokenRevealProps {
   /** The secret shown exactly once. */
   token: string;
@@ -175,13 +125,5 @@ export function OneTimeTokenReveal({ token, label, onCopy, onDismiss, className 
         </Button>
       ) : null}
     </div>
-  );
-}
-
-export function infoTone(action: Omit<ButtonProps, "children">, children: ReactNode) {
-  return (
-    <Button {...action} variant={action.variant ?? "secondary"}>
-      {children}
-    </Button>
   );
 }

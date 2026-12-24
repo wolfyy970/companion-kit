@@ -87,14 +87,17 @@ export interface TabsProps<T extends string> {
   tabs: ReadonlyArray<{ value: T; label: string; icon?: ReactNode }>;
   onChange: (value: T) => void;
   label: string;
+  /** "vertical" puts one under another. Up and Down then go through them, as Left and Right do in a row. */
+  orientation?: "horizontal" | "vertical";
   className?: string;
 }
 
-/** A tab strip: the active tab sits on --color-surface with a 2px accent underline. */
-export function Tabs<T extends string>({ value, tabs, onChange, label, className }: TabsProps<T>) {
+/** Tabs with a 2px accent line on the open one: under it in a row, before it in a column. */
+export function Tabs<T extends string>({ value, tabs, onChange, label, orientation = "horizontal", className }: TabsProps<T>) {
+  const [back, on] = orientation === "vertical" ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
   return (
-    <div className={["ck-tabs", className].filter(Boolean).join(" ")} role="tablist" aria-label={label}>
-      {tabs.map((tab) => {
+    <div className={["ck-tabs", className].filter(Boolean).join(" ")} role="tablist" aria-label={label} aria-orientation={orientation}>
+      {tabs.map((tab, i) => {
         const active = tab.value === value;
         return (
           <button
@@ -107,13 +110,12 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, className
             data-active={active || undefined}
             onClick={() => onChange(tab.value)}
             onKeyDown={(e) => {
-              const idx = tabs.findIndex((t) => t.value === value);
-              if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-                e.preventDefault();
-                const delta = e.key === "ArrowRight" ? 1 : -1;
-                const next = tabs[(idx + delta + tabs.length) % tabs.length];
-                if (next) onChange(next.value);
-              }
+              if (e.key !== back && e.key !== on) return;
+              e.preventDefault();
+              const next = (i + (e.key === on ? 1 : -1) + tabs.length) % tabs.length;
+              // The focus goes along, or it would stay on a tab that is no longer the open one.
+              (e.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
+              onChange(tabs[next]!.value);
             }}
           >
             {tab.icon}

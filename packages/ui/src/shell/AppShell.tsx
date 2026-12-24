@@ -1,389 +1,371 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import {
-  ArrowDown01Icon,
-  ArrowLeft01Icon,
-  ArrowRight01Icon,
   Cancel01Icon,
+  Key01Icon,
   Menu01Icon,
   RefreshIcon,
   Search01Icon,
   Settings01Icon,
+  SidebarLeftIcon,
+  WifiOff01Icon,
 } from "@hugeicons/core-free-icons";
-import type { AppShellBrand, AppShellConnection, ConnectionState, ShellNavGroup } from "./types.js";
-import { Icon } from "../primitives/Icon.js";
-import { IconButton, Button } from "../primitives/Button.js";
-import { dispatchShortcut, isEditableTarget } from "../command/shortcuts.js";
+import { Inspector } from "./Inspector.js";
+import { NarrowContext, useNarrow } from "./narrow.js";
+import { STATE_WORDS, type ConnectionState, type ShellBrand, type ShellConnection, type ShellInspector, type ShellPlace, type WaitingForOwner } from "./types.js";
+import { AccessRequests, type AccessRequestsProps } from "../access/AccessScreens.js";
+import { CommandPalette, type CommandItem } from "../command/CommandPalette.js";
+import { detectPlatform, dispatchShortcut, formatShortcut, isEditableTarget } from "../command/shortcuts.js";
+import { Icon, type IconSvgElement } from "../primitives/Icon.js";
+import { Button, IconButton } from "../primitives/Button.js";
+import { ConnectionBanner } from "../status/ConnectionBanner.js";
+import { EmptyState } from "../status/States.js";
+import { When } from "../time.js";
 
-export type { AppShellConnection, AppShellBrand, ConnectionState, ShellNavGroup, ShellNavItem } from "./types.js";
-
-export interface AppShellProps {
-  brand: AppShellBrand;
-  groups: ShellNavGroup[];
-  activeId: string;
-  onSelect: (id: string) => void;
-  connection: AppShellConnection;
-  /** Adds a 40px macOS hiddenInset drag region at the top. */
-  desktopChrome?: boolean;
-  /** Default true. Cmd+\ toggles the rail between 220px and 56px. */
-  collapsibleRail?: boolean;
-  /**
-   * Force the mobile top bar + drawer layout regardless of the real viewport.
-   * Used by PreviewHarness when the phone (375px) viewport is selected so the
-   * shell inside the preview frame behaves like it would on a phone.
-   */
-  forceMobile?: boolean;
-  /** Cmd+R trigger in the top strip. */
+export interface AppShellProps<Id extends string> {
+  brand: ShellBrand;
+  places: ReadonlyArray<ShellPlace<NoInfer<Id>>>;
+  /** The place that is open, "settings", or null when it is none of them. */
+  activeId: Id | "settings" | null;
+  onSelect: (id: Id | "settings") => void;
+  connection: ShellConnection;
+  /** Settings itself is always there. Only for an address of its own, or for something in it that waits. */
+  settings?: { href?: string; waiting?: WaitingForOwner };
+  /** Agents that ask to be let in (contract/access.md). They are shown above the page. */
+  accessRequests?: Omit<AccessRequestsProps, "app">;
+  /** What else can be found with Cmd+K. The places, Settings and Refresh are already in it. */
+  commands?: ReadonlyArray<CommandItem>;
+  searchPlaceholder?: string;
+  /** Cmd+R. */
   onRefresh?: () => void;
-  /** Cmd+K trigger. */
-  onOpenCommandPalette?: () => void;
-  /** ConnectionBanner / switch offer strip. */
-  banner?: ReactNode;
-  /** Optional quick-action slot rendered at the top of the rail (e.g. a primary CTA). */
-  railActions?: ReactNode;
-  /** Optional extra content rendered in the rail footer below the connection row. */
-  footerExtra?: ReactNode;
-  /** Optional 380px right-hand InspectorDrawer. */
-  inspector?: ReactNode;
-  inspectorOpen?: boolean;
-  onCloseInspector?: () => void;
+  /** The shell is a Mac app's window without a title bar: it fills the window, and keeps clear of its buttons. */
+  desktopChrome?: boolean;
+  /** The details of one thing, beside the page. Nothing while none is picked. */
+  inspector?: ShellInspector | null;
   children: ReactNode;
 }
 
-const STATE_LABEL: Record<ConnectionState, string> = {
-  live: "Live",
-  reconnecting: "Reconnecting",
-  offline: "Offline",
-  unauthorized: "Sign in needed",
-  unknown: "Status unknown",
-};
+const waitingWords = (w: WaitingForOwner) => `${w.count} to ${w.todo}`;
+const waitingNumber = (w: WaitingForOwner) => (w.count > 99 ? "99+" : String(w.count));
 
-/** The dot tone for a connection state. Only `live` may be green. */
-const STATE_TONE: Record<ConnectionState, "ok" | "warn" | "danger" | "neutral"> = {
-  live: "ok",
-  reconnecting: "warn",
-  offline: "danger",
-  unauthorized: "danger",
-  unknown: "neutral",
+/** A plain press is the app's to answer. One with Cmd, Shift or another button is the browser's, by the address. */
+const pressed = (act: () => void) => (e: MouseEvent) => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+  e.preventDefault();
+  act();
 };
-
-const MOBILE_QUERY = "(max-width: 680px)";
 
 /**
- * Viewport-driven mobile flag. The initial render is deterministic (false on the
- * server and during hydration) so SSR markup matches the first client pass; the
- * real matchMedia value is read and subscribed to inside an effect only.
+ * One row of the sidebar. A number that leads somewhere is a link of its own after the
+ * row's, so the keyboard and a screen reader reach both, and each says where it goes.
  */
-function useIsMobile(): boolean {
-  const [mobile, setMobile] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia(MOBILE_QUERY);
-    const onChange = () => setMobile(mq.matches);
-    onChange();
-    mq.addEventListener?.("change", onChange);
-    return () => mq.removeEventListener?.("change", onChange);
-  }, []);
-  return mobile;
+function Row({ place, active, collapsed, onSelect }: { place: ShellPlace; active: boolean; collapsed: boolean; onSelect: () => void }) {
+  const waiting = place.waiting && place.waiting.count > 0 ? place.waiting : undefined;
+  const words = waiting && waitingWords(waiting);
+  const lead = collapsed ? undefined : waiting?.leadsTo;
+  return (
+    <div className="ck-rail__row">
+      <a
+        href={place.href ?? `#${place.id}`}
+        className="ck-rail__item"
+        data-active={active || undefined}
+        data-testid={place.testId}
+        aria-current={active ? "page" : undefined}
+        title={collapsed ? [place.label, words].filter(Boolean).join(", ") : undefined}
+        onClick={pressed(onSelect)}
+      >
+        <Icon icon={place.icon} />
+        <span className="ck-rail__label">{place.label}</span>
+        {waiting && !lead ? (
+          <>
+            <span className="ck-rail__waiting" data-urgent={waiting.urgent || undefined} title={words} aria-hidden="true">
+              {waitingNumber(waiting)}
+            </span>
+            <span className="ck-visually-hidden">, {words}</span>
+          </>
+        ) : null}
+      </a>
+      {waiting && lead ? (
+        <a
+          href={lead.href ?? `#${place.id}`}
+          className="ck-rail__waiting"
+          data-urgent={waiting.urgent || undefined}
+          title={words}
+          aria-label={`${words}, ${place.label}`}
+          onClick={pressed(lead.onSelect)}
+        >
+          {waitingNumber(waiting)}
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
+const STATE_ICON: Record<Exclude<ConnectionState, "live">, IconSvgElement> = {
+  reconnecting: RefreshIcon,
+  offline: WifiOff01Icon,
+  unauthorized: Key01Icon,
+  unknown: RefreshIcon,
+};
+
+/** Where the app is connected: a dot and a name while all is well, and the state in words when it isn't. */
+function Connection({ connection, onOpen }: { connection: ShellConnection; onOpen: () => void }) {
+  const { state, serverLabel, readOnly, lastReadAt } = connection;
+  const live = state === "live";
+  return (
+    <button type="button" className="ck-rail__connection" data-state={state} onClick={onOpen} title={`${STATE_WORDS[state]}${serverLabel ? `: ${serverLabel}` : ""}`}>
+      {live ? <span className="ck-dot" data-tone="ok" aria-hidden="true" /> : <Icon icon={STATE_ICON[state]} size={14} />}
+      <span className="ck-rail__connection-text">
+        {live && serverLabel ? <span className="ck-visually-hidden">Connected to </span> : null}
+        <span className="ck-rail__connection-state">{live ? (serverLabel ?? STATE_WORDS.live) : STATE_WORDS[state]}</span>
+        {!live && serverLabel ? <span>{serverLabel}</span> : null}
+        {!live && lastReadAt ? (
+          <span>
+            Last read <When iso={lastReadAt} />
+          </span>
+        ) : null}
+        {readOnly ? <span>Read only</span> : null}
+      </span>
+    </button>
+  );
 }
 
 /**
- * The Companion Kit app shell: a 220px collapsible rail, a 40px optional
- * desktop drag strip, an optional 380px inspector, a sticky connection footer,
- * and a mobile top bar with a slide-over drawer at 680px and below.
+ * What is left once the server has refused the access key: the ways around the app, and
+ * Settings, where that can be put right. Everything that was read with the key goes.
  */
-export function AppShell({
+function withoutWhatWasRead<Id extends string>(props: AppShellProps<Id>): AppShellProps<Id> {
+  const { brand, places, activeId, connection, settings, children } = props;
+  return {
+    ...props,
+    brand: { ...brand, open: undefined },
+    places: places.map((p) => ({ ...p, waiting: undefined })),
+    settings: { ...settings, waiting: undefined },
+    accessRequests: undefined,
+    commands: undefined,
+    inspector: undefined,
+    children:
+      activeId === "settings" ? (
+        children
+      ) : (
+        <EmptyState
+          icon={Key01Icon}
+          title="Hidden while the access key is refused"
+          description={`What was read from ${connection.serverLabel ?? "the server"} comes back once it accepts a key.`}
+        />
+      ),
+  };
+}
+
+/** Kept while an app puts up a new shell for each of its pages. */
+let lastCollapsed = false;
+
+/**
+ * The frame of every app: the sidebar, the strip with Search and Refresh, what is wrong if
+ * something is, and the page. It is drawn from facts alone. Offline, all of it stays, with
+ * its age. When the access key is refused, the shell itself hides what was read.
+ */
+export function AppShell<Id extends string>(props: AppShellProps<Id>) {
+  return <Frame {...(props.connection.state === "unauthorized" ? withoutWhatWasRead(props) : props)} />;
+}
+
+function Frame<Id extends string>({
   brand,
-  groups,
+  places: given,
   activeId,
   onSelect,
   connection,
-  desktopChrome = false,
-  collapsibleRail = true,
-  forceMobile,
+  settings,
+  accessRequests,
+  commands,
+  searchPlaceholder,
   onRefresh,
-  onOpenCommandPalette,
-  banner,
-  railActions,
-  footerExtra,
+  desktopChrome = false,
   inspector,
-  inspectorOpen = false,
-  onCloseInspector,
   children,
-}: AppShellProps) {
-  const viewportIsMobile = useIsMobile();
-  const isMobile = forceMobile ?? viewportIsMobile;
-  const [railCollapsed, setRailCollapsed] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+}: AppShellProps<Id>) {
+  const shellRef = useRef<HTMLDivElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLButtonElement>(null);
+  const narrow = useNarrow(shellRef);
+  const [railCollapsed, setRailCollapsed] = useState(lastCollapsed);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [platform, setPlatform] = useState<"mac" | "other">("mac");
+  useEffect(() => setPlatform(detectPlatform()), []);
 
-  const collapsed = collapsibleRail && railCollapsed && !isMobile;
+  const collapsed = railCollapsed && !narrow;
+  const drawer = drawerOpen && narrow;
+  // The types refuse a place called "settings" unless an id is any string. This is for there.
+  const places = useMemo(() => given.filter((p) => (p.id as string) !== "settings"), [given]);
 
   const select = useCallback(
-    (id: string) => {
-      onSelect(id);
+    (id: Id | "settings") => {
       setDrawerOpen(false);
+      setSearching(false);
+      onSelect(id);
     },
     [onSelect],
   );
+  const openSettings = useCallback(() => select("settings"), [select]);
 
   const toggleRail = useCallback(() => {
-    if (!collapsibleRail) return;
-    if (isMobile) setDrawerOpen((v) => !v);
-    else setRailCollapsed((v) => !v);
-  }, [collapsibleRail, isMobile]);
+    if (narrow) return setDrawerOpen((v) => !v);
+    setRailCollapsed((v) => (lastCollapsed = !v));
+  }, [narrow]);
 
-  const shortcutItems = useMemo(
-    () => groups.flatMap((g) => g.items).filter((it) => typeof it.shortcutIndex === "number" && it.shortcutIndex >= 1 && it.shortcutIndex <= 9),
-    [groups],
-  );
-
-  // Global shortcuts: Cmd+\, Cmd+1..9, Cmd+R, Cmd+K. A matching handler consumes the browser default.
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      const editable = isEditableTarget(e.target);
       const handlers: Record<string, (() => void) | undefined> = {
         toggleRail,
         refresh: onRefresh,
-        commandPalette: onOpenCommandPalette,
-        settings: connection.onOpenSettings,
+        commandPalette: () => setSearching((v) => !v),
+        settings: openSettings,
       };
-      for (const item of shortcutItems) handlers[`nav${item.shortcutIndex}`] = () => select(item.id);
-      const def = dispatchShortcut(e, handlers, { editable });
-      if (def && def.preventDefault) e.preventDefault();
+      places.forEach((p, i) => (handlers[`nav${i + 1}`] = () => select(p.id)));
+      const def = dispatchShortcut(e, handlers, { editable: isEditableTarget(e.target) });
+      if (def?.preventDefault) e.preventDefault();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [connection.onOpenSettings, onOpenCommandPalette, onRefresh, select, shortcutItems, toggleRail]);
+  }, [onRefresh, openSettings, places, select, toggleRail]);
 
-  // Esc closes the mobile drawer first, then the inspector.
+  // Esc closes the drawer first, then the inspector. A dialog or a menu that took the key keeps it.
+  const closeInspector = inspector?.onClose;
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      if (drawerOpen) {
-        setDrawerOpen(false);
-        return;
-      }
-      if (inspectorOpen && onCloseInspector) onCloseInspector();
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (drawer) setDrawerOpen(false);
+      else closeInspector?.();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [drawerOpen, inspectorOpen, onCloseInspector]);
+  }, [drawer, closeInspector]);
 
-  // Lock body scroll while the mobile drawer is open; restore on close.
+  // While the drawer is open the focus is in it and the page behind it stays put. Afterwards both are as before.
   useEffect(() => {
-    if (!drawerOpen || typeof document === "undefined") return;
-    const prev = document.body.style.overflow;
+    if (!drawer) return;
+    const { overflow } = document.body.style;
     document.body.style.overflow = "hidden";
+    drawerRef.current?.querySelector<HTMLElement>("a,button")?.focus();
     return () => {
-      document.body.style.overflow = prev;
+      document.body.style.overflow = overflow;
+      menuRef.current?.focus();
     };
-  }, [drawerOpen]);
+  }, [drawer]);
 
-  // Move focus into the drawer when it opens.
-  useEffect(() => {
-    if (drawerOpen) drawerRef.current?.querySelector<HTMLElement>("a,button")?.focus();
-  }, [drawerOpen]);
-
-  const toggleGroup = (id: string) => setCollapsedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
-
-  const nav = (
-    <nav className="ck-rail__nav" aria-label="Primary">
-      {groups.map((group) => {
-        const groupCollapsed = collapsedGroups[group.id] === true && group.collapsible !== false;
-        const headingId = `ck-group-${group.id}`;
-        return (
-          <section key={group.id} className="ck-rail__group" data-group={group.id}>
-            {group.heading ? (
-              <div className="ck-rail__group-head">
-                {group.collapsible === false ? (
-                  <span className="ck-rail__heading" id={headingId}>
-                    {group.heading}
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="ck-rail__heading ck-rail__heading--button"
-                    aria-expanded={!groupCollapsed}
-                    aria-controls={`${headingId}-items`}
-                    onClick={() => toggleGroup(group.id)}
-                    title={groupCollapsed ? `Expand ${group.heading}` : `Collapse ${group.heading}`}
-                  >
-                    <Icon icon={groupCollapsed ? ArrowRight01Icon : ArrowDown01Icon} size={12} />
-                    <span>{group.heading}</span>
-                  </button>
-                )}
-                {typeof group.count === "number" ? <span className="ck-rail__count ck-num">{group.count}</span> : null}
-              </div>
-            ) : null}
-            {!groupCollapsed ? (
-              <ul id={`${headingId}-items`} className="ck-rail__items">
-                {group.items.map((item) => {
-                  const active = item.id === activeId;
-                  return (
-                    <li key={item.id}>
-                      <a
-                        href={item.href ?? `#${item.id}`}
-                        className="ck-rail__item"
-                        data-active={active || undefined}
-                        data-testid={item.testId}
-                        aria-current={active ? "page" : undefined}
-                        title={collapsed ? item.label : undefined}
-                        onClick={(e) => {
-                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-                          // A plain hash target is owned by the shell; a real href is owned by the host router.
-                          if (item.href === undefined || item.href.startsWith("#")) e.preventDefault();
-                          select(item.id);
-                        }}
-                      >
-                        {active ? <span className="ck-rail__marker" aria-hidden="true" /> : null}
-                        <span className="ck-rail__icon" aria-hidden="true">
-                          {item.icon}
-                        </span>
-                        <span className="ck-rail__label">{item.label}</span>
-                        {typeof item.badgeCount === "number" && item.badgeCount > 0 ? (
-                          <span className="ck-rail__badge ck-num" data-tone={item.badgeTone ?? "neutral"}>
-                            {item.badgeCount > 999 ? "999+" : item.badgeCount}
-                          </span>
-                        ) : null}
-                        {item.shortcutIndex ? <span className="ck-rail__shortcut ck-kbd">{item.shortcutIndex}</span> : null}
-                      </a>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-          </section>
-        );
-      })}
-    </nav>
-  );
-
-  const footer = (
-    <div className="ck-rail__footer">
-      <button
-        type="button"
-        className="ck-rail__connection"
-        data-state={connection.state}
-        onClick={connection.onOpenSettings}
-        title={connection.lastReadAt ? `Last read at ${connection.lastReadAt}` : "Open Settings"}
-      >
-        <span className="ck-dot" data-tone={STATE_TONE[connection.state]} aria-hidden="true" />
-        <span className="ck-rail__connection-text">
-          <span className="ck-rail__connection-state">{STATE_LABEL[connection.state]}</span>
-          <span className="ck-rail__connection-server">{connection.serverLabel}</span>
-        </span>
-      </button>
-      <button
-        type="button"
-        className="ck-rail__settings"
-        data-active={activeId === "settings" || undefined}
-        aria-current={activeId === "settings" ? "page" : undefined}
-        onClick={connection.onOpenSettings}
-      >
-        <Icon icon={Settings01Icon} size={16} />
-        <span className="ck-rail__label">Settings</span>
-        <kbd className="ck-kbd ck-rail__shortcut">Cmd+,</kbd>
-      </button>
-    </div>
-  );
+  const found = useMemo<CommandItem[]>(() => {
+    const go = places.flatMap((p, i): CommandItem[] => {
+      const waiting = p.waiting && p.waiting.count > 0 ? p.waiting : undefined;
+      const place: CommandItem = {
+        id: `place:${p.id}`,
+        group: "Go to",
+        label: p.label,
+        icon: <Icon icon={p.icon} />,
+        shortcut: i < 9 ? `Meta+${i + 1}` : undefined,
+        detail: waiting && !waiting.leadsTo ? waitingWords(waiting) : undefined,
+        onSelect: () => select(p.id),
+      };
+      if (!waiting?.leadsTo) return [place];
+      return [place, { id: `waiting:${p.id}`, group: "Go to", label: waitingWords(waiting), detail: p.label, icon: <Icon icon={p.icon} />, onSelect: waiting.leadsTo.onSelect }];
+    });
+    return [
+      ...go,
+      { id: "place:settings", group: "Go to", label: "Settings", icon: <Icon icon={Settings01Icon} />, shortcut: "Meta+,", onSelect: openSettings },
+      ...(commands ?? []),
+      ...(onRefresh ? [{ id: "shell:refresh", group: "Window", label: "Refresh", icon: <Icon icon={RefreshIcon} />, shortcut: "Meta+R", onSelect: onRefresh }] : []),
+      { id: "shell:sidebar", group: "Window", label: collapsed ? "Expand the sidebar" : "Collapse the sidebar", icon: <Icon icon={SidebarLeftIcon} />, shortcut: "Meta+\\", onSelect: toggleRail },
+    ];
+  }, [collapsed, commands, onRefresh, openSettings, places, select, toggleRail]);
 
   const rail = (
-    <aside id="ck-rail" className="ck-rail" data-collapsed={collapsed || undefined} aria-label="Navigation">
+    <nav id="ck-rail" className="ck-rail" data-collapsed={collapsed || undefined} aria-label="Main">
       <div className="ck-rail__brand">
         <span className="ck-rail__mark" aria-hidden="true">
           {brand.mark}
         </span>
         <span className="ck-rail__brand-text">
           <span className="ck-rail__brand-name">{brand.name}</span>
-          {brand.subtitle && !collapsed ? <span className="ck-rail__brand-subtitle">{brand.subtitle}</span> : null}
+          {brand.open ? <span className="ck-rail__brand-open">{brand.open}</span> : null}
         </span>
-        {isMobile ? (
-          <IconButton label="Close navigation" icon={Cancel01Icon} size="sm" onClick={() => setDrawerOpen(false)} />
-        ) : collapsibleRail ? (
-          <IconButton
-            label={collapsed ? "Expand rail" : "Collapse rail"}
-            icon={ArrowLeft01Icon}
-            size="sm"
-            className="ck-rail__collapse"
-            onClick={() => setRailCollapsed((v) => !v)}
-          />
-        ) : null}
+        {narrow ? <IconButton label="Close navigation" icon={Cancel01Icon} size="sm" onClick={() => setDrawerOpen(false)} /> : null}
       </div>
-      {railActions ? <div className="ck-rail__actions">{railActions}</div> : null}
-      <div className="ck-rail__scroll">{nav}</div>
-      {footer}
-      {footerExtra ? <div className="ck-rail__footer-extra">{footerExtra}</div> : null}
-    </aside>
+      <ul className="ck-rail__places">
+        {places.map((p) => (
+          <li key={p.id}>
+            <Row place={p} active={p.id === activeId} collapsed={collapsed} onSelect={() => select(p.id)} />
+          </li>
+        ))}
+      </ul>
+      <div className="ck-rail__foot">
+        <Connection connection={connection} onOpen={openSettings} />
+        <Row place={{ id: "settings", label: "Settings", icon: Settings01Icon, ...settings }} active={activeId === "settings"} collapsed={collapsed} onSelect={openSettings} />
+      </div>
+    </nav>
   );
 
-  const hasTopStrip = !isMobile && Boolean(onOpenCommandPalette || onRefresh);
-  const showInspector = inspectorOpen && Boolean(inspector);
+  // Without the foot's words on the screen they are said up here, unless the banner says them.
+  const quiet = connection.state === "reconnecting" || connection.state === "unknown";
+  const notice = quiet ? STATE_WORDS[connection.state] : connection.readOnly ? "Read only" : null;
+  const status = notice && (narrow || collapsed) ? <span className="ck-shell__status">{notice}</span> : null;
 
   return (
     <div
+      ref={shellRef}
       className="ck-shell"
-      data-collapsed={collapsed || undefined}
-      data-mobile={isMobile || undefined}
+      data-narrow={narrow || undefined}
       data-desktop-chrome={desktopChrome || undefined}
-      data-inspector-open={showInspector || undefined}
     >
       {desktopChrome ? (
-        <header className="ck-titlebar" aria-label="Window chrome">
+        <div className="ck-titlebar">
           <div className="ck-titlebar__drag electrobun-webkit-app-region-drag" data-electrobun-drag="" />
-        </header>
+        </div>
       ) : null}
-      {isMobile ? (
-        <header className="ck-topbar">
-          <IconButton
-            label="Open navigation"
-            icon={Menu01Icon}
-            onClick={() => setDrawerOpen(true)}
-            aria-expanded={drawerOpen}
-            aria-controls="ck-drawer"
-          />
-          <span className="ck-topbar__brand">
+      {narrow ? null : rail}
+      {drawer ? (
+        <>
+          <div className="ck-drawer-backdrop" onClick={() => setDrawerOpen(false)} />
+          <div className="ck-drawer" ref={drawerRef} role="dialog" aria-modal="true" aria-label="Navigation">
+            {rail}
+          </div>
+        </>
+      ) : null}
+      <div className="ck-shell__main" inert={drawer}>
+        {narrow ? (
+          <header className="ck-topbar">
+            <IconButton ref={menuRef} label="Open navigation" icon={Menu01Icon} onClick={() => setDrawerOpen(true)} aria-expanded={drawer} />
             <span className="ck-rail__mark" aria-hidden="true">
               {brand.mark}
             </span>
-            {brand.name}
-          </span>
-          <span className="ck-topbar__spacer" />
-          {onOpenCommandPalette ? <IconButton label="Search commands" icon={Search01Icon} onClick={onOpenCommandPalette} /> : null}
-          {onRefresh ? <IconButton label="Refresh" icon={RefreshIcon} onClick={onRefresh} /> : null}
-        </header>
-      ) : null}
-      {isMobile ? (
-        drawerOpen ? (
-          <>
-            <div className="ck-drawer-backdrop" onClick={() => setDrawerOpen(false)} />
-            <div className="ck-drawer" id="ck-drawer" ref={drawerRef} role="dialog" aria-modal="true" aria-label="Navigation">
-              {rail}
-            </div>
-          </>
-        ) : null
-      ) : (
-        rail
-      )}
-      <div className="ck-shell__main">
-        {hasTopStrip ? (
+            <span className="ck-rail__brand-name">{brand.name}</span>
+            {status}
+            <IconButton label="Search" icon={Search01Icon} onClick={() => setSearching(true)} />
+            {onRefresh ? <IconButton label="Refresh" icon={RefreshIcon} onClick={onRefresh} /> : null}
+          </header>
+        ) : (
           <div className="ck-topstrip">
+            <IconButton label={collapsed ? "Expand the sidebar" : "Collapse the sidebar"} icon={SidebarLeftIcon} size="sm" aria-expanded={!collapsed} aria-controls="ck-rail" onClick={toggleRail} />
+            {status}
             <span className="ck-topstrip__spacer" />
-            {onOpenCommandPalette ? (
-              <Button variant="quiet" size="sm" icon={Search01Icon} onClick={onOpenCommandPalette} className="ck-topstrip__search">
-                <span>Search</span>
-                <kbd className="ck-kbd">Cmd+K</kbd>
-              </Button>
-            ) : null}
+            <Button variant="quiet" size="sm" icon={Search01Icon} onClick={() => setSearching(true)}>
+              Search <kbd className="ck-kbd">{formatShortcut("Meta+K", platform)}</kbd>
+            </Button>
             {onRefresh ? <IconButton label="Refresh" icon={RefreshIcon} size="sm" onClick={onRefresh} /> : null}
           </div>
+        )}
+        <ConnectionBanner {...connection} onOpenSettings={activeId === "settings" ? undefined : openSettings} />
+        {accessRequests && accessRequests.requests.length > 0 ? (
+          <div className="ck-shell__asks">
+            <AccessRequests app={brand.name} {...accessRequests} />
+          </div>
         ) : null}
-        {banner ? <div className="ck-shell__banner">{banner}</div> : null}
         <div className="ck-shell__body">
-          <main className="ck-shell__content">{children}</main>
-          {showInspector ? inspector : null}
+          <main className="ck-shell__content">
+            <NarrowContext.Provider value={narrow}>{children}</NarrowContext.Provider>
+          </main>
+          {inspector ? <Inspector {...inspector} /> : null}
         </div>
       </div>
+      <CommandPalette open={searching} onOpenChange={setSearching} items={found} placeholder={searchPlaceholder} />
     </div>
   );
 }

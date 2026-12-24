@@ -80,10 +80,24 @@ Companion Kit defines a Calm Dark Graphite Monochrome system with a single Signa
 
 ## Layout & Chrome
 
-- Left rail: `220px` fixed collapsible rail (`Cmd+\`), scrollable vertically so the bottom `Settings` row never clips.
-- Desktop titlebar: `40px` hidden-inset drag strip (`trafficLightOffset: { x: 10, y: 10 }`).
-- Mobile breakpoint (`<= 680px`): top bar with slide-over navigation drawer.
-- Right inspector drawer: `380px` collapsible detail pane (`Esc` to close).
+One frame for every app. An app hands over facts and the kit decides how they look, so there is no slot in it for an app's own layout. `packages/ui/src/shell/types.ts` has every fact. `MOVING.md` says what each app has to change.
+
+- Sidebar: `220px`, or `56px` collapsed (`Cmd+\`), and `92px` in a Mac window, where the three window buttons lie on it. At the top always the app's name, and under it what is open, if there can be more than one. Then three to five places in one flat list. The foot stays in view, with the connection and Settings, once.
+- A number beside a place is something that waits for the owner, and says what to do: "3 to review". Totals stand on the page. If those things have a place of their own, the number is a link of its own after the row's. Collapsed, it belongs to the row, and `Cmd+K` still leads there.
+- Number keys (`Cmd+1` to `9`, in the order of the places) are shown in the search and not in the sidebar.
+- Connection: a dot and the server's name while it is live. Otherwise the state in words, with a glyph of its own shape. "Read only" stands under it. Collapsed or narrow, where the foot has no room for words, they stand above the page.
+- A bar across the top only when something is wrong and there is something to do about it, or another server is offered. While the app tries again by itself, only the foot says so.
+- Offline, the page and the numbers stay. The bar and the foot say how old they are, and the app goes on trying. Where nothing has been read yet, the page is one plain sentence that says so, and there are no numbers.
+- A refused access key hides what was read. The shell does it by itself: the page, the numbers, what is open, the search beyond the places, requests for access, the inspector, and in Settings all but the server, signing out, light or dark and the desktop. The page says why.
+- Times are for people: "just now", "2 min ago", "09:41", with the exact one on hover. `When` in `packages/ui/src/time.tsx` writes all of them.
+- Settings: server, the app's own section if it has one, keys, agent, appearance, desktop. The rows for the server, signing out and light or dark are the kit's.
+- Mac window: a `40px` lane at the top moves it. The strip with Search and Refresh lies in the same `40px`. The shell fills the window by itself.
+- The Mac's three buttons lie over the page from `19` to `73px` across and `19` to `33px` down: AppKit starts at 9, and `trafficLightOffset: { x: 10, y: 10 }` is added to that. Whatever reaches the window's top left corner starts below the lane: the sidebar, the top bar, the drawer, and the inspector in a narrow window. The preview draws the buttons there.
+- A Mac window runs without Electrobun's sandbox, or the lane doesn't move it. So no script but the app's own may run in it: `sandbox` in `packages/desktop/src/host/window.ts` says what that means for HTML from elsewhere.
+- Under a bar or a request the page starts as far down as it does under the empty strip.
+- On a website the shell is as large as its place on the page. At `680px` of its own width, not the window's, the sidebar becomes a top bar with a drawer. While the page scrolls, the sidebar stays in view.
+- Inspector: the details of one picked thing, `380px` on the right, or the whole window where that is narrow. `Esc` closes it. The app gives its title and what is in it, and the shell draws the rest.
+- Text in badges and key boxes is centered on its capitals (`text-box`), because fonts differ in the room they leave around a line.
 
 ## Opening an app
 

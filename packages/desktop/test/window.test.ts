@@ -126,6 +126,8 @@ describe("main window frame defaults", () => {
     expect(opts.frame).toEqual({ width: 1000, height: 700 });
     expect(opts.activate).toBe(true);
     expect(opts.backgroundColor).toMatch(/^#[0-9A-F]{6}$/);
+    // Without this the title bar's lane doesn't move the window.
+    expect(opts.sandbox).toBe(false);
   });
 
   test("honors explicit bounds above the minimum and falls back below it", () => {

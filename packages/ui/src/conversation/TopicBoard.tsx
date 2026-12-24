@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { GROUPS, type GroupLabels, type Topic } from "./types.js";
 import { initialsOf, OwnerWords, TouchMarks } from "./people.js";
-import { ago, fullStamp, parseWhen } from "./words.js";
+import { When } from "../time.js";
 
 export interface TopicsProps {
   /** In the order they should be shown. */
@@ -59,9 +59,7 @@ function Groups({ topics, labels, now, hrefOf, onOpen, view }: TopicsProps & { v
                       <OwnerWords topic={t} initials={initials} />
                     </span>
                     <TouchMarks people={t.people} initials={initials} />
-                    <time className="conv-item__when" dateTime={t.lastAt} title={fullStamp(parseWhen(t.lastAt))}>
-                      {ago(parseWhen(t.lastAt), now.getTime())}
-                    </time>
+                    <When className="conv-item__when" iso={t.lastAt} now={now} />
                   </a>
                 ))}
               </div>

@@ -1,17 +1,17 @@
 import { describe, expect, it } from "bun:test";
+import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Icon } from "../src/primitives/Icon";
 import {
-  DashboardSquare01Icon,
   ServerStack01Icon,
   UserIcon,
   Settings01Icon,
 } from "@hugeicons/core-free-icons";
-import { AppShell, type ShellNavGroup } from "../src/shell/AppShell";
-import { InspectorDrawer } from "../src/shell/InspectorDrawer";
-import { SettingsShell, SETTINGS_SECTIONS, ServerLatencyRow, LocalLanNotice, AgentTransportTabs } from "../src/shell/SettingsShell";
+import { AppShell, type AppShellProps } from "../src/shell/AppShell";
+import type { ShellConnection, ShellPlace } from "../src/shell/types";
+import { When } from "../src/time";
+import { SettingsShell } from "../src/shell/SettingsShell";
 import { ConnectionBanner } from "../src/status/ConnectionBanner";
-import { EmptyState, ErrorState, RecoveryState, OneTimeTokenReveal } from "../src/status/States";
+import { EmptyState, ErrorState, OneTimeTokenReveal } from "../src/status/States";
 import { Badge, Card, CardContent, CardHeader, StatusDot, Spinner } from "../src/primitives/StatusBits";
 import { Dialog } from "../src/primitives/Dialog";
 import { CodeBlock } from "../src/primitives/CodeBlock";
@@ -27,172 +27,143 @@ import { CopyButton } from "../src/primitives/CopyButton";
 
 const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
-const GROUPS: ShellNavGroup[] = [
-  {
-    id: "views",
-    heading: "Views",
-    count: 2,
-    collapsible: true,
-    items: [
-      { id: "overview", label: "Overview", icon: <Icon icon={DashboardSquare01Icon} />, shortcutIndex: 1 },
-      { id: "servers", label: "Servers", icon: <Icon icon={ServerStack01Icon} />, badgeCount: 3, shortcutIndex: 2 },
-      { id: "people", label: "People", icon: <Icon icon={UserIcon} />, badgeCount: 1200, badgeTone: "warn" },
-    ],
-  },
+const words = (node: ReactElement) => text(renderToStaticMarkup(node)).replace(/\s+/g, " ").trim();
+const noop = () => undefined;
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+
+const PLACES: ShellPlace[] = [
+  { id: "queue", label: "Queue", icon: ServerStack01Icon },
+  { id: "talk", label: "Discussion", icon: UserIcon, waiting: { count: 1, todo: "answer" } },
 ];
 
-function shell(overrides: Partial<Parameters<typeof AppShell>[0]> = {}) {
-  return renderToStaticMarkup(
-    <AppShell
-      brand={{ name: "Companion Kit", mark: <Icon icon={DashboardSquare01Icon} size={14} /> }}
-      groups={GROUPS}
-      activeId="servers"
-      onSelect={() => undefined}
-      connection={{ state: "live", serverLabel: "local.example:4400", onOpenSettings: () => undefined }}
-      {...overrides}
-    >
-      <p>Main content</p>
-    </AppShell>,
+function shell(overrides: Partial<AppShellProps<string>> = {}) {
+  return (
+    <AppShell brand={{ name: "Kit", mark: null }} places={PLACES} activeId="queue" onSelect={noop} connection={{ state: "live", serverLabel: "basil.lan" }} {...overrides}>
+      <p>Page</p>
+    </AppShell>
   );
 }
 
 describe("AppShell", () => {
-  it("renders the rail, active row, counts, shortcut hints and the connection footer", () => {
-    const html = shell();
-    expect(html).toContain('class="ck-rail"');
-    expect(html).toContain('data-active="true"');
-    expect(html).toContain('aria-current="page"');
-    expect(html).toContain("ck-rail__marker");
-    expect(text(html)).toContain("Views");
-    expect(html).toContain("ck-rail__count ck-num");
-    expect(html).toContain(">2<");
-    expect(html).toContain("999+");
-    expect(html).toContain("ck-rail__connection");
-    expect(html).toContain("local.example:4400");
-    expect(text(html)).toContain("Settings");
-    expect(html).toContain("Cmd+,");
-    expect(html).toContain('data-tone="ok"');
+  it("has one Settings, even for an app that hands over its own", () => {
+    const html = renderToStaticMarkup(shell({ places: [...PLACES, { id: "settings", label: "Settings", icon: Settings01Icon }] }));
+    expect(html.match(/>Settings</g)).toHaveLength(1);
   });
 
-  it("adds the 40px desktop drag strip only when desktopChrome is on", () => {
-    expect(shell({ desktopChrome: true })).toContain("ck-titlebar");
-    expect(shell()).not.toContain("ck-titlebar");
+  it("marks where you are, Settings included", () => {
+    const current = (activeId: string | null) => /<a[^>]*aria-current="page"[^>]*>.*?<\/a>/.exec(renderToStaticMarkup(shell({ activeId })))?.[0] ?? "";
+    expect(text(current("queue"))).toContain("Queue");
+    expect(text(current("settings"))).toContain("Settings");
+    expect(current(null)).toBe("");
   });
 
-  it("tags the drag lane with Electrobun 2's drag class so the preload hit-tests it", () => {
-    const html = shell({ desktopChrome: true });
-    expect(html).toContain('class="ck-titlebar__drag electrobun-webkit-app-region-drag"');
-    expect(html).toContain('data-electrobun-drag=""');
+  it("says what waits for the owner in words, and nothing when nothing does", () => {
+    expect(words(shell())).toContain("1 to answer");
+    const none = words(shell({ places: [{ ...PLACES[1]!, waiting: { count: 0, todo: "answer" } }] }));
+    expect(none).not.toContain("to answer");
+    expect(words(shell({ settings: { waiting: { count: 2, todo: "approve" } } }))).toContain("2 to approve");
   });
 
-  it("wires the top strip search and refresh controls when handlers are given", () => {
-    const html = shell({ onOpenCommandPalette: () => undefined, onRefresh: () => undefined });
-    expect(html).toContain("ck-topstrip");
-    expect(html).toContain("Cmd+K");
-    expect(html).toContain('aria-label="Refresh"');
+  it("shows no number keys in the sidebar", () => {
+    expect(words(shell())).not.toMatch(/Cmd\+[1-9,]/);
   });
 
-  it("shows a banner, and an inspector only when open", () => {
-    const banner = <span>Switch offer</span>;
-    const inspector = (
-      <InspectorDrawer title="Details" open onClose={() => undefined}>
-        <p>Inside</p>
-      </InspectorDrawer>
-    );
-    const closed = shell({ banner, inspector, inspectorOpen: false });
-    expect(closed).toContain("Switch offer");
-    expect(closed).not.toContain("ck-inspector");
-    const open = shell({ banner, inspector, inspectorOpen: true });
-    expect(open).toContain("ck-inspector");
-    expect(open).toContain('data-inspector-open="true"');
+  it("names the server while it is live, and the state in words when it isn't", () => {
+    const foot = (connection: ShellConnection) => words(shell({ connection }));
+    expect(foot({ state: "live", serverLabel: "basil.lan" })).toContain("Connected to basil.lan");
+    expect(foot({ state: "live" })).toContain("Connected");
+    expect(foot({ state: "live", readOnly: true })).toContain("Read only");
+    expect(foot({ state: "reconnecting", serverLabel: "basil.lan", lastReadAt: ago(2) })).toMatch(/Reconnecting\s*basil.lan\s*Last read 2 min ago/);
+    expect(foot({ state: "offline" })).toContain("Offline");
+    expect(foot({ state: "unauthorized" })).toContain("Access key refused");
+    expect(foot({ state: "unknown" })).toContain("Connecting");
   });
 
-  it("maps every connection state to an honest label and dot tone", () => {
-    const cases = [
-      ["live", "Live", "ok"],
-      ["reconnecting", "Reconnecting", "warn"],
-      ["offline", "Offline", "danger"],
-      ["unauthorized", "Sign in needed", "danger"],
-      ["unknown", "Status unknown", "neutral"],
-    ] as const;
-    for (const [state, label, tone] of cases) {
-      const html = shell({ connection: { state, serverLabel: "srv", onOpenSettings: () => undefined } });
-      expect(text(html)).toContain(label);
-      expect(html).toContain(`<span class="ck-dot" data-tone="${tone}" aria-hidden="true"></span>`);
-    }
+  it("keeps the drag lane that Electrobun looks for, only in a Mac window", () => {
+    expect(renderToStaticMarkup(shell({ desktopChrome: true }))).toContain("electrobun-webkit-app-region-drag");
+    expect(renderToStaticMarkup(shell())).not.toContain("electrobun-webkit-app-region-drag");
   });
 
-  it("renders railActions, footerExtra, brand subtitle, href and testId", () => {
-    const html = renderToStaticMarkup(
-      <AppShell
-        brand={{ name: "Companion Kit", mark: <Icon icon={DashboardSquare01Icon} size={14} />, subtitle: "Workspace" }}
-        groups={[
-          {
-            id: "views",
-            heading: "Views",
-            items: [
-              { id: "overview", label: "Overview", icon: <Icon icon={DashboardSquare01Icon} />, href: "/overview", testId: "nav-overview" },
-              { id: "servers", label: "Servers", icon: <Icon icon={ServerStack01Icon} /> },
-            ],
-          },
-        ]}
-        activeId="overview"
-        onSelect={() => undefined}
-        connection={{ state: "live", serverLabel: "local.example:4400", onOpenSettings: () => undefined }}
-        railActions={<button type="button" className="ck-btn">New item</button>}
-        footerExtra={<span className="ck-rail__version">v0.1.0</span>}
-      >
-        <p>Main</p>
-      </AppShell>,
-    );
-    expect(text(html)).toContain("Workspace");
-    expect(html).toContain("ck-rail__brand-subtitle");
-    expect(html).toContain("ck-rail__actions");
-    expect(text(html)).toContain("New item");
-    expect(html).toContain("ck-rail__footer-extra");
-    expect(text(html)).toContain("v0.1.0");
-    expect(html).toContain('href="/overview"');
-    expect(html).toContain('data-testid="nav-overview"');
-    // Items without href keep the legacy hash anchor and carry no test id.
-    expect(html).toContain('href="#servers"');
-    expect(html.match(/data-testid=/g)?.length).toBe(1);
-    // Backward compatible: no subtitle, no actions, no footer extra by default.
-    const plain = shell();
-    expect(plain).not.toContain("ck-rail__brand-subtitle");
-    expect(plain).not.toContain("ck-rail__actions");
-    expect(plain).not.toContain("ck-rail__footer-extra");
+  it("draws the inspector from what was picked, and nothing while nothing is", () => {
+    const picked = { title: "nightly-backup", subtitle: "Schedule", actions: <button>Copy</button>, content: <p>Runs at 03:00</p>, onClose: noop };
+    for (const part of ["nightly-backup", "Schedule", "Copy", "Runs at 03:00"]) expect(words(shell({ inspector: picked }))).toContain(part);
+    for (const inspector of [undefined, null]) expect(renderToStaticMarkup(shell({ inspector }))).not.toContain("<aside");
   });
 
-  it("renders a mobile topbar (menu trigger) instead of a static rail when isMobile", () => {
-    // Server render uses the desktop branch; the mobile branch is exercised in the DOM test below.
-    expect(shell()).toContain('aria-label="Navigation"');
+  it("puts agents that ask to be let in above the page, under the app's name", () => {
+    const request = { id: "r", phrase: "amber-cedar-41", access: "read" as const, project: "shop", project_name: "Shop", holder: "Claude" };
+    expect(words(shell({ accessRequests: { requests: [request], onAnswer: noop } }))).toContain("Shop wants to look at Kit");
+  });
+
+  describe("when the server can't be read", () => {
+    const request = { id: "r", phrase: "amber-cedar-41", access: "read" as const, project: "shop", project_name: "Shop", holder: "Claude" };
+    const read: Partial<AppShellProps<string>> = {
+      brand: { name: "Kit", mark: null, open: "Harbour Books" },
+      settings: { waiting: { count: 2, todo: "approve" } },
+      accessRequests: { requests: [request], onAnswer: noop },
+      inspector: { title: "nightly-backup", content: "Runs at 03:00", onClose: noop },
+    };
+    const WHAT_WAS_READ = ["Page", "Harbour Books", "1 to answer", "2 to approve", "Shop wants", "nightly-backup", "Runs at 03:00"];
+    const said = (state: ShellConnection["state"], more: Partial<AppShellProps<string>> = {}) => words(shell({ ...read, connection: { state, serverLabel: "basil.lan", lastReadAt: ago(8) }, ...more }));
+
+    it("offline keeps everything that was read, and says how old it is above the page and in the foot", () => {
+      const offline = said("offline");
+      for (const part of WHAT_WAS_READ) expect(offline).toContain(part);
+      expect(offline.match(/Last read 8 min ago/g)).toHaveLength(2);
+    });
+
+    it("a refused access key hides all of it, says why, and leaves the ways around the app", () => {
+      const refused = said("unauthorized");
+      for (const part of WHAT_WAS_READ) expect(refused).not.toContain(part);
+      expect(refused).toContain("Hidden while the access key is refused");
+      expect(refused).toContain("What was read from basil.lan comes back once it accepts a key.");
+      for (const part of ["Kit", "Queue", "Discussion", "Settings"]) expect(refused).toContain(part);
+    });
+
+    it("a refused access key leaves Settings open, where it is put right", () => {
+      const settings = said("unauthorized", { activeId: "settings" });
+      expect(settings).toContain("Page");
+      expect(settings).not.toContain("Hidden while");
+      expect(settings).not.toContain("1 to answer");
+    });
   });
 });
 
 describe("ConnectionBanner", () => {
-  it("never says Live without a read: a live state with no lastReadAt is shown as unknown", () => {
-    const html = renderToStaticMarkup(<ConnectionBanner state="live" serverLabel="srv" />);
-    expect(html).toContain('data-tone="neutral"');
-    expect(text(html)).toContain("Status unknown");
-    expect(text(html)).toContain("No signal from srv yet");
-    expect(text(html)).toContain("Nothing has been read");
-    expect(html).not.toContain('data-tone="ok"');
+  const offer = { serverLabel: "percy.lan", onSwitch: noop, onKeep: noop };
+
+  it("says nothing while all is well, or while the app tries again by itself", () => {
+    for (const state of ["live", "unknown", "reconnecting"] as const) expect(words(<ConnectionBanner state={state} serverLabel="basil.lan" lastReadAt={ago(1)} />)).toBe("");
   });
 
-  it("says Live with a read, and offers Reconnect when offline", () => {
-    const live = renderToStaticMarkup(<ConnectionBanner state="live" serverLabel="srv" lastReadAt="4:34 PM" />);
-    expect(live).toContain('data-tone="ok"');
-    expect(text(live)).toContain("Last read at 4:34 PM");
-    const offline = renderToStaticMarkup(<ConnectionBanner state="offline" lastReadAt="4:34 PM" onReconnect={() => undefined} />);
-    expect(offline).toContain('data-tone="danger"');
-    expect(text(offline)).toContain("Offline");
-    expect(text(offline)).toContain("Reconnect");
-    expect(offline).toContain("ck-banner__dot");
+  it("offers another server, and says which one stays", () => {
+    const html = words(<ConnectionBanner state="live" serverLabel="basil.lan" offer={offer} />);
+    expect(html).toContain("Found another server, percy.lan.");
+    expect(html).toContain("Keep basil.lan");
+  });
+
+  it("says what is wrong, how old the page is, and what can be done", () => {
+    const offline = words(<ConnectionBanner state="offline" serverLabel="basil.lan" lastReadAt={ago(8)} onReconnect={noop} />);
+    expect(offline).toContain("Can't reach basil.lan. Last read 8 min ago.");
+    expect(offline).toContain("Try again");
+    expect(words(<ConnectionBanner state="offline" />)).toContain("Nothing has been read yet.");
+    expect(words(<ConnectionBanner state="unauthorized" onOpenSettings={noop} />)).toContain("Access key refused");
+  });
+});
+
+describe("When", () => {
+  it("writes a time for people, with the exact one on hover", () => {
+    const now = new Date(2026, 11, 24, 21, 30);
+    const at = (d: Date) => renderToStaticMarkup(<When iso={d.toISOString()} now={now} />);
+    expect(at(new Date(2026, 11, 24, 21, 28))).toContain(">2 min ago<");
+    expect(at(new Date(2026, 11, 24, 9, 1))).toContain(">09:01<");
+    expect(at(new Date(2026, 11, 24, 9, 1))).toContain('title="Dec 24, 2026, 09:01"');
+    expect(renderToStaticMarkup(<When iso="last Tuesday" />)).toBe("last Tuesday");
   });
 });
 
 describe("status screens", () => {
-  it("EmptyState, ErrorState and RecoveryState carry their words and one action", () => {
+  it("EmptyState and ErrorState carry their words and one action", () => {
     const empty = renderToStaticMarkup(<EmptyState title="Nothing here yet" description="Add a server." action={{ label: "Add server", onClick: () => undefined }} />);
     expect(text(empty)).toContain("Nothing here yet");
     expect(text(empty)).toContain("Add server");
@@ -200,9 +171,6 @@ describe("status screens", () => {
     expect(text(err)).toContain("Broken");
     expect(err).toContain('role="alert"');
     expect(err).toContain("ck-state__glyph--danger");
-    const rec = renderToStaticMarkup(<RecoveryState title="Offline" lastReadAt="4:34 PM" onReconnect={() => undefined} />);
-    expect(text(rec)).toContain("Last good read");
-    expect(text(rec)).toContain("Reconnect");
   });
 
   it("OneTimeTokenReveal shows the token once with a copy control and a warning", () => {
@@ -213,61 +181,41 @@ describe("status screens", () => {
   });
 });
 
-describe("SettingsShell ergonomic slots", () => {
-  it("renders railActions and footerExtra without changing the default tabs layout", () => {
-    const plain = renderToStaticMarkup(<SettingsShell />);
-    expect(plain).not.toContain("ck-settings__side");
-    expect(plain).toContain("ck-settings__tabs");
-    const withSlots = renderToStaticMarkup(
-      <SettingsShell railActions={<span>Rail action</span>} footerExtra={<span>Footer extra</span>} />,
-    );
-    expect(withSlots).toContain("ck-settings__side");
-    expect(text(withSlots)).toContain("Rail action");
-    expect(text(withSlots)).toContain("Footer extra");
-    expect(withSlots).toContain('aria-label="Settings sections"');
-  });
-});
+describe("SettingsShell", () => {
+  const base = { connection: { state: "live", serverLabel: "basil.lan", readOnly: true, lastReadAt: ago(3) } as ShellConnection, account: { name: "kim@harbour.example", onSignOut: noop }, colorScheme: "dark" as const, onColorSchemeChange: noop };
+  const sections = (node: ReactElement) => [...renderToStaticMarkup(node).matchAll(/<button[^>]*role="tab"[^>]*>(.*?)<\/button>/g)].map((m) => text(m[1]!));
 
-describe("InspectorDrawer and SettingsShell", () => {
-  it("renders the 380px pane only when open", () => {
-    expect(renderToStaticMarkup(<InspectorDrawer title="Details" open={false} onClose={() => undefined}>x</InspectorDrawer>)).toBe("");
-    const html = renderToStaticMarkup(<InspectorDrawer title="Details" subtitle="Selected" open onClose={() => undefined}>x</InspectorDrawer>);
-    expect(html).toContain("ck-inspector");
-    expect(text(html)).toContain("Details");
-    expect(text(html)).toContain("Selected");
+  it("always has the server and light or dark, and lists the rest only when there is something in it", () => {
+    expect(sections(<SettingsShell {...base} />)).toEqual(["Server & Connection", "Appearance"]);
+    expect(sections(<SettingsShell {...base} panes={{ desktop: <p />, keys: <p /> }} />)).toEqual(["Server & Connection", "Access & Keys", "Appearance", "Desktop & Alerts"]);
   });
 
-  it("lists the five settings sections in family order", () => {
-    expect(SETTINGS_SECTIONS.map((s) => s.id)).toEqual(["server", "keys", "agent", "appearance", "desktop"]);
-    expect(SETTINGS_SECTIONS.map((s) => s.label)).toEqual(["Server & Connection", "Access & Keys", "Connect an AI Agent", "Appearance", "Desktop & Alerts"]);
+  it("takes one section of the app's own", () => {
+    const own = { label: "Sending", icon: UserIcon, pane: <p>Sender</p> };
+    expect(sections(<SettingsShell {...base} ownSection={own} />)).toEqual(["Server & Connection", "Sending", "Appearance"]);
+    expect(words(<SettingsShell {...base} ownSection={own} section="own" />)).toContain("Sender");
   });
 
-  it("shows only the visible sections and the active pane", () => {
-    const html = renderToStaticMarkup(
-      <SettingsShell section="keys" showDesktop={false} panes={{ keys: <p>Key pane</p> }} colorScheme="dark" />,
-    );
-    expect(text(html)).toContain("Access & Keys");
-    expect(text(html)).not.toContain("Desktop & Alerts");
-    expect(text(html)).toContain("Key pane");
-    expect(html).toContain('data-section="keys"');
+  it("shows the same rows for the server and signing out, and then what the app adds", () => {
+    const html = words(<SettingsShell {...base} onChangeServer={noop} panes={{ server: <p>Machines</p> }} />);
+    for (const part of ["basil.lan", "Connected.", "Last read 3 min ago.", "Read only", "Change server", "kim@harbour.example", "Sign out", "Machines"]) expect(html).toContain(part);
+    expect(words(<SettingsShell {...base} account={null} />)).not.toContain("Sign out");
   });
 
-  it("built-in Appearance pane gets a System | Dark | Light control", () => {
-    const html = renderToStaticMarkup(<SettingsShell section="appearance" colorScheme="system" />);
-    const labels = [...html.matchAll(/role="radio"[^>]*>([^<]+)</g)].map((m) => m[1]);
-    expect(labels).toEqual(["System", "Dark", "Light"]);
-    expect(html).toContain('aria-checked="true"');
+  it("keeps the server, signing out, light or dark and this computer when the access key is refused, and nothing that was read", () => {
+    const own = { label: "Sending", icon: UserIcon, pane: <p>Sender</p> };
+    const panes = { server: <p>Machines</p>, keys: <p>Keys</p>, agent: <p>Agent</p>, desktop: <p>Menu bar</p> };
+    const all = { ...base, ownSection: own, panes };
+    expect(sections(<SettingsShell {...all} connection={{ state: "offline" }} />)).toHaveLength(6);
+    const refused = { ...all, connection: { state: "unauthorized" } as ShellConnection };
+    expect(sections(<SettingsShell {...refused} />)).toEqual(["Server & Connection", "Appearance", "Desktop & Alerts"]);
+    const html = words(<SettingsShell {...refused} onChangeServer={noop} />);
+    for (const part of ["Access key refused.", "Change server", "Sign out"]) expect(html).toContain(part);
+    expect(html).not.toContain("Machines");
   });
 
-  it("renders the server latency row, LAN notice and agent transport seam", () => {
-    expect(text(renderToStaticMarkup(<ServerLatencyRow latencyMs={42} lastReadAt="4:34 PM" onRefresh={() => undefined} />))).toContain("42 ms");
-    expect(text(renderToStaticMarkup(<ServerLatencyRow />))).toContain("No reading yet");
-    expect(text(renderToStaticMarkup(<LocalLanNotice />))).toContain("Local LAN (unencrypted)");
-    const agent = renderToStaticMarkup(<AgentTransportTabs value="acp" onChange={() => undefined} panes={{ mcp: <p>MCP pane</p>, acp: <p>ACP pane</p> }} />);
-    expect(text(agent)).toContain("MCP");
-    expect(text(agent)).toContain("Hooks");
-    expect(text(agent)).toContain("ACP");
-    expect(text(agent)).toContain("ACP pane");
+  it("opens the server's section where the one asked for isn't there", () => {
+    expect(words(<SettingsShell {...base} section="desktop" />)).toContain("Connected.");
   });
 });
 
@@ -283,7 +231,7 @@ describe("primitives", () => {
   });
 
   it("Badge, Card, StatusDot, Spinner", () => {
-    expect(renderToStaticMarkup(<Badge tone="accent" dot>Live</Badge>)).toContain("ck-badge--accent");
+    expect(renderToStaticMarkup(<Badge tone="accent" dot>Live</Badge>)).toContain('data-tone="accent"');
     expect(renderToStaticMarkup(<Card>Body</Card>)).toContain("ck-card--surface");
     expect(renderToStaticMarkup(<StatusDot tone="warn" label="Stale" />)).toContain('data-tone="warn"');
     expect(renderToStaticMarkup(<Spinner />)).toContain('role="status"');
@@ -318,7 +266,6 @@ describe("primitives", () => {
 
   it("Badge info tone, CardHeader and CardContent", () => {
     const info = renderToStaticMarkup(<Badge tone="info">Updated</Badge>);
-    expect(info).toContain("ck-badge--info");
     expect(info).toContain('data-tone="info"');
     const card = renderToStaticMarkup(
       <Card padded={false}>

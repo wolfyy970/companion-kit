@@ -1,43 +1,97 @@
-/** Shared shell types. */
+/**
+ * The facts an app hands to the shell. The shell decides how they look, so there is
+ * nothing here an app could lay out: words, numbers, icons from the one set, and what to do.
+ */
 import type { ReactNode } from "react";
+import type { IconSvgElement } from "../primitives/Icon.js";
 
-export interface ShellNavItem {
-  id: string;
+/**
+ * Something that waits for the owner to act. Not a total: how many things there are stands
+ * on the page. `todo` is what makes the difference, because a total has nothing to put there.
+ */
+export interface WaitingForOwner {
+  count: number;
+  /** What the owner has to do, as a verb: "review", "answer", "look at". Read as "3 to review". */
+  todo: string;
+  /** Something is wrong now. Without it, it can wait. */
+  urgent?: boolean;
+  /** Where those things are, if that is a place of its own, such as a review queue. The number is then pressed by itself. */
+  leadsTo?: { href?: string; onSelect: () => void };
+}
+
+/** A place to go in the app. Three to five of them, in the order of Cmd+1 to 9. Settings isn't one: the shell adds it. */
+export interface ShellPlace<Id extends string = string> {
+  /** Any of the app's own ids. The type of those may have "settings" in it, and a place still can't be that. */
+  id: Exclude<Id, "settings">;
   label: string;
-  /** 16px @hugeicons stroke 1.5 node. */
-  icon: ReactNode;
-  badgeCount?: number;
-  badgeTone?: "neutral" | "warn" | "danger";
-  /** Cmd+1..9. */
-  shortcutIndex?: number;
-  /** Optional link target. When set, the item renders as a real anchor so host routers can own navigation. */
+  icon: IconSvgElement;
+  waiting?: WaitingForOwner;
+  /** Its address, if it has one, to open it in a new tab. A plain press only calls `onSelect`. */
   href?: string;
-  /** Optional data-testid applied to the item anchor. */
   testId?: string;
 }
 
-export interface ShellNavGroup {
-  id: string;
-  /** Uppercase micro-heading in --color-faint. */
-  heading?: string;
-  /** Right-aligned tabular count. */
-  count?: number;
-  collapsible?: boolean;
-  items: ShellNavItem[];
-}
-
-export interface AppShellBrand {
-  name: string;
-  mark: ReactNode;
-  /** Optional quiet second line under the brand name. */
+/** One thing that was picked, with its details beside the page. The shell draws the pane and closes it on Esc. */
+export interface ShellInspector {
+  title: string;
   subtitle?: string;
+  /** Quiet buttons beside the title, such as a `CopyButton`. */
+  actions?: ReactNode;
+  content: ReactNode;
+  onClose: () => void;
 }
 
+export interface ShellBrand {
+  /** What people call the app. Always this, and never what is open in it. */
+  name: string;
+  /** The app's mark, 20px. A picture without a size, or with a larger one, is drawn at that. */
+  mark: ReactNode;
+  /** What is open, such as a product or a map, if there can be more than one. */
+  open?: string;
+}
+
+/**
+ * - `unknown`: nobody has answered yet, and nobody has failed to.
+ * - `reconnecting`: the app tries again by itself. There is nothing for anybody to do.
+ * - `offline`: it did not work. The app goes on trying, and goes on showing what it last read:
+ *   the shell says how old that is, from `lastReadAt`.
+ * - `unauthorized`: the server refused the access key. The shell hides what was read with it.
+ */
 export type ConnectionState = "live" | "reconnecting" | "offline" | "unauthorized" | "unknown";
 
-export interface AppShellConnection {
-  state: ConnectionState;
+/** Another server that was found. It is offered, never switched to. */
+export interface ServerOffer {
   serverLabel: string;
-  lastReadAt?: string;
-  onOpenSettings: () => void;
+  onSwitch: () => void;
+  onKeep: () => void;
+  /** The switch is under way. */
+  pending?: boolean;
 }
+
+/** Where the app reads from. The same object goes to `AppShell` and to `SettingsShell`. */
+export interface ShellConnection {
+  state: ConnectionState;
+  /** The server as a person knows it: "basil.lan". Without one it says "Connected". */
+  serverLabel?: string;
+  /** The app may look and change nothing. */
+  readOnly?: boolean;
+  /** The last good read, ISO 8601. Absent, nothing has been read yet. */
+  lastReadAt?: string;
+  onReconnect?: () => void;
+  offer?: ServerOffer;
+  /** Shown in Settings only. */
+  address?: string;
+  /** Shown in Settings only. */
+  latencyMs?: number;
+  /** What is sent could be read by others on the network. Shown in Settings only. */
+  unencrypted?: boolean;
+}
+
+/** The words for each state, the same wherever it is shown. */
+export const STATE_WORDS: Record<ConnectionState, string> = {
+  live: "Connected",
+  reconnecting: "Reconnecting",
+  offline: "Offline",
+  unauthorized: "Access key refused",
+  unknown: "Connecting",
+};

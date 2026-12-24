@@ -20,6 +20,20 @@ export interface CompanionWindowOptions {
   activate: boolean;
   allowedProtocols: { views: boolean; appData: boolean };
   navigationRules: string;
+  /**
+   * Always false. Electrobun 2.0.8 moves the window from a script that it only puts into a
+   * page without its sandbox, and the RPC of Profile A goes the same way. It is Electrobun's
+   * default too, so writing it here changes nothing: the shell's lane depends on it.
+   *
+   * It isn't the sandbox of the operating system, and turning it off takes nothing from
+   * WebKit's own. What it opens is Electrobun's bridge: a script that runs in the page can
+   * call the app's RPC, move the window, and open and drive web views of its own. So nobody
+   * else's script may run there. Show HTML that isn't the app's (an email, a page of a
+   * server's) only in an `<iframe sandbox>` without `allow-scripts`, and keep `script-src
+   * 'self'`, as the proxy of Profile B does. A window for a page of somebody else's must not
+   * be made with these options.
+   */
+  sandbox: false;
 }
 
 /**
@@ -117,6 +131,7 @@ export function buildMainWindowOptions(input: BuildWindowOptionsInput): Companio
     activate: true,
     allowedProtocols: { views: viewsEnabled, appData: false },
     navigationRules: JSON.stringify(rules),
+    sandbox: false,
   };
 }
 

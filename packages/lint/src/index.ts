@@ -1,13 +1,14 @@
 /**
  * @companion/lint
  *
- * Deterministic five-rule design-token, icon, Pro-boundary, transport-boundary and
- * hygiene gate for Companion Kit repos. Runs identically under Bun and Node >= 20.19.
+ * Deterministic design-token, icon, Pro-boundary, transport-boundary, hygiene and
+ * kit gate for Companion Kit repos. Runs identically under Bun and Node >= 20.19.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { runHygieneRule } from "./rules/hygiene.js";
 import { runIconsRule } from "./rules/icons.js";
+import { runKitRule } from "./rules/kit.js";
 import { runProBoundaryRule } from "./rules/pro-boundary.js";
 import { runTokensRule } from "./rules/tokens.js";
 import { runTransportBoundaryRule } from "./rules/transport-boundary.js";
@@ -29,6 +30,7 @@ export type {
 } from "./types.js";
 export { runHygieneRule, lintHygieneFile } from "./rules/hygiene.js";
 export { runIconsRule, lintIconsFile, BANNED_ICON_PACKAGES, REQUIRED_ICON_PACKAGE } from "./rules/icons.js";
+export { runKitRule, lintKitFile, lintKitVersions } from "./rules/kit.js";
 export { runProBoundaryRule, lintProBoundaryFile, pathMatchFor } from "./rules/pro-boundary.js";
 export { runTokensRule, lintTokensFile } from "./rules/tokens.js";
 export { runTransportBoundaryRule, lintTransportBoundaryFile } from "./rules/transport-boundary.js";
@@ -100,7 +102,7 @@ export function findConfig(
 }
 
 function emptyCounts(): Record<LintRuleId, number> {
-  return { tokens: 0, icons: 0, "pro-boundary": 0, "transport-boundary": 0, hygiene: 0 };
+  return { tokens: 0, icons: 0, "pro-boundary": 0, "transport-boundary": 0, hygiene: 0, kit: 0 };
 }
 
 function ruleEnabled(rule: LintRuleId, config: ResolvedLintConfig): boolean {
@@ -108,14 +110,15 @@ function ruleEnabled(rule: LintRuleId, config: ResolvedLintConfig): boolean {
   return value !== false;
 }
 
-/** Run the enabled rule groups over already-resolved files. */
-export function runRules(files: ReturnType<typeof scanRepository>, config: ResolvedLintConfig): LintViolation[] {
+/** Run the enabled rule groups over already-resolved files. With a root, the kit's version is checked too. */
+export function runRules(files: ReturnType<typeof scanRepository>, config: ResolvedLintConfig, root?: string): LintViolation[] {
   const violations: LintViolation[] = [];
   if (ruleEnabled("tokens", config)) violations.push(...runTokensRule(files, config));
   if (ruleEnabled("icons", config)) violations.push(...runIconsRule(files, config));
   if (ruleEnabled("pro-boundary", config)) violations.push(...runProBoundaryRule(files, config));
   if (ruleEnabled("transport-boundary", config)) violations.push(...runTransportBoundaryRule(files, config));
   if (ruleEnabled("hygiene", config)) violations.push(...runHygieneRule(files, config));
+  if (ruleEnabled("kit", config)) violations.push(...runKitRule(files, root));
   return violations.sort(compareViolations);
 }
 
@@ -134,7 +137,7 @@ export function lintCompanionRepo(options: LintOptions = {}): LintResult {
   const found = findConfig(root, options.configPath);
   const resolved = resolveConfig(found.config, options);
   const files = scanRepository(root, resolved);
-  const violations = runRules(files, resolved);
+  const violations = runRules(files, resolved, root);
 
   const counts = emptyCounts();
   for (const violation of violations) counts[violation.rule] += 1;

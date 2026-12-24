@@ -3,7 +3,7 @@ import type { ConversationItem, EventItem, GroupLabels, MessageItem, Topic, Who 
 import { BackIcon, CheckIcon } from "./icons.js";
 import { Avatar, byPerson, initialsOf, nobodyYet, type Initials } from "./people.js";
 import { RichText } from "./RichText.js";
-import { at, dayDivider, fullStamp, localDay, parseWhen } from "./words.js";
+import { When, dayDivider, localDay, parseWhen } from "../time.js";
 
 export interface TopicPageProps {
   topic: Topic;
@@ -64,15 +64,6 @@ export function TopicPage(props: TopicPageProps) {
   );
 }
 
-function Time({ iso, now }: { iso: string; now: Date }) {
-  const ms = parseWhen(iso);
-  return (
-    <time dateTime={iso} title={fullStamp(ms)}>
-      {at(ms, now.getTime())}
-    </time>
-  );
-}
-
 // ---------- the conversation ----------
 
 /** How near the end still counts as reading the newest message, in pixels. */
@@ -124,7 +115,7 @@ function EventRow({ event, now }: { event: EventItem; now: Date }) {
           {event.by && <b>{event.by} </b>}
           {event.text}
         </span>
-        <Time iso={event.at} now={now} />
+        <When form="at" iso={event.at} now={now} />
       </span>
     </p>
   );
@@ -144,7 +135,7 @@ function MessageRow({ message, now, initials }: { message: MessageItem; now: Dat
             <b>{message.by.name}</b>
           </>
         )}
-        <Time iso={message.at} now={now} />
+        <When form="at" iso={message.at} now={now} />
       </header>
       <div className="conv-msg__text">
         <p>
@@ -277,7 +268,7 @@ function SidePanel({ topic, now, initials, children }: { topic: Topic; now: Date
                   <span>{last.action}</span>
                   {count > 1 && <small>{count} updates</small>}
                 </span>
-                <Time iso={last.at} now={now} />
+                <When form="at" iso={last.at} now={now} />
               </li>
             ))}
           </ul>
