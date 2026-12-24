@@ -189,6 +189,41 @@ test("a key that was taken back is forgotten once the check refuses it, and is n
   await expect(t.connection.fetch("/v1/notes")).rejects.toThrow();
 });
 
+test("an old refusal cannot erase the same key accepted again while the read is pending", async () => {
+  const t = await openedOnA();
+  const slow = gate();
+  const { get } = t.options.keys;
+  let held = false;
+  t.options.keys.get = async (id) => {
+    // Hold only turnedDown's read after the failed check, not any later read by drop.
+    if (id === A && !held && checks(t) === 2) {
+      held = true;
+      await slow.shut;
+    }
+    return get(id);
+  };
+
+  t.net.at.set(A, server(["another"]));
+  expect((await t.connection.fetch("/v1/other")).status).toBe(401);
+  await settle();
+  expect(checks(t)).toBe(2);
+  expect(held).toBe(true);
+  expect(t.see()).toMatchObject({ at: "key", problem: "taken-back", open: null, server: { id: A } });
+
+  t.net.at.set(A, server(["key-a"]));
+  await t.connection.act({ do: "key", server: A, key: "key-a" });
+  expect(t.see()).toMatchObject({ at: "in", open: { server: { id: A } } });
+  const { open } = t.see();
+  slow.open();
+  await settle();
+  expect(t.see()).toMatchObject({ at: "in", open });
+  const saved = t.keys.get(A);
+  await t.connection.close();
+  const next = createConnection(t.options);
+  await next.start();
+  expect({ saved, at: next.view().at, server: next.view().open?.server.id }).toEqual({ saved: "key-a", at: "in", server: A });
+});
+
 test("one stray 401 reaches the app as it is, is not sent again, and costs no key", async () => {
   const t = await openedOnA();
   t.net.at.set(A, stray());

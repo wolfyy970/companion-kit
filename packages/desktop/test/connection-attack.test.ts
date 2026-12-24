@@ -76,7 +76,7 @@ function mood(id: string, time: ReturnType<typeof madeUpTime>, { roll, one }: Re
 const attacks = Number(process.env.ATTACKS ?? 3);
 const steps = process.env.ATTACKS ? 400 : 150;
 /** What all of them together came across. */
-const count = { opened: 0, stray: 0, refused: 0, falsePressed: 0, restarts: 0, unused: 0, namesDue: 0 };
+const count = { opened: 0, stray: 0, refused: 0, falsePressed: 0, restarts: 0, unused: 0, namesDue: 0, typedAgain: 0 };
 const everOpen = new Set<string>();
 
 for (let seed = 1; seed <= attacks; seed++) {
@@ -93,13 +93,21 @@ for (let seed = 1; seed <= attacks; seed++) {
     const worked = new Set<string>();
     /** An address and a key that the app's check was refused with there. */
     const refused = new Set<string>();
+    /** When an address and a key were last let in by the check, and last refused, in the order it happened. */
+    let happened = 0;
+    const letIn = new Map<string, number>();
+    const turnedAway = new Map<string, number>();
     const said = new Map<string, Set<string>>();
     const fetch = async (url: string, init?: RequestInit): Promise<Response> => {
       const { origin, pathname } = new URL(url);
       const answer = await net.fetch(url, init);
       const sent = new Headers(init?.headers).get("authorization")?.replace("Bearer ", "");
       if (pathname === "/v1/notes" && answer.ok) worked.add(origin);
-      if (pathname === "/v1/notes" && answer.status === 401 && sent) refused.add(`${origin} ${sent}`);
+      if (pathname === "/v1/notes" && answer.ok && sent) letIn.set(`${origin} ${sent}`, ++happened);
+      if (pathname === "/v1/notes" && answer.status === 401 && sent) {
+        refused.add(`${origin} ${sent}`);
+        turnedAway.set(`${origin} ${sent}`, ++happened);
+      }
       if (pathname.startsWith("/.well-known/")) {
         const { name } = ((await answer.clone().json().catch(() => null)) ?? {}) as { name?: string };
         if (name) said.set(origin, (said.get(origin) ?? new Set()).add(name));
@@ -115,13 +123,21 @@ for (let seed = 1; seed <= attacks; seed++) {
     const slowly = async () => {
       if (roll() < 0.2) await new Promise<void>((r) => void time.after(roll() * 3000, r));
     };
+    /** How many reads of an address are under way, and when the key that was typed for it last worked. */
+    const reading = new Map<string, number>();
+    const typed = new Map<string, number>();
     const keys: ConnectionOptions["keys"] = {
       get: async (id) => {
-        await slowly();
+        reading.set(id, (reading.get(id) ?? 0) + 1);
+        // Most of all when its key was just refused: then the same one may be typed again and let in meanwhile.
+        await (connection.view().problem === "taken-back" && roll() < 0.5 ? new Promise<void>((r) => void time.after(roll() * 9000, r)) : slowly());
+        reading.set(id, reading.get(id)! - 1);
         if (roll() < 0.03) throw new Error("locked");
         return memory.keys.get(id);
       },
       set: async (id, value) => {
+        if (reading.get(id) && kept.get(id) === value) count.typedAgain++;
+        typed.set(`${id} ${value}`, letIn.get(`${id} ${value}`) ?? 0);
         await slowly();
         if (roll() < 0.1) return false;
         must(typedFor(value) === id, `${value} is kept for ${id}`);
@@ -131,6 +147,8 @@ for (let seed = 1; seed <= attacks; seed++) {
       delete: async (id) => {
         await slowly();
         must(!kept.has(id) || signedOut.has(id) || refused.has(`${id} ${kept.get(id)}`), `the key for ${id} is gone, and no check refused it`);
+        const about = `${id} ${kept.get(id)}`;
+        must(!kept.has(id) || signedOut.has(id) || (turnedAway.get(about) ?? 0) > (typed.get(about) ?? 0), `the key for ${id} is gone over a refusal from before it was typed again`);
         signedOut.delete(id);
         return memory.keys.delete(id);
       },
@@ -262,6 +280,13 @@ for (let seed = 1; seed <= attacks; seed++) {
       if (roll() < 0.2) leads.set(one(falseOnes.slice(0, 2)), one(numbers));
       if (roll() < 0.04 || step % 25 === 24) await restart();
 
+      if (open && roll() < 0.1) {
+        // Its key is taken back, and a request comes across it. The same key may work again right after.
+        net.at.set(open.server.id, server(["another"], { name: real.find((r) => at(r.host) === open.server.id)?.name ?? "Attic" }));
+        void connection.fetch("/v1/other").catch(() => {});
+        await settle();
+      }
+
       const seen = roll() < 0.3 ? stale : connection.view();
       const now = connection.view();
       const about = seen.server && seen.server.id;
@@ -274,7 +299,7 @@ for (let seed = 1; seed <= attacks; seed++) {
         ...(about ? [{ do: "key" as const, server: about, key: key(about) }, { do: "key" as const, server: about, key: key(about, "mistyped") }] : []),
         ...(roll() < 0.05 ? [{ do: "sign-out" as const }] : []),
       ];
-      const action = one(choices);
+      const action = now.problem === "taken-back" && roll() < 0.4 ? { do: "key" as const, server: now.server!.id, key: key(now.server!.id) } : one(choices);
       // Often enough it goes well, so that there is something to lose.
       const to = action.do === "address" ? site : "server" in action ? action.server : null;
       if (to && roll() < 0.6) net.at.set(to, server([key(to)], { name: real.find((r) => at(r.host) === to)?.name ?? "Attic" }));

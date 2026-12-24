@@ -151,6 +151,8 @@ export function createConnection(o: ConnectionOptions) {
   /** A key from before that the Keychain hasn't taken yet. Until it has, `before` is asked again at the next launch. */
   let held: { address: string; key: string } | null = null;
   let changing: Promise<unknown> = Promise.resolve();
+  /** How many typed keys were taken for an address. A refusal is only about the key as it was when this was read. */
+  const typedAt = new Map<string, number>();
   const watching = new Set<(view: OpenView) => void>();
   let closed = false;
 
@@ -397,6 +399,7 @@ export function createConnection(o: ConnectionOptions) {
 
     if (typed && header) {
       if (held?.address === address) held = null; // This one is newer.
+      typedAt.set(address, takenAt(address) + 1); // Before it is kept: a refusal of the one before may be on its way.
       const kept = await change(() => o.keys.set(address, typed)).catch(() => false);
       if (!kept) return over() ? undefined : become({ at: "key", trying: false, problem: "not-kept" });
     }
@@ -416,9 +419,10 @@ export function createConnection(o: ConnectionOptions) {
 
   /** A key was turned down. Nothing is tried again until the person does something. */
   async function refused({ server }: Target, key: string, typed: boolean, why: "wrong-key" | "too-little"): Promise<void> {
+    const taken = takenAt(server.id);
     if (opened?.server.id === server.id) forget();
     become({ at: "key", server, trying: false, problem: why === "wrong-key" && !typed ? "taken-back" : why });
-    if (why === "wrong-key" && !typed) await drop(server.id, key);
+    if (why === "wrong-key" && !typed) await drop(server.id, key, taken);
   }
 
   /** Only the next launch would miss it, so a disk that refuses stops nothing. */
@@ -458,11 +462,16 @@ export function createConnection(o: ConnectionOptions) {
     if (settled && held === mine) held = null;
   }
 
-  /** Forgets a key that was turned down, unless another has been kept in its place since. */
-  async function drop(id: string, key: string): Promise<void> {
+  const takenAt = (address: string) => typedAt.get(address) ?? 0;
+
+  /**
+   * Forgets a key that was turned down, unless one was typed since: that one worked, also when it is the same. `taken`
+   * is `takenAt` from when it was turned down.
+   */
+  async function drop(id: string, key: string, taken: number): Promise<void> {
     if (held?.address === id && held.key === key) held = null;
     // What can't be deleted is refused again the next time.
-    await change(async () => ((await o.keys.get(id)) === key ? o.keys.delete(id) : undefined)).catch(() => {});
+    await change(async () => ((await o.keys.get(id)) === key && takenAt(id) === taken ? o.keys.delete(id) : undefined)).catch(() => {});
   }
 
   /**
@@ -486,15 +495,16 @@ export function createConnection(o: ConnectionOptions) {
   /** The key of what is open doesn't work any more: it goes at once, whatever the person is doing. */
   async function turnedDown(was: Opened): Promise<void> {
     forget();
+    const taken = takenAt(was.address);
     const key = was.way ? null : was.key;
     if (now.at !== "in" && now.at !== "away") {
       become({});
-      return key ? drop(was.address, key) : undefined;
+      return key ? drop(was.address, key, taken) : undefined;
     }
     const mine = begin({ at: key ? "key" : "opening", server: was.server, trying: !key, problem: key ? "taken-back" : null });
     const kept = key ? await o.keys.get(was.address).catch(() => null) : null;
     if (!key || (kept && kept !== key)) return mine === turn ? open(was, null, "opening") : undefined;
-    await drop(was.address, key);
+    await drop(was.address, key, taken);
   }
 
   /**
