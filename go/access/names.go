@@ -9,7 +9,7 @@ import (
 )
 
 // CheckName takes one line of ordinary text, in any alphabet. The owner reads
-// it when they decide, so nothing in it may be unseen or reorder the words
+// it in the list, so nothing in it may be unseen or reorder the words
 // around it.
 func CheckName(field, text string) (string, error) { return checkLine(field, text, 80) }
 
@@ -82,7 +82,7 @@ func lookalike(q rowsQuerier, id, name string) (Project, bool, error) {
 }
 
 // nameFree refuses a second project under a name that is taken, or that a
-// person could take for it. The owner goes by the name when they tap Allow.
+// person could take for it. The owner goes by the name in the list.
 func nameFree(q rowsQuerier, id, name string) error {
 	p, found, err := lookalike(q, id, name)
 	if err == nil && found {

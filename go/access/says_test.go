@@ -55,7 +55,7 @@ func TestARefusalSaysWhatItTakesAndWhatYouHave(t *testing.T) {
 	w.Handle(mux)
 	keys := map[string]string{}
 	for _, access := range []string{Read, Write} {
-		_, keys[access], err = w.MakeKey(access, "shop", "Claude", "Owner")
+		_, keys[access], err = w.oldKey(access, "shop", "Claude", "Owner")
 		w.must(err)
 	}
 	for access, raw := range keys {
@@ -77,21 +77,21 @@ func TestARefusalSaysWhatItTakesAndWhatYouHave(t *testing.T) {
 // A key that is stopped while its call is under way is refused as at its next
 // call. What a call needs is only for a key that works.
 func TestAKeyStoppedMeanwhileIsRefusedAsAtItsNextCall(t *testing.T) {
-	for what, stopped := range map[string]func(w *world, o *older) (raw string, stop func()){
-		"a key from here": func(w *world, _ *older) (string, func()) {
-			k, raw, err := w.MakeKey(Owner, "", "Phone", "x")
+	for what, stopped := range map[string]func(w *world, o *olderKeys) (raw string, stop func()){
+		"a key from here": func(w *world, _ *olderKeys) (string, func()) {
+			k, raw, err := w.MakeOwnerKey("Phone", "x")
 			w.must(err)
 			return raw, func() { w.must(w.RemoveKey(k.ID)) }
 		},
-		"an older key": func(_ *world, o *older) (string, func()) { return "old", func() { o.owners = 0 } },
+		"an older key": func(_ *world, o *olderKeys) (string, func()) { return "old", func() { o.owners = 0 } },
 	} {
 		t.Run(what, func(t *testing.T) {
-			o := &older{owners: 1}
+			o := &olderKeys{owners: 1}
 			w := open(t, func(c *Config) { c.Older = o })
 			w.must(add(w, "shop", "Shop"))
 			mux := http.NewServeMux()
 			w.Handle(mux)
-			const ask = `{"access":"read","project":"shop","holder":"Codex"}`
+			const ask = `{"access":"owner","holder":"Codex"}`
 			raw, stop := stopped(w, o)
 			// The body is read after the key was let in, and before one is made.
 			got := post(mux, raw, "/v1/keys", &onRead{Reader: strings.NewReader(ask), do: stop})

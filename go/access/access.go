@@ -1,6 +1,6 @@
 // Package access is who may use an app's server, and what they may do: its
-// projects, the keys that act for them, and the requests that give an agent its
-// key once the owner taps Allow. The contract is ../../contract/access.md.
+// projects, the keys the owner hands to agents, and the agents that have
+// registered with one. The contract is ../../contract/access.md.
 //
 // It keeps its own access_* tables in the app's SQLite database and names no
 // app. The app says what its things are, and what one key may do to them.
@@ -143,11 +143,9 @@ type Config struct {
 	// After an error the project is still there, without keys, and the owner can
 	// remove it again: so this may find its work half done.
 	Removed func(project string) error
-	// Asked says that somebody is waiting for the owner.
-	Asked func(Request)
-	// ThroughProxy lets a request for a key come through a proxy, which has to
-	// say who it is for in X-Forwarded-For. Without it only somebody who
-	// reaches the server directly may ask.
+	// ThroughProxy lets a machine collect its key through a proxy, which has to
+	// say who it is for in X-Forwarded-For. Without it only one that reaches the
+	// server directly may.
 	ThroughProxy bool
 }
 
@@ -157,7 +155,7 @@ type Store struct {
 	cfg Config
 
 	mu       sync.Mutex
-	polled   map[string]time.Time // when each request was last asked about
+	polled   map[string]time.Time // when each key was last asked for
 	removing map[string]bool      // the projects that are being removed: see RemoveProject
 	tries    tries
 }
@@ -391,7 +389,7 @@ func (s *Store) Key(raw string) (Key, error) {
 // has it too, for the key of all agents.
 func (s *Store) Who(raw string) (Key, error) {
 	k, err := s.Key(raw)
-	if errors.Is(err, ErrNoKey) && s.cfg.Older != nil {
+	if err == ErrNoKey && s.cfg.Older != nil { // and not one that was stopped here
 		return s.cfg.Older.Who(raw)
 	}
 	return k, err
@@ -409,32 +407,21 @@ func (s *Store) insertKey(tx *sql.Tx, k Key) (Key, string, error) {
 	return k, raw, err
 }
 
-// MakeKey makes a read, write or owner key. This is the only time it is seen.
-// by is who is making it.
-func (s *Store) MakeKey(access, project, holder, by string) (k Key, raw string, err error) {
-	return s.makeKey(Key{Holder: by}, access, project, holder)
+// MakeOwnerKey makes a key for an owner's own device. This is the only time it is
+// seen. by is who is making it. Agents have AgentKey.
+func (s *Store) MakeOwnerKey(holder, by string) (k Key, raw string, err error) {
+	return s.makeOwnerKey(Key{Holder: by}, holder)
 }
 
-func (s *Store) makeKey(by Key, access, project, holder string) (k Key, raw string, err error) {
+func (s *Store) makeOwnerKey(by Key, holder string) (k Key, raw string, err error) {
 	if holder, err = CheckName("holder", holder); err != nil {
 		return Key{}, "", err
-	}
-	switch {
-	case access == Owner && project != "":
-		return Key{}, "", refuse("an owner key has no project")
-	case access != Read && access != Write && access != Owner:
-		return Key{}, "", refuse("access must be read, write or owner")
 	}
 	err = s.tx(func(tx *sql.Tx) (err error) {
 		if err := s.stillWorks(tx, by); err != nil {
 			return err
 		}
-		if access != Owner {
-			if _, err := s.openProject(tx, project); err != nil {
-				return err
-			}
-		}
-		k, raw, err = s.insertKey(tx, Key{Access: access, Project: project, Holder: holder, MadeBy: by.Holder})
+		k, raw, err = s.insertKey(tx, Key{Access: Owner, Holder: holder, MadeBy: by.Holder})
 		return err
 	})
 	if err != nil {
@@ -443,7 +430,8 @@ func (s *Store) makeKey(by Key, access, project, holder string) (k Key, raw stri
 	return k, raw, nil
 }
 
-// ReplaceKey gives a holder a new key and stops the old one.
+// ReplaceKey gives a holder a new key and stops the old one. For the key of all
+// agents there is NewAgentKey.
 func (s *Store) ReplaceKey(id, by string) (k Key, raw string, err error) {
 	return s.replaceKey(Key{Holder: by}, id)
 }
@@ -456,6 +444,9 @@ func (s *Store) replaceKey(by Key, id string) (k Key, raw string, err error) {
 		old, err := s.liveKey(tx, id)
 		if err != nil {
 			return err
+		}
+		if old.Shared {
+			return refuse("this is the key of all agents")
 		}
 		if err := s.stop(tx, id); err != nil {
 			return err
@@ -728,35 +719,27 @@ func (s *Store) putProject(tx *sql.Tx, p Project) error {
 	return err
 }
 
-// endProject ends all that anybody holds for an id: its own keys stop, no agent
-// is registered for it any more, and the requests are over. It is the end of a project that goes, and comes before one
-// that is new: whoever still waits for the id then asked for another project,
-// and the owner may have that one on the screen. They can ask again, and the
-// owner is shown the project that is there.
+// endProject ends all that anybody holds for an id: its own keys stop, and
+// no agent is registered for it any more. It is the end of a project that goes,
+// and comes before one that is new.
 func (s *Store) endProject(tx *sql.Tx, id string) error {
 	now := stamp(s.cfg.Now())
 	if _, err := tx.Exec(`UPDATE access_keys SET stopped_at = ? WHERE project = ? AND stopped_at IS NULL`, now, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM access_agent_apps WHERE project = ?`, id); err != nil {
-		return err
-	}
-	// By its state and not by a time, so that a clock put back can't revive one.
-	// Every version of the kit takes "collected" for a request that is over. One
-	// that was refused is over too, and its asker goes on hearing that it was.
-	_, err := tx.Exec(`UPDATE access_requests SET state = 'collected' WHERE project = ? AND state IN ('waiting', 'allowed')`, id)
+	_, err := tx.Exec(`DELETE FROM access_agent_apps WHERE project = ?`, id)
 	return err
 }
 
-// Adopt takes in a project the app had before this, so that keys can be asked
-// for and its older ones are shown with it. Its owner knows it by its name, so
+// Adopt takes in a project the app had before this, so that agents can
+// register for it and its older keys are shown with it. Its owner knows it by its name, so
 // that stays as it is, even if a new project could not have it. A project that
 // is here already is left alone, so an app may do this at every start.
 //
 // AddedAt says which project it is, so the app gives the time it was handed when
 // the project was added, to the nanosecond and in any zone. One that was added at
 // another time is another project, which took the id while an older version of the
-// app ran. The keys and requests of the one that was here end, and the app is not
+// app ran. The keys and agents of the one that was here end, and the app is not
 // told: what it has under the id is the new one's. Report keys go by their
 // subject, so the app calls StopReports for each that is gone.
 func (s *Store) Adopt(p Project) error {

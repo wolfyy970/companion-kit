@@ -45,7 +45,7 @@ type notes struct {
 type note struct{ ID, Name, Project string }
 
 var profile = accesscheck.Profile{
-	App: "Notes", Prefix: "nt",
+	App: "Notes", Prefix: "nt", KeysFile: "two.json",
 	Read:   accesscheck.Call{Tool: "notes_list"},
 	Make:   accesscheck.Call{Tool: "notes_set", Args: map[string]any{"id": "{id}", "name": "{name}"}},
 	Remove: accesscheck.Call{Tool: "notes_remove", Args: map[string]any{"id": "{id}"}},
@@ -61,7 +61,7 @@ func (n *notes) tools() []mcpserve.Tool[access.Key] {
 	object := map[string]any{"type": "object"}
 	own := func(k access.Key, id string) error {
 		old, there := n.notes[id]
-		if there && old.Project != k.Project && !n.is("a project changes another's things") {
+		if there && !k.MayChange(old.Project) && !n.is("a project changes another's things") {
 			return errors.New("that belongs to another project")
 		}
 		return nil
@@ -86,7 +86,11 @@ func (n *notes) tools() []mcpserve.Tool[access.Key] {
 			if err := own(k, a.ID); err != nil {
 				return nil, err
 			}
-			n.notes[a.ID] = note{a.ID, a.Name, k.Project}
+			project, err := k.ProjectFor("")
+			if err != nil {
+				return nil, err
+			}
+			n.notes[a.ID] = note{a.ID, a.Name, project}
 			request, err := n.access.AllowReport(k, a.ID, a.Name)
 			if err != nil && k.Changes() {
 				return nil, err
@@ -127,22 +131,20 @@ func (n *notes) tools() []mcpserve.Tool[access.Key] {
 }
 
 func (n *notes) who(r *http.Request) (access.Key, error) {
-	raw, ok := access.Bearer(r)
-	if !ok {
-		return access.Key{}, access.ErrNoKey
-	}
+	raw, _ := access.Bearer(r)
+	caller := raw + r.Header.Get(access.AgentHeader)
 	n.mu.Lock()
-	old, known := n.seen[raw]
+	old, known := n.seen[caller]
 	n.mu.Unlock()
 	if known && n.is("a stopped key still works") {
 		return old, nil
 	}
-	k, err := n.access.Who(raw)
+	k, err := n.access.Caller(r)
 	if err != nil {
 		return k, err
 	}
 	n.mu.Lock()
-	n.seen[raw] = k
+	n.seen[caller] = k
 	n.mu.Unlock()
 	if n.is("keys are printed") {
 		fmt.Fprintln(&n.log, "call with", raw)
@@ -172,7 +174,7 @@ func start(t *testing.T, fault string) accesscheck.Target {
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
 	n := &notes{db: db, fault: fault, dir: dir, notes: map[string]note{}, seen: map[string]access.Key{}, given: map[string][]byte{}}
-	cfg := access.Config{App: "Notes", Prefix: "nt", ThroughProxy: n.is("keys are given out through a proxy"),
+	cfg := access.Config{App: "Notes", Prefix: "nt", KeyFile: filepath.Join(dir, profile.KeysFile), ThroughProxy: n.is("keys are given out through a proxy"),
 		Now: func() time.Time { return time.Now().Add(time.Duration(n.later.Load())) },
 		Whose: func(id string) (string, error) {
 			n.mu.Lock()
@@ -198,7 +200,7 @@ func start(t *testing.T, fault string) accesscheck.Target {
 	if n.access, err = access.Open(db, cfg); err != nil {
 		t.Fatal(err)
 	}
-	_, owner, err := n.access.MakeKey(access.Owner, "", "Test", "Test")
+	_, owner, err := n.access.MakeOwnerKey("Test", "Test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +208,7 @@ func start(t *testing.T, fault string) accesscheck.Target {
 	mux := http.NewServeMux()
 	n.access.Handle(mux)
 	mux.Handle("/mcp", &mcpserve.Server[access.Key]{
-		Name: "notes", Version: "1", Tools: n.tools(), Who: n.who,
+		Name: "notes", Version: "1", Access: n.access, Tools: n.tools(), Who: n.who,
 		May: func(k access.Key, t mcpserve.Tool[access.Key]) bool {
 			return t.ReadOnly || k.Access == access.Write || n.is("a read key writes") && k.Access == access.Read
 		},
@@ -248,7 +250,7 @@ func start(t *testing.T, fault string) accesscheck.Target {
 		defer n.mu.Unlock()
 		return n.log.String()
 	}, Wait: func(d time.Duration) {
-		if !n.is("requests never run out") && !n.is("a report key waits for ever") {
+		if !n.is("a report key waits for ever") {
 			n.later.Add(int64(d))
 		}
 	}}
@@ -271,8 +273,7 @@ func shows(w http.ResponseWriter, r *http.Request, next http.Handler, change fun
 // wrap adds the faults that sit in front of the shared calls.
 func (n *notes) wrap(next http.Handler, owner string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		keys, requests := r.Method+r.URL.Path == "GET/v1/keys", r.Method+r.URL.Path == "GET/v1/requests"
-		asks := strings.HasPrefix(r.URL.Path, "/v1/connect")
+		keys, agents := r.Method+r.URL.Path == "GET/v1/keys", r.Method+r.URL.Path == "GET/v1/agents"
 		switch {
 		case n.is("the server is from before keys were told") && r.Method == "GET" && (r.URL.Path == "/v1/me" || r.URL.Path == "/v1/connect"):
 			rec := httptest.NewRecorder()
@@ -290,43 +291,55 @@ func (n *notes) wrap(next http.Handler, owner string) http.Handler {
 		case n.is("the owner is shown the wrong project") && keys:
 			shows(w, r, next, func(x map[string]any) { x["project"] = "shop" })
 			return
-		case n.is("the owner is shown the wrong holder") && keys:
-			shows(w, r, next, func(x map[string]any) { x["holder"] = "Claude" })
+		case n.is("the owner is shown an agent under another name") && agents:
+			shows(w, r, next, func(x map[string]any) { x["name"] = "Claude" })
 			return
-		case n.is("the owner is shown only a phrase") && requests:
-			shows(w, r, next, func(x map[string]any) {
-				for field := range x {
-					if field != "id" && field != "phrase" {
-						delete(x, field)
-					}
-				}
-			})
+		case n.is("the owner is not told that an agent is new") && agents:
+			shows(w, r, next, func(x map[string]any) { delete(x, "new") })
 			return
-		case n.is("the owner is shown the wrong end") && requests:
-			shows(w, r, next, func(x map[string]any) { x["expires_at"] = x["asked_at"] })
+		case n.is("an agent asks and gets a key") && r.Method+r.URL.Path == "POST/v1/connect":
+			_, _ = w.Write([]byte(`{"request":"x","phrase":"amber-cedar-41"}`))
 			return
-		case n.is("the owner is shown another access than was asked for") && requests:
-			shows(w, r, next, func(x map[string]any) { x["access"] = "read" })
+		case n.is("whoever has not registered sees everything") && r.URL.Path == "/v1/projects" && r.Header.Get(access.AgentHeader) == "":
+			if raw, _ := access.Bearer(r); strings.HasPrefix(raw, "nt_r") {
+				r.Header.Set("Authorization", "Bearer "+owner)
+			}
+		case n.is("every agent gets a key of its own") && r.Method+r.URL.Path == "POST/v1/keys":
+			var a struct{ Access string }
+			_ = json.NewDecoder(r.Body).Decode(&a) // what it was is checked elsewhere
+			k, raw, err := n.access.NewAgentKey(a.Access, false, "Test")
+			if err != nil {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": k.ID, "key": raw}) // the caller has gone if this fails
 			return
-		case n.is("a web page can ask") && asks:
+		case n.is("a replaced key is unknown"):
+			rec := httptest.NewRecorder()
+			next.ServeHTTP(rec, r)
+			for name, values := range rec.Header() {
+				w.Header()[name] = values
+			}
+			w.WriteHeader(rec.Code)
+			if rec.Code == http.StatusUnauthorized {
+				_, _ = w.Write([]byte(`{"error":"missing or unknown key"}`))
+				return
+			}
+			_, _ = w.Write(rec.Body.Bytes())
+			return
+		case n.is("a web page can collect a key") && r.URL.Path == "/v1/connect/key":
 			r.Header.Del("Origin")
 			r.Header.Del("Sec-Fetch-Site")
-		case n.is("one address takes every place") && r.URL.Path == "/v1/connect", n.is("guessing is free") && r.URL.Path == "/v1/connect/key":
+		case n.is("guessing is free") && r.URL.Path == "/v1/connect/key":
 			r.RemoteAddr = fmt.Sprintf("192.0.2.%d:1", n.later.Add(1)%250)
-		case n.is("a lookalike name is accepted") && r.URL.Path == "/v1/connect":
+		case n.is("a lookalike name is accepted") && r.Method+r.URL.Path == "POST/v1/projects":
 			var a map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&a) // nothing in it is refused as it would be
-			a["name"] = fmt.Sprint(a["project"], " ", a["name"])
+			a["name"] = fmt.Sprint(a["id"])
 			raw, _ := json.Marshal(a)
 			r.Body = io.NopCloser(bytes.NewReader(raw))
-		case n.is("a request is allowed for another project than the owner saw") && r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/v1/requests/"):
-			next.ServeHTTP(w, r)
-			_, _ = n.db.Exec(`UPDATE access_requests SET state = 'waiting' WHERE state = 'collected' AND allowed_by = ''`) // a fault that fails to happen fails the test
-			return
 		case n.is("a key in the address works") && r.URL.Query().Get("key") != "":
 			r.Header.Set("Authorization", "Bearer "+r.URL.Query().Get("key"))
-		case n.is("anybody answers requests") && r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/v1/requests/"):
-			r.Header.Set("Authorization", "Bearer "+owner)
 		case n.is("a write key makes keys") && r.Method == "POST" && r.URL.Path == "/v1/keys":
 			r.Header.Set("Authorization", "Bearer "+owner)
 		case n.is("callers need an Accept header") && r.URL.Path == "/mcp" && !strings.Contains(r.Header.Get("Accept"), "text/event-stream"):
@@ -383,12 +396,12 @@ func TestARightServerPasses(t *testing.T) {
 	}
 }
 
-// A real server can't be seen to let a day pass. The rest is still checked.
+// What takes ten minutes can be left out, and that is said.
 func TestWhatTakesTooLongIsSkipped(t *testing.T) {
 	target := start(t, "")
-	target.Patience = time.Hour
+	target.Wait = nil
 	for _, r := range accesscheck.Run(profile, target) {
-		if want := r.Part == "a request runs out, allowed or not"; r.Skipped != want || len(r.Failed) > 0 {
+		if want := r.Part == "a report key that nobody collects in ten minutes is not given out"; r.Skipped != want || len(r.Failed) > 0 {
 			t.Errorf("%q: skipped is %v, failed %v", r.Part, r.Skipped, r.Failed)
 		}
 	}
@@ -397,39 +410,37 @@ func TestWhatTakesTooLongIsSkipped(t *testing.T) {
 // Every fault is one a real server could have, and each is caught where it is.
 func TestWrongServersFail(t *testing.T) {
 	for fault, part := range map[string]string{
-		"a read key writes":                                           "a read key sees everything and changes nothing",
-		"a tool that writes says it only reads":                       "a read key sees everything and changes nothing",
-		"a project changes another's things":                          "a write key changes what is its own project's, and nothing else",
-		"a write key makes keys":                                      "only the owner makes and removes keys and projects",
-		"a report key reports on anything":                            "a report key reports on its one thing, and nothing else",
-		"a stopped key still works":                                   "a replaced or removed key stops at the next call",
-		"a key in the address works":                                  "no key, or a wrong one, is refused",
-		"a key is given out twice":                                    "a key is collected once, by whoever asked, after the owner allows it",
-		"anybody answers requests":                                    "only an owner can allow another owner",
-		"the last owner can be removed":                               "the last owner key can't be removed",
-		"other web pages get in":                                      "another web page is refused",
-		"callers need an Accept header":                               "a caller that sends no Accept header and no handshake is answered",
-		"keys are printed":                                            "no key is shown, logged or stored",
-		"keys are stored":                                             "no key is shown, logged or stored",
-		"a tool nobody mentioned removes another's things":            "a write key changes what is its own project's, and nothing else",
-		"a removed thing's key still reports":                         "a report key reports on its one thing, and nothing else",
-		"the owner is shown the wrong access":                         "the owner is shown every key, whose it is and what it may do",
-		"the owner is shown the wrong project":                        "the owner is shown every key, whose it is and what it may do",
-		"the owner is shown the wrong holder":                         "the owner is shown every key, whose it is and what it may do",
-		"the owner is shown only a phrase":                            "the owner is shown who asks, and for what",
-		"the owner is shown another access than was asked for":        "the owner is shown who asks, and for what",
-		"a lookalike name is accepted":                                "one project can't pass for another",
-		"a request is allowed for another project than the owner saw": "one project can't pass for another",
-		"a web page can ask":                                          "a web page can't ask for a key",
-		"keys are given out through a proxy":                          "keys are not given out through a proxy unless the server is told to",
-		"one address takes every place":                               "one address can't take every waiting place",
-		"requests never run out":                                      "a request runs out, allowed or not",
-		"a report key waits for ever":                                 "a report key that nobody collects in ten minutes is not given out",
-		"the owner is shown the wrong end":                            "the owner is shown who asks, and for what",
-		"an agent is not told its access when it connects":            "an agent is told at once which access it has",
-		"the server is from before keys were told":                    "an agent is told at once which access it has",
-		"a refusal doesn't say why":                                   "a refused call says which access it needs",
-		"guessing is free":                                            "guessing is slowed down",
+		"a read key writes":                                "a read key sees everything and changes nothing",
+		"a tool that writes says it only reads":            "a read key sees everything and changes nothing",
+		"a project changes another's things":               "a write key changes what is its own project's, and nothing else",
+		"a write key makes keys":                           "only the owner makes and removes keys and projects",
+		"a report key reports on anything":                 "a report key reports on its one thing, and nothing else",
+		"a stopped key still works":                        "a replaced or removed key stops at the next call",
+		"a key in the address works":                       "no key, or a wrong one, is refused",
+		"the last owner can be removed":                    "the last owner key can't be removed",
+		"other web pages get in":                           "another web page is refused",
+		"callers need an Accept header":                    "a caller that sends no Accept header and no handshake is answered",
+		"keys are printed":                                 "no key is shown, logged or stored",
+		"keys are stored":                                  "no key is shown, logged or stored",
+		"a tool nobody mentioned removes another's things": "a write key changes what is its own project's, and nothing else",
+		"a removed thing's key still reports":              "a report key reports on its one thing, and nothing else",
+		"the owner is shown the wrong access":              "the owner is shown every key, whose it is and what it may do",
+		"the owner is shown the wrong project":             "the owner is shown every key, whose it is and what it may do",
+		"a lookalike name is accepted":                     "one project can't pass for another",
+		"keys are given out through a proxy":               "keys are not given out through a proxy unless the server is told to",
+		"a report key waits for ever":                      "a report key that nobody collects in ten minutes is not given out",
+		"an agent is not told its access when it connects": "an agent is told at once which access it has",
+		"the server is from before keys were told":         "an agent is told at once which access it has",
+		"a refusal doesn't say why":                        "a refused call says which access it needs",
+		"a key is given out twice":                         "a report key is collected once",
+		"a web page can collect a key":                     "a web page can't collect a key",
+		"the owner is shown an agent under another name":   "the owner is shown every agent that has registered",
+		"the owner is not told that an agent is new":       "the owner is shown every agent that has registered",
+		"an agent asks and gets a key":                     "nobody gets a key by asking the server",
+		"whoever has not registered sees everything":       "an agent registers before anything else",
+		"every agent gets a key of its own":                "all agents have one key for read and one for write",
+		"a replaced key is unknown":                        "a replaced or removed key stops at the next call",
+		"guessing is free":                                 "guessing is slowed down",
 	} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel() // most of it is waiting between tries to collect a key
@@ -469,7 +480,8 @@ func TestWhatIsMissingHasToBeNamed(t *testing.T) {
 	p := profile
 	p.Without = []string{"report"}
 	for _, r := range accesscheck.Run(p, start(t, "")) {
-		if r.Absent != strings.Contains(r.Part, "a report key") {
+		reports := strings.Contains(r.Part, "a report key") || strings.Contains(r.Part, "collect a key") || strings.Contains(r.Part, "through a proxy") || strings.Contains(r.Part, "guessing")
+		if r.Absent != reports {
 			t.Errorf("%q: absent is %v", r.Part, r.Absent)
 		}
 	}

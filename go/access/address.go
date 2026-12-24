@@ -17,9 +17,9 @@ func BaseURL(r *http.Request) string {
 	return scheme + "://" + r.Host
 }
 
-// Address is where somebody on another machine reaches the server and may ask
-// for a key. It is BaseURL, unless that only works on this machine or leads
-// through a proxy that keys are not given out through. Then it is this
+// Address is where somebody on another machine reaches the server. It is BaseURL,
+// unless that only works on this machine or leads through a proxy that a machine
+// can't collect its key through. Then it is this
 // machine's own address on its network, if the server answers there.
 func (s *Store) Address(r *http.Request) string {
 	base := BaseURL(r)

@@ -21,7 +21,7 @@ func TestStoppedWriterCannotAllowReportAfterRemoval(t *testing.T) {
 				}
 			})
 			w.must(add(w, "shop", "Shop"))
-			_, raw, err := w.MakeKey(Write, "shop", "Writer", "Owner")
+			_, raw, err := w.oldKey(Write, "shop", "Writer", "Owner")
 			w.must(err)
 			writer, err = w.Who(raw) // an in-flight call has already authenticated
 			w.must(err)
@@ -80,9 +80,9 @@ func TestAKeyThatWasStoppedCannotAllowReport(t *testing.T) {
 		t.Run(access, func(t *testing.T) {
 			w := open(t, nil)
 			w.must(add(w, "shop", "Shop"))
-			_, _, err := w.MakeKey(Owner, "", "Mira's Mac", "x") // there has to be one left
+			_, _, err := w.MakeOwnerKey("Mira's Mac", "x") // there has to be one left
 			w.must(err)
-			k, _, err := w.MakeKey(access, project, "Claude", "x")
+			k, _, err := w.oldKey(access, project, "Claude", "x")
 			w.must(err)
 			_, err = w.AllowReport(k, "backup", "Backup")
 			w.must(err)
@@ -100,12 +100,12 @@ func TestAKeyAllowsReportOnlyAsWhatItIs(t *testing.T) {
 	w := open(t, nil)
 	w.must(add(w, "shop", "Shop"))
 	w.must(add(w, "mail", "Mail"))
-	k, _, err := w.MakeKey(Read, "shop", "Claude", "x")
+	k, _, err := w.oldKey(Read, "shop", "Claude", "x")
 	w.must(err)
 	k.Access = Write
 	_, err = w.AllowReport(k, "backup", "Backup")
 	w.is(err, ErrNoKey)
-	k, _, err = w.MakeKey(Write, "shop", "Claude", "x")
+	k, _, err = w.oldKey(Write, "shop", "Claude", "x")
 	w.must(err)
 	k.Project = "mail"
 	_, err = w.AllowReport(k, "backup", "Backup")
@@ -113,7 +113,7 @@ func TestAKeyAllowsReportOnlyAsWhatItIs(t *testing.T) {
 }
 
 func TestAnOlderKeyCanAllowReport(t *testing.T) {
-	w := open(t, func(c *Config) { c.Older = &older{owners: 1} })
+	w := open(t, func(c *Config) { c.Older = &olderKeys{owners: 1} })
 	k, err := w.Who("old")
 	w.must(err)
 	_, err = w.AllowReport(k, "backup", "Backup")

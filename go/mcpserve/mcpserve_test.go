@@ -2,22 +2,44 @@ package mcpserve
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	_ "modernc.org/sqlite"
 
 	"github.com/wolfyy970/companion-kit/go/access"
 )
 
-func server() *Server[string] {
+// store is an app's, with nobody in it yet.
+func store(t *testing.T) *access.Store {
+	t.Helper()
+	name := filepath.Join(t.TempDir(), "app.db")
+	db, err := sql.Open("sqlite", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	s, err := access.Open(db, access.Config{App: "Notes", Prefix: "nt", KeyFile: name + "-keys"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func server(t *testing.T) *Server[string] {
 	return &Server[string]{
-		Name: "notes", Version: "1",
+		Name: "notes", Version: "1", Access: store(t),
 		Who: func(r *http.Request) (string, error) {
 			switch raw, _ := access.Bearer(r); raw {
 			case "read", "write":
@@ -48,13 +70,13 @@ func server() *Server[string] {
 	}
 }
 
-func call(body string, headers ...string) (int, map[string]any) {
+func call(t *testing.T, body string, headers ...string) (int, map[string]any) {
 	r := httptest.NewRequest("POST", "/mcp", strings.NewReader(body))
 	for i := 0; i+1 < len(headers); i += 2 {
 		r.Header.Set(headers[i], headers[i+1])
 	}
 	rec := httptest.NewRecorder()
-	server().ServeHTTP(rec, r)
+	server(t).ServeHTTP(rec, r)
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out) // nil when it is not JSON
 	return rec.Code, out
@@ -84,7 +106,7 @@ func TestWhatCallersHaveAlwaysSent(t *testing.T) {
 		{"something that isn't JSON", `hello`, as("read"), 400, ""},
 		{"far too much", strings.Repeat(" ", 1001), as("read"), 413, "too large"},
 	} {
-		status, out := call(c.body, c.headers...)
+		status, out := call(t, c.body, c.headers...)
 		raw, err := json.Marshal(out)
 		if err != nil {
 			t.Fatal(err)
@@ -100,7 +122,7 @@ func TestWhatCallersHaveAlwaysSent(t *testing.T) {
 
 func TestAKeyIsOfferedOnlyItsTools(t *testing.T) {
 	for who, want := range map[string]int{"read": 1, "write": 3} {
-		_, out := call(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Authorization", "Bearer "+who)
+		_, out := call(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`, "Authorization", "Bearer "+who)
 		result, _ := out["result"].(map[string]any)
 		if tools, _ := result["tools"].([]any); len(tools) != want {
 			t.Errorf("%s is offered %d tools, want %d", who, len(tools), want)
@@ -108,21 +130,24 @@ func TestAKeyIsOfferedOnlyItsTools(t *testing.T) {
 	}
 }
 
-type withKey struct{ key string }
+type withKey struct{ key, agent string }
 
 func (k withKey) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+k.key)
+	if k.agent != "" {
+		r.Header.Set(access.AgentHeader, k.agent)
+	}
 	return http.DefaultTransport.RoundTrip(r)
 }
 
 // The official client connects as it would to anybody, handshake and all.
 func TestTheOfficialClient(t *testing.T) {
-	srv := httptest.NewServer(server())
+	srv := httptest.NewServer(server(t))
 	defer srv.Close()
 	ctx := t.Context()
 	c, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, &mcp.StreamableClientTransport{
-		Endpoint: srv.URL, HTTPClient: &http.Client{Transport: withKey{"read"}},
+		Endpoint: srv.URL, HTTPClient: &http.Client{Transport: withKey{key: "read"}},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -143,4 +168,134 @@ func TestTheOfficialClient(t *testing.T) {
 	if _, err := c.CallTool(ctx, &mcp.CallToolParams{Name: "change"}); err == nil {
 		t.Error("a read key changed something")
 	}
+}
+
+// The official client, with the key of all agents in its settings, and then with
+// the id that registering gave it.
+func TestAnAgentRegistersAndPutsItsIDInItsSettings(t *testing.T) {
+	st := store(t)
+	_, raw, err := st.AgentKey(access.Read, "Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(&Server[access.Key]{
+		Name: "notes", Version: "1", Access: st, Who: func(r *http.Request) (access.Key, error) {
+			k, err := st.Caller(r)
+			if err == nil && !k.Sees() {
+				t.Error("an agent that has not registered got as far as the app")
+			}
+			return k, err
+		},
+		May:  func(k access.Key, t Tool[access.Key]) bool { return t.ReadOnly || k.Changes() },
+		Says: st.Says, Instructions: func(access.Key) string { return "This keeps notes." }, Text: error.Error,
+		Tools: []Tool[access.Key]{{Name: "look", ReadOnly: true, Input: map[string]any{"type": "object"}, Run: func(_ context.Context, k access.Key, _ json.RawMessage) (any, error) {
+			return map[string]string{"as": k.Holder}, nil
+		}}},
+	})
+	defer srv.Close()
+	connect := func(agent string) *mcp.ClientSession {
+		c, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{
+			Endpoint: srv.URL, HTTPClient: &http.Client{Transport: withKey{raw, agent}},
+		}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	tools := func(c *mcp.ClientSession) (names []string) {
+		list, err := c.ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range list.Tools {
+			names = append(names, x.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	says := func(c *mcp.ClientSession, name string, args any) string {
+		out, err := c.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			return err.Error()
+		}
+		text, _ := out.Content[0].(*mcp.TextContent)
+		return text.Text
+	}
+
+	c := connect("")
+	if told := c.InitializeResult().Instructions; !strings.Contains(told, "call the tool register") || strings.Contains(told, "keeps notes") {
+		t.Errorf("it is told %q", told)
+	}
+	if got := tools(c); !slices.Equal(got, []string{"register"}) {
+		t.Errorf("it is offered %v", got)
+	}
+	if got := says(c, "register", nil); !strings.Contains(got, `"known_apps":[]`) {
+		t.Errorf("looking first: %s", got)
+	}
+	if got := says(c, "register", map[string]any{"apps": "shop, mail", "agent": "a", "runs_in": "b"}); !strings.Contains(got, "apps must be a list") {
+		t.Errorf("wrongly: %s", got)
+	}
+	who := map[string]any{"apps": []any{map[string]string{"name": "Shop"}}, "agent": "shop-builder", "runs_in": "Codex, the laptop"}
+	var me struct{ Agent, Says, Next string }
+	if got := says(c, "register", who); json.Unmarshal([]byte(got), &me) != nil || !strings.Contains(me.Says, "as shop-builder, for Shop.") || !strings.Contains(me.Next, "Agent-Id: "+me.Agent) {
+		t.Errorf("registering: %s", got)
+	}
+	c = connect(me.Agent)
+	if told := c.InitializeResult().Instructions; !strings.HasPrefix(told, "You have READ access to Notes, as shop-builder") || !strings.HasSuffix(told, "This keeps notes.") {
+		t.Errorf("then it is told %q", told)
+	}
+	if got := tools(c); !slices.Equal(got, []string{"look", "register"}) {
+		t.Errorf("then it is offered %v", got)
+	}
+	if got := says(c, "look", nil); got != `{"as":"shop-builder"}` {
+		t.Errorf("and calls as %s", got)
+	}
+
+	says(connect(""), "register", who) // somebody set it up again without the id
+	if all, err := st.Agents(); err != nil || len(all) != 1 {
+		t.Errorf("the owner is shown %+v, %v", all, err)
+	}
+	if status, out := at(t, srv.URL, raw, `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"look"}}`); status != 403 || !strings.Contains(out, "PUT /v1/me") || !strings.Contains(out, `"id":7`) {
+		t.Errorf("a call before registering: %d %s", status, out)
+	}
+
+	// Where the protocol has sessions, one that can set no header is known by its.
+	const look = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"look"}}`
+	_, one := at(t, srv.URL, raw, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	_, two := at(t, srv.URL, raw, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	if one == "" || one == two {
+		t.Errorf("two connections are called %q and %q", one, two)
+	}
+	at(t, srv.URL, raw, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"register","arguments":{"apps":["shop"],"agent":"shop-builder","runs_in":"Codex, the laptop"}}}`, one)
+	if status, out := at(t, srv.URL, raw, look, one); status != 200 || !strings.Contains(out, "shop-builder") {
+		t.Errorf("in its session: %d %s", status, out)
+	}
+	if status, out := at(t, srv.URL, raw, look, two); status != 403 {
+		t.Errorf("in another: %d %s", status, out)
+	}
+}
+
+func at(t *testing.T, url, key, body string, session ...string) (int, string) {
+	t.Helper()
+	r, err := http.NewRequest("POST", url, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range session {
+		r.Header.Set(sessionHeader, s)
+	}
+	resp, err := (&http.Client{Transport: withKey{key: key}}).Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session == nil && strings.Contains(body, "initialize") {
+		return resp.StatusCode, resp.Header.Get(sessionHeader)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, string(raw)
 }
