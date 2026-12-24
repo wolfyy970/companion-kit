@@ -185,7 +185,7 @@ const (
 )
 
 var registration = json.RawMessage(`{"type":"object","properties":{
-	"apps":{"type":"array","minItems":1,"maxItems":20,"description":"What you work on: the id of an app that is here, or the name of a new one, and its repo if it has one",
+	"apps":{"type":"array","minItems":1,"maxItems":20,"description":"What you work on: the id of an app that is here, or the name of a new one, and its repo if it has one. Adding one takes write access",
 		"items":{"anyOf":[{"type":"string"},{"type":"object","properties":{"name":{"type":"string"},"repo":{"type":"string","description":"Such as wolfyy970/org-chart-app"}},"required":["name"]}]}},
 	"agent":{"type":"string","description":"Your own name, as the owner knows it"},
 	"runs_in":{"type":"string","description":"The program, and the room or machine, such as Flow, JMS Main"},
@@ -210,7 +210,7 @@ func (s *Server[C]) register(k access.Key, session string) mcp.ToolHandler {
 		}
 		if err != nil {
 			text := "something went wrong in the server. Its log says what"
-			if errors.As(err, &input) || errors.Is(err, access.ErrRemoving) || errors.Is(err, access.ErrNoKey) {
+			if errors.As(err, &input) || errors.Is(err, access.ErrRemoving) || errors.Is(err, access.ErrNoKey) || errors.Is(err, access.ErrNotAllowed) {
 				text = err.Error()
 			} else {
 				log.Printf("mcp: register: %v", err)

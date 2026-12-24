@@ -1,9 +1,11 @@
 package access
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -130,21 +132,10 @@ func TestAnAgentRegistersBeforeAnythingElse(t *testing.T) {
 	if all := w.agents(); again.Agent != first.Agent || len(all) != 1 || all[0].New || all[0].Purpose != "" || !slices.Equal(all[0].Apps, []string{"shop"}) || all[0].Access != Write {
 		t.Errorf("registered again: %+v", all)
 	}
-	read, reads, err := w.AgentKey(Read, "Owner")
-	w.must(err)
-	other, err := w.Register(read, "", Registration{Apps: AppList{{ID: "shop"}}, Agent: "jms-reliability", RunsIn: "Claude Code, KC's Mac"})
+	other, err := w.Register(shared, "", Registration{Apps: AppList{{ID: "shop"}}, Agent: "jms-reliability", RunsIn: "Claude Code, KC's Mac"})
 	w.must(err)
 	if all := w.agents(); other.Agent == first.Agent || len(all) != 2 || !all[0].New && !all[1].New {
 		t.Errorf("elsewhere: %+v", all)
-	}
-
-	// Whoever is given the other key is the same agent with another access.
-	w.now = w.now.Add(time.Hour)
-	if k, err := w.calls(reads, AgentHeader, first.Agent); err != nil || k.Changes() || k.Agent != first.Agent {
-		t.Errorf("with the read key: %+v, %v", k, err)
-	}
-	if all := w.agents(); all[0].ID != first.Agent || all[0].Access != Read || !all[0].LastUsedAt.Equal(w.now) || !all[0].KeySince.Equal(w.now) {
-		t.Errorf("the owner is shown %+v", all)
 	}
 
 	w.must(w.RemoveProject("shop"))
@@ -155,6 +146,163 @@ func TestAnAgentRegistersBeforeAnythingElse(t *testing.T) {
 	var input *InputError
 	if !errors.As(err, &input) {
 		t.Errorf("for an app it has no more: %v", err)
+	}
+}
+
+// "See everything. Change nothing." Registering is no way around that.
+func TestAReadKeyRegistersAndChangesNothing(t *testing.T) {
+	w := open(t, func(c *Config) {
+		c.Added = func(_ *sql.Tx, p Project) error {
+			if p.ID != "shop" && p.ID != "mail" {
+				t.Errorf("the app was told of %+v", p)
+			}
+			return nil
+		}
+	})
+	mux := http.NewServeMux()
+	w.Handle(mux)
+	w.must(add(w, "shop", "Shop"))
+	writes, _, err := w.AgentKey(Write, "Owner")
+	w.must(err)
+	_, err = w.register(writes, `[{"name":"Mail","repo":"mira/mail"}]`)
+	w.must(err)
+	before, err := w.Projects()
+	w.must(err)
+	reads, raw, err := w.AgentKey(Read, "Owner")
+	w.must(err)
+	put := func(apps string) (int, string) {
+		r := httptest.NewRequest("PUT", "/v1/me", strings.NewReader(`{"agent":"looker","runs_in":"Flow","apps":`+apps+`}`))
+		r.Header.Set("Authorization", "Bearer "+raw)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		return rec.Code, rec.Body.String()
+	}
+
+	for apps, want := range map[string]string{
+		`["shop"]`: `"apps":["shop"]`,
+		`["shop",{"name":"MAIL"},{"name":"The post","repo":"https://github.com/mira/mail"}]`: `"apps":["shop","mail"]`,
+		`[{"name":"shop","repo":"somebody/else"}]`:                                           `"apps":["shop"]`, // found by its name, and it stays as it is
+	} {
+		if code, said := put(apps); code != 200 || !strings.Contains(said, want) {
+			t.Errorf("%s: got %d %s, want %s", apps, code, said, want)
+		}
+	}
+	for _, apps := range []string{`[{"name":"Books"}]`, `["shop",{"name":"Books","repo":"mira/books"}]`, `[{"name":"Mail","repo":"somebody/else"}]`} {
+		code, said := put(apps)
+		for _, want := range []string{"needs WRITE access. You have READ access to Notes.", "known_apps", "ask the owner to add"} {
+			if code != 403 || !strings.Contains(said, want) {
+				t.Errorf("%s: got %d %s, want 403 with %q", apps, code, said, want)
+			}
+		}
+	}
+	if code, said := put(`["books"]`); code != 400 || !strings.Contains(said, "With read access you can't add one") {
+		t.Errorf("an id that isn't there: got %d %s", code, said)
+	}
+	if now, err := w.Projects(); err != nil || !slices.Equal(now, before) {
+		t.Errorf("there was %+v, and there is %+v, %v", before, now, err)
+	}
+	if me, err := w.Me(reads); err != nil || !strings.Contains(fmt.Sprint(me["next"]), "With read access you can't add one") {
+		t.Errorf("it is told %v, %v", me["next"], err)
+	}
+	// Whoever works on it still comes to the one that is here.
+	if k, err := w.register(writes, `[{"name":"Shop","repo":"mira/shop"}]`); err != nil || !slices.Equal(k.Apps, []string{"shop"}) {
+		t.Errorf("the agent that works on it has %v, %v", k.Apps, err)
+	}
+}
+
+// A name and a place can be guessed, and an id is no secret. So what counts is the
+// access: nobody with the read key touches what an agent with the write key has.
+func TestAReadKeyCantTakeOverAnAgentThatWrites(t *testing.T) {
+	w := open(t, nil)
+	for _, id := range []string{"shop", "mail"} {
+		w.must(add(w, id, strings.ToUpper(id)))
+	}
+	writes, writeKey, err := w.AgentKey(Write, "Owner")
+	w.must(err)
+	reads, readKey, err := w.AgentKey(Read, "Owner")
+	w.must(err)
+	writer, err := w.Register(writes, "its session", Registration{Apps: AppList{{ID: "shop"}}, Agent: "jms-reliability", RunsIn: "Flow, JMS Main", Purpose: "Repairs"})
+	w.must(err)
+	w.must(w.SeenAgent(writer.Agent))
+	before := w.agents()[0]
+	same := func(when string) {
+		t.Helper()
+		w.now = w.now.Add(time.Hour)
+		for _, a := range w.agents() {
+			if a.ID == writer.Agent && fmt.Sprintf("%+v", a) != fmt.Sprintf("%+v", before) {
+				t.Errorf("%s, the owner is shown %+v", when, a)
+			}
+		}
+	}
+
+	if k, err := w.calls(readKey, AgentHeader, writer.Agent); err != nil || !k.Unregistered() || k.Agent != "" || k.Sees() {
+		t.Errorf("the read key with its id is %+v, %v", k, err)
+	}
+	same("after a call with its id")
+	if k, err := w.calls(readKey, sessionHeader, "its session"); err != nil || !k.Unregistered() {
+		t.Errorf("the read key in its session is %+v, %v", k, err)
+	}
+	same("after a call in its session")
+	reader, err := w.register(reads, `["mail"]`) // the same name and place
+	w.must(err)
+	if reader.Agent == writer.Agent || reader.Changes() || reader.MayChange("mail") {
+		t.Errorf("under its name the read key is %+v", reader)
+	}
+	same("after somebody registered under its name")
+	if all := w.agents(); len(all) != 2 || !slices.ContainsFunc(all, func(a Agent) bool { return a.ID == reader.Agent && a.Access == Read && a.New }) {
+		t.Errorf("the owner is shown %+v", all)
+	}
+	_, _, err = w.NewAgentKey(Read, true, "Owner")
+	w.must(err)
+	_, err = w.calls(readKey, AgentHeader, writer.Agent)
+	w.is(err, ErrNoKey)
+	same("after a read key that has stopped came with its id")
+	if k, err := w.calls(writeKey, AgentHeader, writer.Agent); err != nil || !slices.Equal(k.Apps, []string{"shop"}) || !k.MayChange("shop") || k.MayChange("mail") {
+		t.Errorf("then it is %+v, %v", k, err)
+	}
+	// Nor does the write key get what somebody registered with the read key.
+	if k, err := w.calls(writeKey, AgentHeader, reader.Agent); err != nil || !k.Unregistered() || k.MayChange("mail") {
+		t.Errorf("the write key with the reader's id is %+v, %v", k, err)
+	}
+}
+
+// Between those with one key nothing is certain, so the owner is shown what changes.
+func TestAnAgentThatGetsMoreIsNew(t *testing.T) {
+	w := open(t, nil)
+	for _, id := range []string{"shop", "mail"} {
+		w.must(add(w, id, strings.ToUpper(id)))
+	}
+	reads, _, err := w.AgentKey(Read, "Owner")
+	w.must(err)
+	writes, _, err := w.AgentKey(Write, "Owner")
+	w.must(err)
+	for _, step := range []struct {
+		what, apps string
+		k          Key
+		isNew      bool
+	}{
+		{"at first", `["shop"]`, reads, true},
+		{"the same again", `["shop"]`, reads, false},
+		{"with the write key", `["shop"]`, writes, true},
+		{"with that again", `["shop"]`, writes, false},
+		{"for one more", `["mail","shop"]`, writes, true},
+		{"for one less", `["mail"]`, writes, false},
+		{"for another in its place", `["shop"]`, writes, true},
+		{"with the read key again", `["shop"]`, reads, false},
+	} {
+		k, err := w.register(step.k, step.apps)
+		w.must(err)
+		// It stays so until the owner has seen it, whatever comes after.
+		for range 2 {
+			a, err := w.agent(w.db, k.Agent)
+			w.must(err)
+			if a.New != step.isNew {
+				t.Errorf("%s: new is %t", step.what, a.New)
+			}
+			_, err = w.register(step.k, step.apps)
+			w.must(err)
+		}
+		w.must(w.SeenAgent(k.Agent))
 	}
 }
 
@@ -272,7 +420,7 @@ func TestTheSameAppIsNotAddedTwice(t *testing.T) {
 	w := open(t, nil)
 	w.must(add(w, "hbs", "Harbour Book Shop"))
 	w.must(add(w, "clash", "Something else"))
-	shared, _, err := w.AgentKey(Read, "Owner")
+	shared, _, err := w.AgentKey(Write, "Owner")
 	w.must(err)
 	last := ""
 	for _, c := range []struct{ apps, want string }{
@@ -309,7 +457,7 @@ func TestTheSameAppIsNotAddedTwice(t *testing.T) {
 func TestWhatIsNoRegistrationIsRefusedInWords(t *testing.T) {
 	w := open(t, nil)
 	w.must(add(w, "shop", "Shop"))
-	k, _, err := w.AgentKey(Read, "Owner")
+	k, _, err := w.AgentKey(Write, "Owner")
 	w.must(err)
 	good := `"agent":"x","runs_in":"y"`
 	many := strings.TrimSuffix(strings.Repeat(`"shop",`, maxApps+1), ",")

@@ -112,8 +112,14 @@ type Older interface {
 	// Who finds one, and says that it is Older: without that it opens nothing.
 	// ErrNoKey when it is not one of them.
 	Who(raw string) (Key, error)
+	// List has every one that works. One with a project of its own ends when that
+	// goes, or when another project takes its id: MadeAt says which of the two it
+	// is from, and without it, it ends then too.
 	List() ([]Key, error)
-	Stop(id string) error // ErrNotFound when it is not one of them
+	// Stop stops one, inside tx and nowhere else: what comes of it there decides
+	// whether it holds. ErrNotFound when it is not one of them.
+	Stop(tx *sql.Tx, id string) error
+	// Owners counts the owner keys among them that work, as q has them.
 	Owners(q Querier) (int, error)
 	// Works looks a key that Who gave up again, inside q, just before something
 	// is given out on its word. ErrNoKey when it was stopped or changed since.
@@ -142,7 +148,8 @@ type Config struct {
 	// Added says a project is new, for an app that keeps more about each. It is
 	// part of the same transaction: an error leaves the project out.
 	Added func(tx *sql.Tx, p Project) error
-	// Removed says a project is going, its own keys already stopped. The app
+	// Removed says a project is going, its own keys already stopped, those in
+	// Older too. The app
 	// decides what happens to its things, and calls StopReports for each it
 	// lets go of. Nobody is given anything for the project until this returns.
 	// After an error the project is still there, without keys, and the owner can
@@ -393,6 +400,14 @@ func (s *Store) Key(raw string) (Key, error) {
 // Who says what any key may do, older ones included, or ErrNoKey. Caller says who
 // has it too, for the key of all agents.
 func (s *Store) Who(raw string) (Key, error) {
+	k, err := s.who(raw)
+	if err == nil && k.endsWith(k.Project) && s.leaving(k.Project) {
+		return Key{}, &stoppedError{"The project of this key is being removed, and the key stops with it. Ask the owner if you still need access.", k.Access}
+	}
+	return k, err
+}
+
+func (s *Store) who(raw string) (Key, error) {
 	k, err := s.Key(raw)
 	if err != ErrNoKey || s.cfg.Older == nil { // one that was stopped here is known here
 		return k, err
@@ -535,35 +550,40 @@ func Owners(q Querier) (n int, err error) {
 	return n, err
 }
 
-// RemoveKey stops a key, older ones included. It fails at the next request.
+// owners counts every owner key that works, those from before too.
+func (s *Store) owners(q Querier) (int, error) {
+	n, err := Owners(q)
+	if err != nil || s.cfg.Older == nil {
+		return n, err
+	}
+	older, err := s.cfg.Older.Owners(q)
+	return n + older, err
+}
+
+// RemoveKey stops a key, older ones included. It fails at the next request. It
+// looks at who is left when the key is gone, whichever kind it was, and in the
+// step that stops it: so of two that go at the same time the second stays.
 func (s *Store) RemoveKey(id string) error {
-	err := s.tx(func(tx *sql.Tx) error {
-		k, err := s.liveKey(tx, id)
+	return s.tx(func(tx *sql.Tx) error {
+		before, err := s.owners(tx)
 		if err != nil {
 			return err
 		}
-		if k.Access == Owner {
-			owners, err := Owners(tx)
-			if err != nil {
-				return err
-			}
-			if s.cfg.Older != nil {
-				n, err := s.cfg.Older.Owners(tx)
-				if err != nil {
-					return err
-				}
-				owners += n
-			}
-			if owners <= 1 {
-				return ErrLastOwner
-			}
+		_, err = s.liveKey(tx, id)
+		if err == nil {
+			err = s.stop(tx, id)
+		} else if errors.Is(err, ErrNotFound) && s.cfg.Older != nil {
+			err = s.cfg.Older.Stop(tx, id)
 		}
-		return s.stop(tx, id)
+		if err != nil {
+			return err
+		}
+		left, err := s.owners(tx)
+		if err == nil && left < 1 && before > 0 {
+			return ErrLastOwner
+		}
+		return err
 	})
-	if errors.Is(err, ErrNotFound) && s.cfg.Older != nil {
-		return s.cfg.Older.Stop(id)
-	}
-	return err
 }
 
 // StopReports stops every key that can only report on subject, and what could
@@ -646,12 +666,17 @@ func (s *Store) openProject(tx *sql.Tx, id string) (Project, error) {
 	if err != nil {
 		return Project{}, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.removing[id] {
+	if s.leaving(id) {
 		return Project{}, ErrRemoving
 	}
 	return p, nil
+}
+
+// leaving reports whether a project is being removed.
+func (s *Store) leaving(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.removing[id]
 }
 
 type rowsQuerier interface {
@@ -690,13 +715,17 @@ func (s *Store) AddProject(id, name string) (p Project, err error) {
 	if err != nil {
 		return Project{}, err
 	}
+	older, err := s.older()
+	if err != nil {
+		return Project{}, err
+	}
 	err = s.tx(func(tx *sql.Tx) (err error) {
 		if _, err := s.openProject(tx, id); err == nil {
 			return ErrExists
 		} else if !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		p, err = s.addProject(tx, Project{ID: id, Name: name})
+		p, err = s.addProject(tx, Project{ID: id, Name: name}, older)
 		return err
 	})
 	if err != nil {
@@ -705,12 +734,12 @@ func (s *Store) AddProject(id, name string) (p Project, err error) {
 	return p, nil
 }
 
-func (s *Store) addProject(tx *sql.Tx, p Project) (Project, error) {
+func (s *Store) addProject(tx *sql.Tx, p Project, older []Key) (Project, error) {
 	if err := nameFree(tx, p.ID, p.Name); err != nil {
 		return Project{}, err
 	}
 	p.AddedAt = s.cfg.Now().UTC()
-	if err := s.putProject(tx, p); err != nil {
+	if err := s.putProject(tx, p, older); err != nil {
 		return Project{}, err
 	}
 	if s.cfg.Added != nil {
@@ -722,8 +751,9 @@ func (s *Store) addProject(tx *sql.Tx, p Project) (Project, error) {
 }
 
 // putProject writes down a project that is new, in place of any that had its id.
-func (s *Store) putProject(tx *sql.Tx, p Project) error {
-	if err := s.endProject(tx, p.ID); err != nil {
+// older are the app's keys that end if they were for that one.
+func (s *Store) putProject(tx *sql.Tx, p Project, older []Key) error {
+	if err := s.endProject(tx, p.ID, older); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`INSERT INTO access_projects (id, name, repo, added_at) VALUES (?, ?, ?, ?)
@@ -731,13 +761,37 @@ func (s *Store) putProject(tx *sql.Tx, p Project) error {
 	return err
 }
 
-// endProject ends all that anybody holds for an id: its own keys stop, and
-// no agent is registered for it any more. It is the end of a project that goes,
-// and comes before one that is new.
-func (s *Store) endProject(tx *sql.Tx, id string) error {
+// older lists the app's keys from before. The app reads them its own way, which
+// may need the one connection there is, so this comes before a transaction and
+// not inside it. None are made any more, so none is missed in between.
+func (s *Store) older() ([]Key, error) {
+	if s.cfg.Older == nil {
+		return nil, nil
+	}
+	return s.cfg.Older.List()
+}
+
+// endsWith reports whether a key is over when a project is. An owner's isn't, and
+// one that reports goes with the thing it reports on, which may stay.
+func (k Key) endsWith(project string) bool {
+	return project != "" && k.Project == project && k.Access != Owner && k.Access != Report
+}
+
+// endProject ends all that anybody holds for an id: its own keys stop, those of
+// older that are for it too, and no agent is registered for it any more. It is
+// the end of a project that goes, and comes before one that is new.
+func (s *Store) endProject(tx *sql.Tx, id string, older []Key) error {
 	now := stamp(s.cfg.Now())
 	if _, err := tx.Exec(`UPDATE access_keys SET stopped_at = ? WHERE project = ? AND stopped_at IS NULL`, now, id); err != nil {
 		return err
+	}
+	for _, k := range older {
+		if !k.endsWith(id) {
+			continue
+		}
+		if err := s.cfg.Older.Stop(tx, k.ID); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
 	}
 	_, err := tx.Exec(`DELETE FROM access_agent_apps WHERE project = ?`, id)
 	return err
@@ -751,9 +805,11 @@ func (s *Store) endProject(tx *sql.Tx, id string) error {
 // AddedAt says which project it is, so the app gives the time it was handed when
 // the project was added, to the nanosecond and in any zone. One that was added at
 // another time is another project, which took the id while an older version of the
-// app ran. The keys and agents of the one that was here end, and the app is not
-// told: what it has under the id is the new one's. Report keys go by their
-// subject, so the app calls StopReports for each that is gone.
+// app ran. The keys and agents of the one that was here end. So do those in
+// Older that were made before the new one was added, or don't say when: Stop is
+// called for each. What else the app has under the id is the new one's, and it
+// is not told of that. Report keys go by their subject, so the app calls
+// StopReports for each that is gone.
 func (s *Store) Adopt(p Project) error {
 	if !ValidID(p.ID) {
 		return refuse("project must be an id: %s", IDRule)
@@ -761,15 +817,22 @@ func (s *Store) Adopt(p Project) error {
 	if p.AddedAt.IsZero() {
 		return refuse("the project %s has to say when it was added. Without that it can't be told from another that had its id", p.ID)
 	}
+	older, err := s.older()
+	if err != nil {
+		return err
+	}
 	return s.tx(func(tx *sql.Tx) error {
 		here, err := s.openProject(tx, p.ID)
-		if err != nil && !errors.Is(err, ErrNotFound) {
+		switch {
+		case errors.Is(err, ErrNotFound):
+			// It was the app's alone until now, and so are the keys it gave out for it.
+			return s.putProject(tx, p, nil)
+		case err != nil:
 			return err
-		}
-		if err == nil && here.AddedAt.Equal(p.AddedAt) {
+		case here.AddedAt.Equal(p.AddedAt):
 			return nil
 		}
-		return s.putProject(tx, p)
+		return s.putProject(tx, p, slices.DeleteFunc(older, func(k Key) bool { return !k.MadeAt.Before(p.AddedAt) }))
 	})
 }
 
@@ -785,11 +848,15 @@ func (s *Store) RemoveProject(id string) error {
 		return ErrRemoving
 	}
 	defer s.doneRemoving(id)
-	err := s.tx(func(tx *sql.Tx) error {
+	older, err := s.older()
+	if err != nil {
+		return err
+	}
+	err = s.tx(func(tx *sql.Tx) error {
 		if _, err := FindProject(tx, id); err != nil {
 			return err
 		}
-		return s.endProject(tx, id)
+		return s.endProject(tx, id, older)
 	})
 	if err != nil {
 		return err

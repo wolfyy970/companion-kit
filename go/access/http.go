@@ -171,7 +171,11 @@ func (s *Store) Me(k Key) (map[string]any, error) {
 			return nil, err
 		}
 		me["known_apps"] = known
-		me["next"] = "Register with PUT /v1/me, or with the tool register. Take your apps from known_apps, by their id. Give one that isn't there by its name, and its repo if it has one."
+		missing := "Give one that isn't there by its name, and its repo if it has one."
+		if k.Access == Read {
+			missing = "With read access you can't add one that isn't there: ask the owner to."
+		}
+		me["next"] = "Register with PUT /v1/me, or with the tool register. Take your apps from known_apps, by their id. " + missing
 		return me, nil
 	}
 	me["agent"], me["runs_in"], me["apps"] = k.Agent, k.RunsIn, k.Apps

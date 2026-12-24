@@ -138,7 +138,7 @@ func writeKeys(file string, kept map[string]string) error {
 
 // stoppedError is an ErrNoKey for a key that was one here. Whoever has it is told
 // what became of it.
-type stoppedError struct{ text string }
+type stoppedError struct{ text, access string }
 
 func (e *stoppedError) Error() string        { return e.text }
 func (e *stoppedError) Is(target error) bool { return target == ErrNoKey }
@@ -159,9 +159,9 @@ func ended(k Key, at, now time.Time) error {
 	case now.Sub(at) >= remembered:
 		return ErrNoKey
 	case k.ReplacedAt != nil:
-		return &stoppedError{fmt.Sprintf("The owner replaced this key on %s, and it has stopped. Ask the owner for the new one, %s.", day(*k.ReplacedAt), askForIt)}
+		return &stoppedError{fmt.Sprintf("The owner replaced this key on %s, and it has stopped. Ask the owner for the new one, %s.", day(*k.ReplacedAt), askForIt), k.Access}
 	}
-	return &stoppedError{fmt.Sprintf("This key was stopped on %s. Ask the owner if you still need access.", day(at))}
+	return &stoppedError{fmt.Sprintf("This key was stopped on %s. Ask the owner if you still need access.", day(at)), k.Access}
 }
 
 func day(t time.Time) string { return t.Local().Format("Jan 2, 3:04 PM MST") }

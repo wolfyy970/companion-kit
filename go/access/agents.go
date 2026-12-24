@@ -50,13 +50,13 @@ type Agent struct {
 	RunsIn  string   `json:"runs_in"`
 	Purpose string   `json:"purpose,omitempty"`
 	Apps    []string `json:"apps"`   // the ids of the projects it works on
-	Access  string   `json:"access"` // of the key it used last
-	// Key is the id of that key, and KeySince when it used it first.
+	Access  string   `json:"access"` // of the key it registered with. With the other one it is another agent
+	// Key is the id of the key it used last, and KeySince when it used it first.
 	Key          string    `json:"key"`
 	KeySince     time.Time `json:"key_since"`
 	RegisteredAt time.Time `json:"registered_at"`
 	LastUsedAt   time.Time `json:"last_used_at"`
-	New          bool      `json:"new,omitempty"` // the owner has not seen it yet
+	New          bool      `json:"new,omitempty"` // the owner has not seen it yet, or not with all of its apps
 	// Tried is how often it came back with a key that has stopped, since the last
 	// time it had one that works, and TriedAt when it last did.
 	Tried   int        `json:"tried,omitempty"`
@@ -170,7 +170,7 @@ func (s *Store) caller(r *http.Request) (Key, error) {
 	var stopped *stoppedError
 	if errors.As(err, &stopped) && id != "" {
 		// Only for the owner to see.
-		_, _ = s.db.Exec(`UPDATE access_agents SET tried = tried + 1, tried_at = ? WHERE id = ?`, stamp(s.cfg.Now()), id)
+		_, _ = s.db.Exec(`UPDATE access_agents SET tried = tried + 1, tried_at = ? WHERE id = ? AND access = ?`, stamp(s.cfg.Now()), id, stopped.access)
 	}
 	if err != nil || !k.Shared || id == "" {
 		return k, err
@@ -182,6 +182,10 @@ func (s *Store) caller(r *http.Request) (Key, error) {
 	if err != nil {
 		return Key{}, err
 	}
+	if a.Access != k.Access {
+		return k, nil // the id is no secret, and what one key registered is nothing the other has
+	}
+	a.Apps = slices.DeleteFunc(a.Apps, s.leaving)
 	if now := s.cfg.Now(); a.Key != k.ID || now.Sub(a.LastUsedAt) >= time.Minute {
 		if err := s.used(s.db, a, k, now); err != nil {
 			return Key{}, err
@@ -206,14 +210,19 @@ func (s *Store) used(db execer, a Agent, k Key, now time.Time) error {
 	if a.Key != k.ID {
 		since = now
 	}
-	_, err := db.Exec(`UPDATE access_agents SET last_used_at = ?, access = ?, key_id = ?, key_since = ?, tried = 0, tried_at = NULL WHERE id = ?`,
-		stamp(now), k.Access, k.ID, stamp(since), a.ID)
+	_, err := db.Exec(`UPDATE access_agents SET last_used_at = ?, key_id = ?, key_since = ?, tried = 0, tried_at = NULL WHERE id = ?`,
+		stamp(now), k.ID, stamp(since), a.ID)
 	return err
 }
 
 // Register writes down who calls with the key of all agents. The same name in the
-// same place is the same agent, so it is safe to do again, and puts its apps
-// right. session is the MCP session it came in, if there is one.
+// same place, with the same access, is the same agent, so it is safe to do again,
+// and puts its apps right. session is the MCP session it came in, if there is one.
+//
+// Everybody can say any name, and all agents with the same access have one key. So
+// nothing tells two of those apart, and either can put the other's apps right. What
+// is certain is the access: whoever has the read key can't touch the row of
+// one with the write key. And an agent that has more than the owner saw is new.
 func (s *Store) Register(by Key, session string, r Registration) (k Key, err error) {
 	if !by.Shared {
 		return Key{}, refuse("this key is not the one for all agents. It works as it is, and there is nothing to register")
@@ -229,26 +238,35 @@ func (s *Store) Register(by Key, session string, r Registration) (k Key, err err
 	} else if r.Purpose, err = checkLine("purpose", r.Purpose, longPurpose); err != nil {
 		return Key{}, err
 	}
+	older, err := s.older()
+	if err != nil {
+		return Key{}, err
+	}
 	err = s.tx(func(tx *sql.Tx) error {
 		if err := s.stillWorks(tx, Key{ID: by.ID, Access: by.Access, Shared: true}); err != nil {
 			return err
 		}
-		apps, err := s.apps(tx, r.Apps)
+		apps, err := s.apps(tx, by, r.Apps, older)
 		if err != nil {
 			return err
 		}
 		now := s.cfg.Now()
 		var id string
-		err = tx.QueryRow(`SELECT id FROM access_agents WHERE LOWER(name) = LOWER(?) AND LOWER(runs_in) = LOWER(?)`, r.Agent, r.RunsIn).Scan(&id)
+		err = tx.QueryRow(`SELECT id FROM access_agents WHERE LOWER(name) = LOWER(?) AND LOWER(runs_in) = LOWER(?) AND access = ?`, r.Agent, r.RunsIn, by.Access).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			id = "agent_" + random(12)
 			_, err = tx.Exec(`INSERT INTO access_agents (id, name, runs_in, purpose, access, key_id, key_since, registered_at, last_used_at)
-				VALUES (?, ?, ?, '', '', '', ?, ?, ?)`, id, r.Agent, r.RunsIn, stamp(now), stamp(now), stamp(now))
+				VALUES (?, ?, ?, '', ?, '', ?, ?, ?)`, id, r.Agent, r.RunsIn, by.Access, stamp(now), stamp(now), stamp(now))
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE access_agents SET purpose = ? WHERE id = ?`, r.Purpose, id); err != nil {
+		had, err := s.agent(tx, id)
+		if err != nil {
+			return err
+		}
+		more := slices.ContainsFunc(apps, func(app string) bool { return !slices.Contains(had.Apps, app) })
+		if _, err := tx.Exec(`UPDATE access_agents SET purpose = ?, seen_at = CASE WHEN ? THEN NULL ELSE seen_at END WHERE id = ?`, r.Purpose, more, id); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`DELETE FROM access_agent_apps WHERE agent = ?`, id); err != nil {
@@ -367,13 +385,14 @@ func (s *Store) ForgetAgent(id string) error {
 	})
 }
 
-// apps finds the projects that are meant, and adds those that are new.
-func (s *Store) apps(tx *sql.Tx, refs AppList) (apps []string, err error) {
+// apps finds the projects that are meant, and adds those that are new, if by may.
+// older are the app's keys from before: see addProject.
+func (s *Store) apps(tx *sql.Tx, by Key, refs AppList, older []Key) (apps []string, err error) {
 	if len(refs) == 0 || len(refs) > maxApps {
 		return nil, refuse("apps must be 1 to %d of them, such as %s", maxApps, appsExample)
 	}
 	for _, ref := range refs {
-		id, err := s.app(tx, ref)
+		id, err := s.app(tx, by, ref, older)
 		if err != nil {
 			return nil, err
 		}
@@ -386,10 +405,14 @@ func (s *Store) apps(tx *sql.Tx, refs AppList) (apps []string, err error) {
 
 // app finds the app that is meant, and adds it if it is new. One app must not
 // come up twice under two names: the repository says which it is, and without
-// one the id that is made from its name.
-func (s *Store) app(tx *sql.Tx, ref AppRef) (string, error) {
+// one the id that is made from its name. A read key changes nothing: with it an
+// app is found and neither added nor given the repository it is said to have.
+func (s *Store) app(tx *sql.Tx, by Key, ref AppRef, older []Key) (string, error) {
 	if ref.ID != "" {
 		p, err := s.openProject(tx, ref.ID)
+		if errors.Is(err, ErrNotFound) && by.Access != Write {
+			return "", refuse("there is no app with the id %q here. GET /v1/me has those there are. With read access you can't add one: ask the owner to", ref.ID)
+		}
 		if errors.Is(err, ErrNotFound) {
 			return "", refuse("there is no app with the id %q here. GET /v1/me has those there are. For a new one send its name, and its repository if it has one: %s", ref.ID, appsExample)
 		}
@@ -422,18 +445,22 @@ func (s *Store) app(tx *sql.Tx, ref AppRef) (string, error) {
 		if (p.ID != id && !alike(p.Name, name)) || repo != "" && p.Repo != "" {
 			continue // two with repositories of their own are two
 		}
-		if repo != "" {
+		if repo != "" && by.Access == Write {
 			if _, err := tx.Exec(`UPDATE access_projects SET repo = ? WHERE id = ?`, repo, p.ID); err != nil {
 				return "", err
 			}
 		}
 		return found(p)
 	}
+	if by.Access != Write {
+		return "", &notAllowedError{Needs(fmt.Sprintf("%s is not one of the apps here, and adding it", name), Write,
+			fmt.Sprintf("You have %s access to %s. Register for those of known_apps that you work on, by their id, and ask the owner to add this one.", strings.ToUpper(by.Access), s.cfg.App))}
+	}
 	free := id
 	for n := 2; slices.ContainsFunc(here, func(p Project) bool { return p.ID == free }); n++ {
 		free = fmt.Sprintf("%s-%d", id, n)
 	}
-	p, err := s.addProject(tx, Project{ID: free, Name: name, Repo: repo})
+	p, err := s.addProject(tx, Project{ID: free, Name: name, Repo: repo}, older)
 	return p.ID, err
 }
 

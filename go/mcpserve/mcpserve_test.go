@@ -236,6 +236,12 @@ func TestAnAgentRegistersAndPutsItsIDInItsSettings(t *testing.T) {
 	if got := says(c, "register", map[string]any{"apps": "shop, mail", "agent": "a", "runs_in": "b"}); !strings.Contains(got, "apps must be a list") {
 		t.Errorf("wrongly: %s", got)
 	}
+	if got := says(c, "register", map[string]any{"apps": []any{map[string]string{"name": "Shop"}}, "agent": "a", "runs_in": "b"}); !strings.Contains(got, "needs WRITE access. You have READ access to Notes.") {
+		t.Errorf("for an app that isn't there: %s", got)
+	}
+	if _, err := st.AddProject("shop", "Shop"); err != nil {
+		t.Fatal(err)
+	}
 	who := map[string]any{"apps": []any{map[string]string{"name": "Shop"}}, "agent": "shop-builder", "runs_in": "Codex, the laptop"}
 	var me struct{ Agent, Says, Next string }
 	if got := says(c, "register", who); json.Unmarshal([]byte(got), &me) != nil || !strings.Contains(me.Says, "as shop-builder, for Shop.") || !strings.Contains(me.Next, "Agent-Id: "+me.Agent) {

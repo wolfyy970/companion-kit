@@ -320,7 +320,7 @@ func TestTheAppIsToldOfANewProject(t *testing.T) {
 	})
 	_, err := w.AddProject("shop", "Shop")
 	w.must(err)
-	shared, _, err := w.AgentKey(Read, "Owner")
+	shared, _, err := w.AgentKey(Write, "Owner")
 	w.must(err)
 	for range 2 { // the second time it is there already
 		_, err = w.register(shared, `[{"name":"Mail"}]`)
@@ -473,7 +473,7 @@ func (o *olderKeys) Works(_ Querier, k Key) error {
 	}
 	return nil
 }
-func (o *olderKeys) Stop(id string) error {
+func (o *olderKeys) Stop(_ *sql.Tx, id string) error {
 	if id != "old" {
 		return ErrNotFound
 	}
