@@ -65,6 +65,23 @@ func (a *agent) run(step int, change ...string) string {
 	return string(out)
 }
 
+// adds a project, as the owner.
+func adds(t *testing.T, server accesscheck.Target, id, name string) {
+	t.Helper()
+	r, err := http.NewRequest("POST", server.Base+"/v1/projects", strings.NewReader(`{"id":"`+id+`","name":"`+name+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("Authorization", "Bearer "+server.OwnerKey)
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _ = resp.Body.Close(); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("adding %s: %d", id, resp.StatusCode)
+	}
+}
+
 // copies the key as the owner's app does.
 func copies(t *testing.T, server accesscheck.Target, access string) string {
 	t.Helper()
@@ -122,7 +139,18 @@ func TestTheGuideWordForWord(t *testing.T) {
 				if out := a.run(stepSee); json.Unmarshal([]byte(out), &me) != nil || !strings.HasPrefix(me.Says, kind+", but first you have to register") {
 					t.Errorf("step 2 says %s", out)
 				}
-				if out := a.run(stepRegister); json.Unmarshal([]byte(out), &me) != nil || !strings.HasPrefix(me.Says, kind+", as shop-builder, for Shop. You can ") || me.Agent == "" {
+				// An app that isn't there yet takes the write key, and for the read key the owner adds it.
+				var fresh []string
+				if access == "write" {
+					example := regexp.MustCompile("`([^`]+)` in place of the id").FindStringSubmatch(a.guide)
+					if example == nil {
+						t.Fatalf("the guide doesn't say how to add an app: %s", a.guide)
+					}
+					fresh = []string{`"shop"`, example[1]}
+				} else {
+					adds(t, server, "shop", "Shop")
+				}
+				if out := a.run(stepRegister, fresh...); json.Unmarshal([]byte(out), &me) != nil || !strings.HasPrefix(me.Says, kind+", as shop-builder, for Shop. You can ") || me.Agent == "" {
 					t.Fatalf("step 3 says %s", out)
 				}
 				id := []string{"YOUR_ID", me.Agent}

@@ -2,7 +2,10 @@ package accesscheck_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -155,14 +158,81 @@ func (n *notes) who(r *http.Request) (access.Key, error) {
 	return k, nil
 }
 
-// manyOwners makes the server think an owner is always left.
-type manyOwners struct{}
+// olderKeys are the keys the app gave out before the kit, in a table of its own.
+type olderKeys struct{ *notes }
 
-func (manyOwners) Who(string) (access.Key, error)         { return access.Key{}, access.ErrNoKey }
-func (manyOwners) List() ([]access.Key, error)            { return nil, nil }
-func (manyOwners) Stop(string) error                      { return access.ErrNotFound }
-func (manyOwners) Owners(access.Querier) (int, error)     { return 9, nil }
-func (manyOwners) Works(access.Querier, access.Key) error { return access.ErrNoKey }
+const (
+	olderTable   = `CREATE TABLE older (id TEXT PRIMARY KEY, digest TEXT NOT NULL, access TEXT NOT NULL, project TEXT NOT NULL)`
+	olderColumns = `SELECT id, access, project FROM older `
+)
+
+func sum(raw string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(raw))) }
+
+// leave puts one there, as an older version did.
+func (o olderKeys) leave(access, project string) (string, error) {
+	raw := "old_" + rand.Text()
+	_, err := o.db.Exec(`INSERT INTO older VALUES (?, ?, ?, ?)`, "older-"+rand.Text()[:6], sum(raw), access, project)
+	return raw, err
+}
+
+func (o olderKeys) scan(row interface{ Scan(...any) error }) (access.Key, error) {
+	k := access.Key{Older: true, Holder: "From before"}
+	err := row.Scan(&k.ID, &k.Access, &k.Project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return access.Key{}, access.ErrNoKey
+	}
+	return k, err
+}
+
+func (o olderKeys) Who(raw string) (access.Key, error) {
+	return o.scan(o.db.QueryRow(olderColumns+`WHERE digest = ?`, sum(raw)))
+}
+
+func (o olderKeys) List() (out []access.Key, err error) {
+	rows, err := o.db.Query(olderColumns)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		k, err := o.scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		if o.is("a key from before outlives its project") {
+			k.Project = ""
+		}
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}
+
+func (o olderKeys) Stop(tx *sql.Tx, id string) error {
+	res, err := tx.Exec(`DELETE FROM older WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return cmp.Or(err, access.ErrNotFound)
+	}
+	return nil
+}
+
+func (o olderKeys) Owners(q access.Querier) (n int, err error) {
+	switch {
+	case o.is("the last owner can be removed"):
+		return 9, nil
+	case o.is("an owner key from before isn't counted"):
+		return 0, nil
+	}
+	err = q.QueryRow(`SELECT COUNT(*) FROM older WHERE access = 'owner'`).Scan(&n)
+	return n, err
+}
+
+func (o olderKeys) Works(q access.Querier, k access.Key) error {
+	_, err := o.scan(q.QueryRow(olderColumns+`WHERE id = ?`, k.ID))
+	return err
+}
 
 func start(t *testing.T, fault string) accesscheck.Target {
 	t.Helper()
@@ -194,9 +264,10 @@ func start(t *testing.T, fault string) accesscheck.Target {
 			}
 			return nil
 		}}
-	if n.is("the last owner can be removed") {
-		cfg.Older = manyOwners{}
+	if _, err := db.Exec(olderTable); err != nil {
+		t.Fatal(err)
 	}
+	cfg.Older = olderKeys{n}
 	if n.access, err = access.Open(db, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +324,10 @@ func start(t *testing.T, fault string) accesscheck.Target {
 		if !n.is("a report key waits for ever") {
 			n.later.Add(int64(d))
 		}
-	}}
+	},
+		OlderOwner: func() (string, error) { return olderKeys{n}.leave(access.Owner, "") },
+		OlderWrite: func(project string) (string, error) { return olderKeys{n}.leave(access.Write, project) },
+	}
 }
 
 // shows has the owner's lists say something else.
@@ -300,6 +374,23 @@ func (n *notes) wrap(next http.Handler, owner string) http.Handler {
 		case n.is("an agent asks and gets a key") && r.Method+r.URL.Path == "POST/v1/connect":
 			_, _ = w.Write([]byte(`{"request":"x","phrase":"amber-cedar-41"}`))
 			return
+		case r.Method+r.URL.Path == "PUT/v1/me" && n.registers(w, r, next):
+			return
+		case n.is("two owners can remove each other") && r.Method == "DELETE" && strings.HasPrefix(r.URL.Path, "/v1/keys/"):
+			// It looks how many there are, and then it stops one.
+			keys, _ := n.access.Keys()
+			owners := 0
+			for _, k := range keys {
+				if k.Access == access.Owner {
+					owners++
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+			if owners > 1 {
+				_, _ = n.db.Exec(`UPDATE access_keys SET stopped_at = made_at WHERE id = ?`, strings.TrimPrefix(r.URL.Path, "/v1/keys/")) // a fault that fails to happen fails the test
+				_, _ = w.Write([]byte(`{"ok":true}`))
+				return
+			}
 		case n.is("whoever has not registered sees everything") && r.URL.Path == "/v1/projects" && r.Header.Get(access.AgentHeader) == "":
 			if raw, _ := access.Bearer(r); strings.HasPrefix(raw, "nt_r") {
 				r.Header.Set("Authorization", "Bearer "+owner)
@@ -374,6 +465,38 @@ func (n *notes) wrap(next http.Handler, owner string) http.Handler {
 	})
 }
 
+// registers has the faults an app can have when an agent says who it is. It
+// reports true when it has answered.
+func (n *notes) registers(w http.ResponseWriter, r *http.Request, next http.Handler) bool {
+	raw, _ := access.Bearer(r)
+	body, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	var who struct{ Agent string }
+	_ = json.Unmarshal(body, &who) // nobody by that name, when it is no JSON
+	agents, _ := n.access.Agents()
+	seen := map[string]bool{}
+	for _, a := range agents {
+		seen[a.ID] = !a.New
+	}
+	switch reads := strings.HasPrefix(raw, "nt_ro_"); {
+	case n.is("a read key adds projects") && reads:
+		_, _ = n.access.AddProject("app-"+strings.ToLower(rand.Text()), who.Agent) // a fault that fails to happen fails the test
+	case n.is("a read key takes over an agent that writes") && reads &&
+		slices.ContainsFunc(agents, func(a access.Agent) bool { return a.Name == who.Agent && a.Access == access.Write }):
+		_, writes, _ := n.access.AgentKey(access.Write, "Test")
+		r.Header.Set("Authorization", "Bearer "+writes)
+	case n.is("an agent gets more and the owner isn't told"):
+		next.ServeHTTP(w, r)
+		for id, was := range seen {
+			if was {
+				_ = n.access.SeenAgent(id) // a fault that fails to happen fails the test
+			}
+		}
+		return true
+	}
+	return false
+}
+
 func failed(results []accesscheck.Result) (parts []string, why string) {
 	for _, r := range results {
 		if len(r.Failed) > 0 {
@@ -396,12 +519,14 @@ func TestARightServerPasses(t *testing.T) {
 	}
 }
 
-// What takes ten minutes can be left out, and that is said.
-func TestWhatTakesTooLongIsSkipped(t *testing.T) {
+// What takes ten minutes can be left out, and so can keys from before in an app
+// that has none. That is said.
+func TestWhatCantBeTriedIsSkipped(t *testing.T) {
 	target := start(t, "")
-	target.Wait = nil
+	target.Wait, target.OlderOwner, target.OlderWrite = nil, nil, nil
 	for _, r := range accesscheck.Run(profile, target) {
-		if want := r.Part == "a report key that nobody collects in ten minutes is not given out"; r.Skipped != want || len(r.Failed) > 0 {
+		want := r.Part == "a report key that nobody collects in ten minutes is not given out" || strings.Contains(r.Part, " from before ")
+		if r.Skipped != want || len(r.Failed) > 0 {
 			t.Errorf("%q: skipped is %v, failed %v", r.Part, r.Skipped, r.Failed)
 		}
 	}
@@ -441,6 +566,12 @@ func TestWrongServersFail(t *testing.T) {
 		"every agent gets a key of its own":                "all agents have one key for read and one for write",
 		"a replaced key is unknown":                        "a replaced or removed key stops at the next call",
 		"guessing is free":                                 "guessing is slowed down",
+		"a read key adds projects":                         "a read key sees everything and changes nothing",
+		"a read key takes over an agent that writes":       "an agent with the read key can't take the place of one with the write key",
+		"an agent gets more and the owner isn't told":      "an agent that gets more is new to the owner again",
+		"two owners can remove each other":                 "the last owner key can't be removed",
+		"an owner key from before isn't counted":           "an owner key from before works, and is the last one when there is no other",
+		"a key from before outlives its project":           "a key from before that is for one project stops with it",
 	} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel() // most of it is waiting between tries to collect a key

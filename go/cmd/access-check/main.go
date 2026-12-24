@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -124,6 +125,18 @@ func check(path string, quick bool) (bool, error) {
 	if quick {
 		target.Wait = nil
 	}
+	if len(p.Older.Owner) > 0 {
+		target.OlderOwner = func() (string, error) { return printed(command(p.Older.Owner)) }
+	}
+	if len(p.Older.Write) > 0 {
+		target.OlderWrite = func(project string) (string, error) {
+			args := slices.Clone(p.Older.Write)
+			for i := range args {
+				args[i] = strings.ReplaceAll(args[i], "{project}", project)
+			}
+			return printed(command(args))
+		}
+	}
 	passed := true
 	for _, r := range accesscheck.Run(p, target) {
 		switch {
@@ -187,8 +200,12 @@ func firstOwner(p accesscheck.Profile, data string, command func([]string) *exec
 	if len(p.Owner) == 0 {
 		return "", errors.New("the profile has neither owner_file nor owner")
 	}
+	return printed(command(p.Owner))
+}
+
+// printed is the key a command prints.
+func printed(cmd *exec.Cmd) (string, error) {
 	var wrong bytes.Buffer
-	cmd := command(p.Owner)
 	cmd.Stderr = &wrong
 	out, err := cmd.Output()
 	if err != nil {

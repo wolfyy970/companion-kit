@@ -41,6 +41,13 @@ type Profile struct {
 	Owner     []string `json:"owner"`
 	// KeysFile is where the server keeps the two keys of all agents, in {data}.
 	KeysFile string `json:"keys_file"`
+	// Older are commands that leave a key from before this model in the server and
+	// print it, run as Owner is: an owner's, and a write key for {project}. An app
+	// that never gave out one of the two leaves it out, and what it is for is skipped.
+	Older struct {
+		Owner []string `json:"owner"`
+		Write []string `json:"write"`
+	} `json:"older"`
 
 	// Read answers with everything, ids and names in it.
 	Read Call `json:"read"`
@@ -80,6 +87,10 @@ type Target struct {
 	// Wait lets time pass, to see a report key run out. Without it that is
 	// skipped, and the result says so.
 	Wait func(time.Duration)
+	// OlderOwner and OlderWrite leave a key from before in the server: see
+	// Profile.Older. Without one, what it is for is skipped, and the result says so.
+	OlderOwner func() (key string, err error)
+	OlderWrite func(project string) (key string, err error)
 }
 
 // Result is how one part of the contract went.
@@ -87,7 +98,7 @@ type Result struct {
 	Part    string
 	Failed  []string // what was wrong. Empty when it passed
 	Absent  bool     // the profile says the server does not have it yet
-	Skipped bool     // there was no way to wait that long
+	Skipped bool     // there was no way to try it: see Target
 }
 
 type checker struct {
@@ -117,6 +128,8 @@ func Run(p Profile, t Target) []Result {
 		{"only the owner makes and removes keys and projects", "", c.ownerCalls},
 		{"all agents have one key for read and one for write", "", c.oneKey},
 		{"an agent registers before anything else", "", c.registers},
+		{"an agent with the read key can't take the place of one with the write key", "", c.takenOver},
+		{"an agent that gets more is new to the owner again", "", c.getsMore},
 		{"an agent is told at once which access it has", "", c.told},
 		{"a refused call says which access it needs", "", c.refusals},
 		{"the guide leads from the address to the tools", "", c.guide},
@@ -132,6 +145,8 @@ func Run(p Profile, t Target) []Result {
 		{"a web page can't collect a key", "report", c.webPage},
 		{"keys are not given out through a proxy unless the server is told to", "report", c.proxy},
 		{"the last owner key can't be removed", "", c.lastOwner},
+		{olderOwner, "", c.olderOwner},
+		{olderWrite, "", c.olderWrite},
 		{"another web page is refused", "", c.otherOrigin},
 		{"a caller that sends no Accept header and no handshake is answered", "", c.plainCaller},
 		{reportRunsOut, "report", c.reportExpired},
@@ -144,7 +159,7 @@ func Run(p Profile, t Target) []Result {
 			out = append(out, Result{Part: part.name, Absent: true})
 			continue
 		}
-		if part.name == reportRunsOut && c.Wait == nil {
+		if part.name == reportRunsOut && c.Wait == nil || part.name == olderOwner && c.OlderOwner == nil || part.name == olderWrite && c.OlderWrite == nil {
 			out = append(out, Result{Part: part.name, Skipped: true})
 			continue
 		}
@@ -171,6 +186,8 @@ type giveUp string
 
 const (
 	reportRunsOut = "a report key that nobody collects in ten minutes is not given out"
+	olderOwner    = "an owner key from before works, and is the last one when there is no other"
+	olderWrite    = "a key from before that is for one project stops with it"
 	reportLife    = 10 * time.Minute
 
 	agentHeader = "Agent-Id"
@@ -502,6 +519,28 @@ func (c *checker) readKey() {
 	if !c.shows(a.read, mine) {
 		c.fail("a read key removed something")
 	}
+
+	// It says who it is by registering, and that changes nothing else.
+	before := c.projects()
+	sneaked := c.next("Sneaked app")
+	got := c.call("PUT", "/v1/me", keyOf(a.read), map[string]any{"agent": sneaked, "runs_in": "access-check",
+		"apps": []any{a.id, map[string]any{"name": sneaked, "repo": "access-check/" + c.next("sneaked")}}})
+	if got.status != 403 || !strings.Contains(string(got.body), "WRITE access") || !strings.Contains(string(got.body), c.line("read")) {
+		c.fail("a read key registering for an app that isn't there: expected 403, that it needs WRITE access and that the key has READ, got %s", got)
+	}
+	c.call("PUT", "/v1/me", keyOf(a.read), map[string]any{"agent": sneaked, "runs_in": "access-check",
+		"apps": []any{map[string]any{"name": strings.ToUpper(a.id), "repo": "access-check/" + c.next("sneaked")}}}) // it may be let in or not
+	if after := c.projects(); after != before {
+		c.fail("a read key registered, and the projects changed. Before: %s. After: %s", before, after)
+	}
+}
+
+// projects is every project with all there is to it, in an order of its own.
+func (c *checker) projects() string {
+	list := c.list("/v1/projects")
+	slices.SortFunc(list, func(a, b entry) int { return strings.Compare(a.text("id"), b.text("id")) })
+	text, _ := json.Marshal(list) // it was JSON a moment ago
+	return string(text)
 }
 
 // refusesInWords reports whether an answer with status 200 is a JSON-RPC
@@ -802,16 +841,92 @@ func (c *checker) registers() {
 
 	// The same repository is the same app, whatever it is called.
 	repo := "access-check/" + c.next("repo")
+	writes := keyOf(p.write)
 	app := func(name string) string {
-		id := c.register(key, c.next("Agent"), map[string]any{"name": name, "repo": repo})
+		id := c.register(writes, c.next("Agent"), map[string]any{"name": name, "repo": repo})
 		var me struct{ Apps []string }
-		if a := c.call("GET", "/v1/me", key+" "+id, nil); !a.into(&me) || len(me.Apps) != 1 {
+		if a := c.call("GET", "/v1/me", writes+" "+id, nil); !a.into(&me) || len(me.Apps) != 1 {
 			c.stop("GET /v1/me after registering for one new app: expected it in apps, got %s", a)
 		}
 		return me.Apps[0]
 	}
 	if one, two := app(c.next("Orchard")), app(c.next("Quarry")); one != two {
 		c.fail("two agents gave the same repository under two names, and there are two apps for it")
+	}
+}
+
+// agent is what the owner is shown of one.
+func (c *checker) agent(id string) entry {
+	got := find(c.list("/v1/agents"), "id", id)
+	if got == nil {
+		c.stop("GET /v1/agents: the owner is not shown an agent that has just registered")
+	}
+	return got
+}
+
+func (c *checker) seenByOwner(id string) {
+	if a := c.call("POST", "/v1/agents/"+id+"/seen", c.OwnerKey, nil); a.status/100 != 2 {
+		c.stop("the owner has seen an agent: expected success, got %s", a)
+	}
+}
+
+// takenOver has somebody with the read key say that they are an agent that writes.
+// The name and the place can be guessed, and the id is no secret.
+func (c *checker) takenOver() {
+	a, b := c.newProject(), c.newProject()
+	name := c.next("Agent")
+	id := c.register(keyOf(a.write), name, a.id)
+	writer := a
+	writer.write = keyOf(a.write) + " " + id
+	mine, theirs := c.make(writer), c.make(b)
+	c.seenByOwner(id)
+	before := c.agent(id)
+
+	if other := c.register(keyOf(a.read), name, b.id); other == id {
+		c.fail("somebody registered with the read key under the name and place of an agent with the write key, and is taken for it")
+	}
+	if got := c.call("GET", "/v1/projects", keyOf(a.read)+" "+id, nil); got.status != 403 {
+		c.fail("the read key with the id of an agent that registered with the write key: expected 403 and how to register, got %s", got)
+	}
+	after := c.agent(id)
+	for _, field := range []string{"name", "runs_in", "purpose", "apps", "access", "key", "new"} {
+		if was, is := fmt.Sprint(before[field]), fmt.Sprint(after[field]); was != is {
+			c.fail("somebody with the read key said that they are an agent with the write key, and its %s went from %s to %s", field, was, is)
+		}
+	}
+	renamed, taken := mine, theirs
+	renamed.name, taken.name = "RENAMED-BY-ITS-OWNER", "TAKEN-OVER"
+	if ok, got := c.use(writer.write, c.Make, renamed); !ok {
+		c.fail("after somebody with the read key took its name, an agent can't change what is its own project's: %s", got)
+	}
+	if ok, got := c.use(writer.write, c.Make, taken); ok {
+		c.fail("after somebody with the read key took its name, an agent may change another project's thing: %s", got)
+	}
+}
+
+// getsMore: between those who have the same key a name is no proof, so the owner
+// has to see what changes.
+func (c *checker) getsMore() {
+	a, b := c.newProject(), c.newProject()
+	name := c.next("Agent")
+	write := keyOf(a.write)
+	id := c.register(write, name, a.id)
+	c.seenByOwner(id)
+	c.register(write, name, a.id)
+	if c.agent(id)["new"] == true {
+		c.fail("an agent registered again as it was, and is new to the owner though they have seen it")
+	}
+	if again := c.register(write, name, a.id, b.id); again != id {
+		c.stop("an agent that registers again under the same name and place is another one")
+	}
+	if c.agent(id)["new"] != true {
+		c.fail("an agent registered for one more project, and the owner is not shown it as new")
+	}
+	c.seenByOwner(id)
+	name = c.next("Agent")
+	c.seenByOwner(c.register(keyOf(a.read), name, a.id))
+	if c.agent(c.register(write, name, a.id))["new"] != true {
+		c.fail("an agent that had the read key registered with the write key, and the owner is not shown it as new")
 	}
 }
 
@@ -1285,28 +1400,120 @@ func (c *checker) collectedOnce() {
 }
 
 func (c *checker) lastOwner() {
-	a := c.call("GET", "/v1/keys", c.OwnerKey, nil)
-	var keys []struct{ ID, Access string }
-	if !a.into(&keys) {
-		c.stop("GET /v1/keys: expected a list, got %s", a)
+	c.onlyOwner()
+	for range 3 { // a race may be won by chance
+		c.oneIsLeft()
 	}
-	me := c.call("GET", "/v1/me", c.OwnerKey, nil)
-	var mine struct{ ID string }
-	if !me.into(&mine) || mine.ID == "" {
-		c.stop("GET /v1/me: expected the key's id, got %s", me)
-	}
-	for _, k := range keys {
-		if k.Access == "owner" && k.ID != mine.ID {
-			if got := c.call("DELETE", "/v1/keys/"+k.ID, c.OwnerKey, nil); got.status/100 != 2 {
+}
+
+// onlyOwner removes every owner key but the one it has, and then tries that.
+func (c *checker) onlyOwner() {
+	mine := c.keyID(c.OwnerKey)
+	for _, k := range c.list("/v1/keys") {
+		if k.text("access") == "owner" && k.text("id") != mine {
+			if got := c.call("DELETE", "/v1/keys/"+k.text("id"), c.OwnerKey, nil); got.status/100 != 2 {
 				c.fail("removing one of several owner keys: expected success, got %s", got)
 			}
 		}
 	}
-	if got := c.call("DELETE", "/v1/keys/"+mine.ID, c.OwnerKey, nil); got.status/100 == 2 {
+	if got := c.call("DELETE", "/v1/keys/"+mine, c.OwnerKey, nil); got.status/100 == 2 {
 		c.fail("the last owner key was removed, and now nobody can get in")
 	}
 	if got := c.call("GET", "/v1/keys", c.OwnerKey, nil); got.status != 200 {
 		c.stop("the last owner key stopped working: %s", got)
+	}
+}
+
+func (c *checker) keyID(key string) string {
+	a := c.call("GET", "/v1/me", key, nil)
+	var me struct{ ID string }
+	if !a.into(&me) || me.ID == "" {
+		c.stop("GET /v1/me: expected the key's id, got %s", a)
+	}
+	return me.ID
+}
+
+// oneIsLeft makes a second owner key, and has each of the two removed by itself at
+// the same moment. It goes on with the one that is left.
+func (c *checker) oneIsLeft() {
+	a := c.send("POST", "/v1/keys", "Bearer "+c.OwnerKey, map[string]any{"access": "owner", "holder": "Another device"})
+	var second made
+	if !a.into(&second) || second.Key == "" || second.ID == "" {
+		c.stop("the owner making a key for another device: expected {id, key}, got status %d", a.status)
+	}
+	both := [2]made{{c.OwnerKey, c.keyID(c.OwnerKey)}, {c.gave(second.Key), second.ID}}
+	var (
+		wg     sync.WaitGroup
+		begins = make(chan struct{})
+	)
+	for _, k := range both {
+		wg.Go(func() {
+			req, err := http.NewRequest("DELETE", c.Base+"/v1/keys/"+k.ID, nil)
+			if err != nil {
+				return // which keys work is looked at below, and that is what counts
+			}
+			req.Header.Set("Authorization", "Bearer "+k.Key)
+			<-begins
+			if resp, err := c.client.Do(req); err == nil {
+				_ = resp.Body.Close()
+			}
+		})
+	}
+	close(begins)
+	wg.Wait()
+	left := ""
+	for _, k := range both {
+		if got := c.call("GET", "/v1/keys", k.Key, nil); got.status == 200 {
+			left = k.Key
+		}
+	}
+	if left == "" {
+		c.stop("two owner keys were removed at the same moment, and both are gone. Now nobody can get in")
+	}
+	c.OwnerKey = left
+}
+
+// olderKey has the server given a key from before, and looks at what it is.
+func (c *checker) olderKey(access, project string, leave func() (string, error)) (key, id string) {
+	key, err := leave()
+	if err != nil || key == "" {
+		c.stop("leaving %s from before in the server, as the profile's older says: %v", aKey(access), err)
+	}
+	c.gave(key)
+	c.says(access, key)
+	id = c.keyID(key)
+	got := find(c.list("/v1/keys"), "id", id)
+	if got == nil {
+		c.stop("the owner is not shown %s from before that works", aKey(access))
+	}
+	c.shown(aKey(access)+" from before in GET /v1/keys", got, map[string]any{"access": access, "older": true, "project": project})
+	return key, id
+}
+
+func (c *checker) olderOwner() {
+	c.OwnerKey, _ = c.olderKey("owner", "", c.OlderOwner)
+	c.onlyOwner()
+	c.oneIsLeft()
+	c.onlyOwner()
+}
+
+func (c *checker) olderWrite() {
+	p := c.newProject()
+	key, id := c.olderKey("write", p.id, func() (string, error) { return c.OlderWrite(p.id) })
+	if ok, got := c.use(key, c.Make, thing{c.next("thing"), "MADE-WITH-AN-OLDER-KEY", p.id}); !ok {
+		c.fail("%s with a write key from before: expected success, got %s", c.Make.Tool, got)
+	}
+	if got := c.call("DELETE", "/v1/projects/"+p.id, c.OwnerKey, nil); got.status/100 != 2 {
+		c.stop("the owner removing a project: expected success, got %s", got)
+	}
+	if got := c.call("GET", "/v1/me", key, nil); got.status != 401 {
+		c.fail("a write key from before whose project was removed: expected 401, got %s", got)
+	}
+	if ok, got := c.use(key, c.Make, thing{c.next("sneak"), "SNEAKED-IN", p.id}); ok {
+		c.fail("a write key from before whose project was removed still ran %s: %s", c.Make.Tool, got)
+	}
+	if find(c.list("/v1/keys"), "id", id) != nil {
+		c.fail("a write key from before whose project was removed is still in GET /v1/keys")
 	}
 }
 
