@@ -9,7 +9,6 @@ import type {
   DiscoverySource,
   Found,
   SearchResult,
-  SwitchOffer,
   WellKnownMetadata,
 } from "./types.js";
 
@@ -21,14 +20,6 @@ const SOURCE_RANK: Record<DiscoverySource, number> = {
   local: 2,
   hint: 3,
   manual: 4,
-};
-
-const SOURCE_LABEL: Record<DiscoverySource, string> = {
-  bonjour: "Bonjour",
-  mdns: "mDNS",
-  local: "localhost",
-  hint: "saved config",
-  manual: "manual entry",
 };
 
 /** Runs a command that would go on for ever, for `ms`. `failed` when it didn't start or gave up by itself. */
@@ -126,46 +117,6 @@ interface Answered extends DiscoveredServer {
 export function isUnderAName(server: Found, list: readonly Found[]): boolean {
   const named = ({ id }: Found) => isHostName(new URL(id).hostname);
   return !named(server) && list.some((other) => named(other) && other.leadsTo.some((place) => server.leadsTo.includes(place)));
-}
-
-/**
- * Non-disruptive switch offer. Never auto-switches: the caller shows a banner
- * and only switches if the user accepts.
- *
- * Offers a switch only when:
- *  - the current server is NOT the highest-ranked preference, or
- *  - a preferred hostname URL became reachable where the current is a raw IP, and
- *  - the candidate is a different origin.
- */
-export function switchOffer(
-  current: DiscoveredServer | null,
-  discovered: DiscoveredServer[],
-): SwitchOffer | null {
-  if (!current) return null;
-  const currentRank = SOURCE_RANK[current.source] ?? 9;
-  const currentIsRawIp = IPV4_RE.test(current.host);
-  let best: DiscoveredServer | null = null;
-  for (const cand of discovered) {
-    if (cand.url === current.url) continue;
-    const candRank = SOURCE_RANK[cand.source] ?? 9;
-    const betterRank = candRank < currentRank;
-    const hostnameUpgrade = currentIsRawIp && !IPV4_RE.test(cand.host) && cand.source === current.source;
-    if (betterRank || hostnameUpgrade) {
-      if (
-        !best ||
-        (SOURCE_RANK[cand.source] ?? 9) < (SOURCE_RANK[best.source] ?? 9) ||
-        (cand.port === current.port && IPV4_RE.test(best.host) && !IPV4_RE.test(cand.host))
-      ) {
-        best = cand;
-      }
-    }
-  }
-  if (!best) return null;
-  const reason =
-    SOURCE_RANK[best.source] < currentRank
-      ? `Discovered ${best.name} via ${SOURCE_LABEL[best.source]}`
-      : `Preferred hostname ${best.host} is reachable`;
-  return { current, candidate: best, reason };
 }
 
 /** The servers that announce themselves. `failed` when there was no way to listen for them. */
@@ -321,8 +272,5 @@ export function createLanDiscovery(config: DiscoveryConfig) {
         .map(({ leadsTo: _, claims: __, ...server }) => server)
         .sort((a, b) => SOURCE_RANK[a.source] - SOURCE_RANK[b.source] || a.name.localeCompare(b.name));
     },
-
-    /** Goes with `discover`: another server is never offered in place of the one in use. */
-    switchOffer,
   };
 }

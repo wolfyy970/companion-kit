@@ -1,39 +1,17 @@
 import { expect, test } from "bun:test";
 import {
   createLanDiscovery,
-  formatLocation,
   isLanHttpOrigin,
   isLoopbackHost,
   isNear,
   isRfc1918Host,
   isUnderAName,
   normalizeServerInput,
-  switchOffer,
-  type DiscoveredServer,
   type DiscoveryConfig,
 } from "../src/discovery/index.js";
 
 const SERVICE = "mykb";
 const PORT = 9100;
-
-function makeServer(over: Partial<DiscoveredServer> = {}): DiscoveredServer {
-  const host = over.host ?? "example.local";
-  const ip = over.ip ?? "192.168.1.42";
-  const port = over.port ?? PORT;
-  return {
-    url: over.url ?? `http://${host}:${port}`,
-    mcpUrl: over.mcpUrl ?? `http://${host}:${port}/mcp`,
-    llmsUrl: over.llmsUrl ?? `http://${host}:${port}/llms.txt`,
-    name: over.name ?? "MyKB",
-    host,
-    ip,
-    port,
-    source: over.source ?? "mdns",
-    displayLocation: over.displayLocation ?? formatLocation(host, ip, port),
-    usesLanHttp: over.usesLanHttp ?? true,
-    ...over,
-  };
-}
 
 test("normalizeServerInput accepts deep-links, bare hostnames, and full origins", () => {
   expect(normalizeServerInput("myapp://connect?url=http%3A%2F%2Fexample.local%3A9100", PORT, "myapp")).toBe(
@@ -70,32 +48,6 @@ test("probe ignores manifests with the wrong service slug", async () => {
     resolveIpImpl: async () => null,
   });
   expect(await client.probe("http://192.168.1.9:9100", "mdns")).toBeNull();
-});
-
-test("switchOffer never auto-switches and only offers when a better server is available", () => {
-  const current = makeServer({ host: "example.local", source: "hint" });
-  const bonjour = makeServer({ host: "example.local", source: "bonjour" });
-  // Same url -> no offer even if a high-ranked duplicate exists.
-  expect(switchOffer(current, [bonjour])).toBeNull();
-
-  const better = makeServer({ host: "fresh.local", source: "bonjour" });
-  const offer = switchOffer(current, [better]);
-  expect(offer).not.toBeNull();
-  expect(offer!.candidate.url).toBe(better.url);
-  expect(offer!.reason).toContain("Bonjour");
-
-  // No candidate better than current (current is already bonjour) -> no offer.
-  expect(switchOffer(better, [current])).toBeNull();
-
-  // Raw IP current + reachable hostname candidate of same source -> hostname upgrade offer.
-  const ipCurrent = makeServer({ host: "192.168.1.42", ip: "192.168.1.42", source: "mdns", url: "http://192.168.1.42:9100" });
-  const hostCand = makeServer({ host: "example.local", source: "mdns" });
-  const upgrade = switchOffer(ipCurrent, [ipCurrent, hostCand]);
-  expect(upgrade).not.toBeNull();
-  expect(upgrade!.candidate.host).toBe("example.local");
-
-  // No current server -> nothing to offer.
-  expect(switchOffer(null, [better])).toBeNull();
 });
 
 /** Made-up servers: where each can be reached, the number the network gives that name, and what it says. */

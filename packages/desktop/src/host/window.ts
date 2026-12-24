@@ -105,7 +105,7 @@ export function buildNavigationRules(allowViews: boolean, proxyOrigin?: string):
   return rules;
 }
 
-/** Build the main window options: hiddenInset titlebar, traffic light offset default { x: 10, y: 10 }. */
+/** Build the main window options: hiddenInset titlebar, traffic light offset default { x: 10, y: 4 }. */
 export function buildMainWindowOptions(input: BuildWindowOptionsInput): CompanionWindowOptions {
   const size = resolveWindowSize(input.config);
   const offset = resolveTrafficLightOffset(input.config);

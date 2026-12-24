@@ -124,12 +124,3 @@ export interface DiscoveryConfig {
   /** Custom Bonjour browser (tests). */
   bonjourImpl?: (type: string) => Promise<{ urls: string[]; failed: boolean }>;
 }
-
-export interface SwitchOffer {
-  /** The server the user is currently connected to. */
-  current: DiscoveredServer;
-  /** The better server that is available now. */
-  candidate: DiscoveredServer;
-  /** Human-readable reason shown in the non-disruptive banner. */
-  reason: string;
-}
