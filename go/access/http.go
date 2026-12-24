@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -52,6 +53,11 @@ func (s *Store) Handle(mux *http.ServeMux) {
 		reply(w, http.StatusOK, map[string]string{"address": s.Address(r)})
 	}))
 	mux.HandleFunc("GET /v1/me", s.as(anyKey, func(w http.ResponseWriter, _ *http.Request, k Key) {
+		k, err := s.placed(k)
+		if err != nil {
+			answer(w, 0, nil, err)
+			return
+		}
 		reply(w, http.StatusOK, map[string]any{"id": k.ID, "access": k.Access, "project": k.Project, "holder": k.Holder, "subject": k.Subject})
 	}))
 	mux.HandleFunc("GET /v1/projects", s.as(Key.Sees, func(w http.ResponseWriter, _ *http.Request, _ Key) {
@@ -147,12 +153,13 @@ func (s *Store) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	var a Ask
 	if !read(w, r, &a) {
-		s.tries.add(address(r), s.cfg.Now())
+		s.tries.add(s.asker(r), s.cfg.Now())
 		return
 	}
+	a.From = s.asker(r)
 	secret, req, err := s.Ask(a)
-	if err != nil {
-		s.tries.add(address(r), s.cfg.Now())
+	if err != nil && !errors.Is(err, ErrTooMany) {
+		s.tries.add(s.asker(r), s.cfg.Now())
 	}
 	answer(w, http.StatusOK, map[string]any{
 		"request": secret, "phrase": req.Phrase,
@@ -169,13 +176,13 @@ func (s *Store) connectKey(w http.ResponseWriter, r *http.Request) {
 		Request string `json:"request"`
 	}
 	if !read(w, r, &body) {
-		s.tries.add(address(r), s.cfg.Now())
+		s.tries.add(s.asker(r), s.cfg.Now())
 		return
 	}
 	k, raw, err := s.Collect(body.Request)
 	switch {
 	case errors.Is(err, ErrNoKey):
-		s.tries.add(address(r), s.cfg.Now())
+		s.tries.add(s.asker(r), s.cfg.Now())
 		fail(w, http.StatusBadRequest, ErrExpired.Error())
 	case err != nil:
 		answer(w, 0, nil, err)
@@ -189,22 +196,43 @@ func (s *Store) connectKey(w http.ResponseWriter, r *http.Request) {
 
 // mayAsk keeps strangers off the calls that need no key.
 func (s *Store) mayAsk(w http.ResponseWriter, r *http.Request) bool {
+	// Only programs ask. A browser says when a page does, and a page has no
+	// key to show that it is the app's own: a site that points its own name at
+	// this server looks the same, whatever names the server goes by.
+	if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
+		fail(w, http.StatusForbidden, "a web page can't ask for a key")
+		return false
+	}
 	if !s.cfg.ThroughProxy && proxied(r) {
 		fail(w, http.StatusForbidden, "keys are only given out on the server's own network. Use its local address")
 		return false
 	}
-	if s.tries.spent(address(r), s.cfg.Now()) {
+	if s.tries.spent(s.asker(r), s.cfg.Now()) {
 		fail(w, http.StatusTooManyRequests, "too many tries. Wait five minutes")
 		return false
 	}
 	return true
 }
 
-func address(r *http.Request) string {
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
+// asker is the address a request came from. Behind a proxy that is what the
+// proxy says, last in the list: what comes before is the caller's own word.
+func (s *Store) asker(r *http.Request) string {
+	from := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(from); err == nil {
+		from = host
 	}
-	return r.RemoteAddr
+	if s.cfg.ThroughProxy {
+		if all := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ","); strings.TrimSpace(all[len(all)-1]) != "" {
+			from = strings.TrimSpace(all[len(all)-1])
+		}
+	}
+	// One machine has a whole range of IPv6 addresses to itself.
+	if ip, err := netip.ParseAddr(from); err == nil && ip.Unmap().Is6() {
+		if p, err := ip.WithZone("").Prefix(64); err == nil {
+			return p.String()
+		}
+	}
+	return from
 }
 
 func read(w http.ResponseWriter, r *http.Request, into any) bool {

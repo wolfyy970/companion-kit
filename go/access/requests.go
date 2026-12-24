@@ -15,6 +15,9 @@ const (
 	requestLife = 10 * time.Minute // to be allowed, and then again to be collected
 	pollEvery   = 3 * time.Second
 	maxWaiting  = 32
+	// maxAsks is how many requests one address may have waiting or refused at
+	// a time. Those the owner allowed don't count.
+	maxAsks = 5
 
 	triesWindow  = 5 * time.Minute
 	triesAllowed = 10
@@ -52,6 +55,8 @@ type Ask struct {
 	Name    string `json:"name"`
 	Access  string `json:"access"`
 	Holder  string `json:"holder"`
+	// From is the address it came from, so that one can't take every place.
+	From string `json:"-"`
 }
 
 var words = []string{
@@ -101,7 +106,12 @@ func (s *Store) Ask(a Ask) (secret string, r Request, err error) {
 		if err != nil {
 			return err
 		}
-		if len(waiting) >= maxWaiting {
+		var asked int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM access_requests WHERE asker = ? AND state IN ('waiting', 'refused') AND expires_at > ?`,
+			a.From, stamp(now)).Scan(&asked); err != nil {
+			return err
+		}
+		if len(waiting) >= maxWaiting || a.From != "" && asked >= maxAsks {
 			return ErrTooMany
 		}
 		isNew := false
@@ -125,7 +135,7 @@ func (s *Store) Ask(a Ask) (secret string, r Request, err error) {
 		}
 		r = Request{ID: "req_" + random(12), Phrase: phrase, Access: a.Access, Project: a.Project, ProjectName: a.Name,
 			NewProject: isNew, Holder: a.Holder, AskedAt: now, ExpiresAt: now.Add(requestLife)}
-		return insertRequest(tx, secret, r, "", "waiting", "")
+		return insertRequest(tx, secret, r, "", a.From, "waiting", "")
 	})
 	if err != nil {
 		return "", Request{}, err
@@ -138,7 +148,8 @@ func (s *Store) Ask(a Ask) (secret string, r Request, err error) {
 
 // AllowReport makes a request that is allowed already, for a key that can only
 // report on subject. by is the key that may change the subject. What collects
-// the key never passes it to anybody else.
+// the key never passes it to anybody else. The key goes with its subject, and
+// not with whoever had it made.
 func (s *Store) AllowReport(by Key, subject, holder string) (secret string, err error) {
 	if !by.Changes() || subject == "" {
 		return "", ErrNotAllowed
@@ -148,18 +159,18 @@ func (s *Store) AllowReport(by Key, subject, holder string) (secret string, err 
 	}
 	now := s.cfg.Now().UTC()
 	secret = random(32)
-	r := Request{ID: "req_" + random(12), Access: Report, Project: by.Project, Holder: holder, AskedAt: now, ExpiresAt: now.Add(requestLife)}
-	if err := s.tx(func(tx *sql.Tx) error { return insertRequest(tx, secret, r, subject, "allowed", by.Holder) }); err != nil {
+	r := Request{ID: "req_" + random(12), Access: Report, Holder: holder, AskedAt: now, ExpiresAt: now.Add(requestLife)}
+	if err := s.tx(func(tx *sql.Tx) error { return insertRequest(tx, secret, r, subject, "", "allowed", by.Holder) }); err != nil {
 		return "", err
 	}
 	return secret, nil
 }
 
-func insertRequest(tx *sql.Tx, secret string, r Request, subject, state, allowedBy string) error {
+func insertRequest(tx *sql.Tx, secret string, r Request, subject, asker, state, allowedBy string) error {
 	_, err := tx.Exec(`INSERT INTO access_requests
-		(id, secret_digest, phrase, access, project, project_name, holder, subject, state, allowed_by, asked_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, digest(secret), r.Phrase, r.Access, r.Project, r.ProjectName, r.Holder, subject, state, allowedBy, stamp(r.AskedAt), stamp(r.ExpiresAt))
+		(id, secret_digest, phrase, access, project, project_name, holder, subject, asker, state, allowed_by, asked_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, digest(secret), r.Phrase, r.Access, r.Project, r.ProjectName, r.Holder, subject, asker, state, allowedBy, stamp(r.AskedAt), stamp(r.ExpiresAt))
 	return err
 }
 
@@ -298,6 +309,9 @@ func (s *Store) Collect(secret string) (k Key, raw string, err error) {
 	})
 	if err != nil {
 		return Key{}, "", err
+	}
+	if p, err := s.placed(k); err == nil { // it is given out once, so it goes out either way
+		k = p
 	}
 	return k, raw, nil
 }

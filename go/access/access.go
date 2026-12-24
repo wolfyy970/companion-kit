@@ -16,8 +16,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
-	"unicode/utf8"
 )
 
 // What a key may do.
@@ -49,15 +47,19 @@ func refuse(format string, args ...any) error { return &InputError{fmt.Sprintf(f
 
 // Key is what a key may do, and who holds it. The key itself is never kept.
 type Key struct {
-	ID         string     `json:"id"`
-	Access     string     `json:"access"`
-	Project    string     `json:"project,omitempty"` // empty for an owner
+	ID     string `json:"id"`
+	Access string `json:"access"`
+	// Project is empty for an owner. A report key has none of its own: it goes
+	// with its subject, so this is whose that is now.
+	Project    string     `json:"project,omitempty"`
 	Holder     string     `json:"holder"`            // who has it, such as "Claude on Mira's laptop"
 	Subject    string     `json:"subject,omitempty"` // the one thing a report key is for
 	MadeBy     string     `json:"made_by,omitempty"`
 	MadeAt     time.Time  `json:"made_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
-	// Older marks a key from before this model. Can says what it may do.
+	// Older marks a key from before this model. Can says what it may do, and
+	// Access is empty when none of the four fits: then only the app knows what
+	// it opens, and none of the calls here do.
 	Older bool   `json:"older,omitempty"`
 	Can   string `json:"can,omitempty"`
 }
@@ -96,13 +98,18 @@ type Config struct {
 	Prefix string           // what its keys start with
 	Now    func() time.Time // time.Now when nil
 	Older  Older            // nil when there never were any
-	// Removed says a project is going, its keys already stopped. The app
-	// decides what happens to its things.
+	// Whose says which project a report key's subject belongs to now. Empty is
+	// the owner. A subject that moves takes its keys with it.
+	Whose func(subject string) (project string, err error)
+	// Removed says a project is going, its own keys already stopped. The app
+	// decides what happens to its things, and calls StopReports for each it
+	// lets go of.
 	Removed func(project string) error
 	// Asked says that somebody is waiting for the owner.
 	Asked func(Request)
-	// ThroughProxy lets a request for a key come through a proxy. Without it
-	// only somebody who reaches the server directly may ask.
+	// ThroughProxy lets a request for a key come through a proxy, which has to
+	// say who it is for in X-Forwarded-For. Without it only somebody who
+	// reaches the server directly may ask.
 	ThroughProxy bool
 }
 
@@ -143,6 +150,7 @@ CREATE TABLE IF NOT EXISTS access_requests (
 	project_name TEXT NOT NULL,
 	holder TEXT NOT NULL,
 	subject TEXT NOT NULL,
+	asker TEXT NOT NULL,
 	state TEXT NOT NULL CHECK (state IN ('waiting', 'allowed', 'refused', 'collected')),
 	allowed_by TEXT NOT NULL,
 	asked_at TEXT NOT NULL,
@@ -377,11 +385,26 @@ func (s *Store) Keys() ([]Key, error) {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
+	for i := range out {
+		if out[i], err = s.placed(out[i]); err != nil {
+			return nil, err
+		}
+	}
 	if s.cfg.Older == nil {
 		return out, nil
 	}
 	older, err := s.cfg.Older.List()
 	return append(out, older...), err
+}
+
+// placed says whose a report key's subject is.
+func (s *Store) placed(k Key) (Key, error) {
+	if k.Access != Report || k.Older || s.cfg.Whose == nil {
+		return k, nil
+	}
+	var err error
+	k.Project, err = s.cfg.Whose(k.Subject)
+	return k, err
 }
 
 // ---- projects ----
@@ -403,9 +426,15 @@ func FindProject(q Querier, id string) (Project, error) {
 	return p, err
 }
 
+type rowsQuerier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
 // Projects lists every project.
-func (s *Store) Projects() ([]Project, error) {
-	rows, err := s.db.Query(`SELECT id, name, added_at FROM access_projects ORDER BY name, id`)
+func (s *Store) Projects() ([]Project, error) { return listProjects(s.db) }
+
+func listProjects(q rowsQuerier) ([]Project, error) {
+	rows, err := q.Query(`SELECT id, name, added_at FROM access_projects ORDER BY name, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -455,20 +484,6 @@ func (s *Store) addProject(tx *sql.Tx, id, name string) (Project, error) {
 	p := Project{ID: id, Name: name, AddedAt: s.cfg.Now().UTC()}
 	_, err := tx.Exec(`INSERT INTO access_projects (id, name, added_at) VALUES (?, ?, ?)`, p.ID, p.Name, stamp(p.AddedAt))
 	return p, err
-}
-
-// nameFree refuses a second project under a name that is taken. The owner goes
-// by the name when they tap Allow.
-func nameFree(q Querier, id, name string) error {
-	var other string
-	err := q.QueryRow(`SELECT id FROM access_projects WHERE id != ? AND lower(name) = lower(?)`, id, name).Scan(&other)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return refuse("there is already a project called %s, with the id %s. Use that id if it is yours, or another name", name, other)
 }
 
 // RemoveProject stops a project's keys, lets the app deal with its things, and
@@ -525,19 +540,4 @@ func checkProject(id, name string) (string, string, error) {
 	}
 	name, err := CheckName("name", name)
 	return id, name, err
-}
-
-// CheckName takes one line of ordinary text. The owner reads it when they
-// decide, so nothing in it may hide or reorder the words around it.
-func CheckName(field, text string) (string, error) {
-	text = strings.TrimSpace(text)
-	if text == "" || utf8.RuneCountInString(text) > 80 || !utf8.ValidString(text) {
-		return "", refuse("%s must be 1 to 80 characters", field)
-	}
-	for _, r := range text {
-		if !unicode.IsPrint(r) {
-			return "", refuse("%s must be one line of plain text", field)
-		}
-	}
-	return text, nil
 }
