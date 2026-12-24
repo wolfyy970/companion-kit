@@ -296,6 +296,7 @@ func (s *Store) answer(is func(Request) bool, allow bool, access, by string) (r 
 			r.Access = Read
 		}
 		if r.NewProject {
+			// This ends every request for the id. What follows brings this one back.
 			if _, err := s.addProject(tx, r.Project, r.ProjectName); err != nil {
 				return err
 			}

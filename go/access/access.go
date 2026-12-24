@@ -502,10 +502,15 @@ func (s *Store) addProject(tx *sql.Tx, id, name string) (Project, error) {
 	return p, nil
 }
 
-// insertProject writes a new project down. A key left over under its id is not
-// its own, so it stops.
+// insertProject writes a new project down. Nothing from before it is its own. A
+// key left over under its id stops. Whoever still waits for that id asked for
+// another project, and the owner may have that one on the screen, so their
+// request has run out. They can ask again, and are then shown as this one's.
 func (s *Store) insertProject(tx *sql.Tx, p Project) error {
 	if err := s.stopProject(tx, p.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE access_requests SET expires_at = asked_at WHERE project = ? AND state IN ('waiting', 'allowed')`, p.ID); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`INSERT INTO access_projects (id, name, added_at) VALUES (?, ?, ?)`, p.ID, p.Name, stamp(p.AddedAt))

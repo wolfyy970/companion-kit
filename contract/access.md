@@ -41,7 +41,7 @@ No key is needed for these two calls, so they are guarded in other ways:
 
 A request runs out after `expires_in` seconds. Allowing it gives as long again to collect the key. After that it is `expired_token`, the owner is not shown it, and it can't be allowed.
 
-Allowing a request for a new project adds the project. An owner may allow `write` as `read`, never the other way. Only an owner can allow another owner. The first owner is allowed on the server's own machine.
+Allowing a request for a new project adds the project. It is only for the project the owner saw: once a project is added, in whichever way, every other request waiting for that id is over, and its asker hears `expired_token`. They can ask again, and the owner is then shown the project that is there. An owner may allow `write` as `read`, never the other way. Only an owner can allow another owner. The first owner is allowed on the server's own machine.
 
 When a project's agent sets up something that reports for itself, the tool answers with `report_key_request`: a request that is allowed already, for a key that reports on that one thing. The machine the thing runs on collects it, so the key passes through nobody's hands.
 

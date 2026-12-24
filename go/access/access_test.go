@@ -197,8 +197,56 @@ func TestNoProjectPassesForAnother(t *testing.T) {
 	}
 }
 
+// Two may ask for the same new project under different names, and the owner may
+// have both on the screen. Once there is a project, the other request would be
+// for that one, and the owner saw another.
+func TestARequestIsOnlyForTheProjectTheOwnerSaw(t *testing.T) {
+	for how, add := range map[string]func(*world, Request) error{
+		"allowed":                             func(w *world, r Request) error { _, err := w.Answer(r.ID, true, "", "Owner"); return err },
+		"allowed on the server's own machine": func(w *world, r Request) error { _, err := w.AllowPhrase(r.Phrase, "here"); return err },
+		"added by the owner":                  func(w *world, _ Request) error { _, err := w.AddProject("shop", "Shop"); return err },
+		"taken in from the app":               func(w *world, _ Request) error { return w.Adopt(Project{"shop", "Shop", w.now}) },
+	} {
+		t.Run(how, func(t *testing.T) {
+			w := open(t, nil)
+			refused, no := w.ask(shop)
+			_, err := w.Answer(no.ID, false, "", "Owner")
+			w.must(err)
+			one, first := w.ask(shop)
+			two, second := w.ask(Ask{Project: "shop", Name: "Bakery", Access: Write, Holder: "x"})
+			_, mail := w.ask(Ask{Project: "mail", Access: Write, Holder: "x"})
+			if !second.NewProject || second.ProjectName != "Bakery" {
+				t.Fatalf("the owner sees %+v", second)
+			}
+			w.must(add(w, first))
+
+			_, err = w.Answer(second.ID, true, "", "Owner")
+			w.is(err, ErrNotFound)
+			_, _, err = w.Collect(two)
+			w.is(err, ErrExpired) // as for one that ran out
+			_, _, err = w.Collect(refused)
+			w.is(err, ErrRefused)
+			if left, err := w.Waiting(); err != nil || len(left) != 1 || left[0].ID != mail.ID {
+				t.Errorf("still waiting: %+v, %v", left, err)
+			}
+			_, _, err = w.Collect(one)
+			if strings.HasPrefix(how, "allowed") {
+				w.must(err)
+			} else {
+				w.is(err, ErrExpired)
+			}
+			// It can ask again, and then the owner sees whose it is.
+			if _, r := w.ask(Ask{Project: "shop", Name: "Bakery", Access: Write, Holder: "x"}); r.NewProject || r.ProjectName != "Shop" {
+				t.Errorf("asked again, and the owner sees %+v", r)
+			}
+		})
+	}
+}
+
 func TestOneAddressCantTakeEveryPlace(t *testing.T) {
 	c := newCrowd(t, nil)
+	_, err := c.AddProject("shop", "Shop") // allowing the first of several for a new one ends the others
+	c.must(err)
 	for i := range maxAsks {
 		c.may(true, "192.0.2.7", "", fmt.Sprintf("ask %d", i))
 	}

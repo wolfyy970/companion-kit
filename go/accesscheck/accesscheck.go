@@ -947,6 +947,23 @@ func (c *checker) lookalikes() {
 	// A name in another alphabet is as good as any.
 	r := c.ask(map[string]any{"project": c.next("other"), "name": "\u041c\u0430\u0433\u0430\u0437\u0438\u043d", "access": "read", "holder": "\u7530\u4e2d\u306eMac"})
 	c.reply(c.OwnerKey, c.waiting(r.Phrase), map[string]any{"allow": false})
+
+	// Two ask for one id, as different projects. The owner allows the first, and
+	// still has the other on the screen.
+	id = c.next("contested")
+	first := c.ask(map[string]any{"project": id, "name": "Orchard", "access": "write", "holder": "x"})
+	second := c.ask(map[string]any{"project": id, "name": "Tannery", "access": "write", "holder": "y"})
+	late := c.waiting(second.Phrase)
+	if a := c.reply(c.OwnerKey, c.waiting(first.Phrase), map[string]any{"allow": true}); a.status/100 != 2 {
+		c.stop("allowing the first of two requests for a new project: expected success, got %s", a)
+	}
+	if a := c.reply(c.OwnerKey, late, map[string]any{"allow": true}); a.status/100 == 2 {
+		c.fail("the owner allowed a new project called Tannery, and that gave access to one called Orchard")
+	}
+	c.refusal("collecting a request for a new project after another got its id", second.Request, "expired_token")
+	if key, a := c.collect(first.Request); key == "" {
+		c.fail("collecting the request that added the project: expected a key, got %s", a)
+	}
 }
 
 var connects = []string{"/v1/connect", "/v1/connect/key"}
