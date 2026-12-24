@@ -51,10 +51,9 @@
 
 .ck-agents__line {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  column-gap: var(--space-sm);
+  gap: var(--space-md);
   min-height: 28px;
   color: var(--color-muted);
 }
@@ -66,6 +65,7 @@ p.ck-agents__line {
 
 /* The words stand on the line's right edge, and what is around them shows on hover. */
 .ck-agents__line .ck-btn {
+  flex: none;
   margin-right: calc(-1 * var(--space-sm));
 }
 
@@ -75,6 +75,11 @@ p.ck-agents__line {
   background: var(--color-surface);
   border: 1px solid var(--color-hairline);
   border-radius: var(--radius-lg);
+}
+
+/* Every row leaves room for what can be done, once there is a row with something. */
+.ck-agents__list:has(.ck-agents__do > *) {
+  --do: 64px;
 }
 
 .ck-agents__list > li {
@@ -87,7 +92,7 @@ p.ck-agents__line {
 
 .ck-agents__row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 76px 88px 68px;
+  grid-template-columns: minmax(0, 1fr) 76px 88px var(--do, 0px);
   align-items: center;
   column-gap: var(--space-md);
   min-height: 56px;
@@ -126,7 +131,12 @@ p.ck-agents__line {
 }
 
 .ck-agents__do {
+  display: flex;
   justify-self: end;
+}
+
+.ck-agents__dots {
+  letter-spacing: 2px;
 }
 
 .ck-agents__do .ck-btn {
@@ -136,7 +146,7 @@ p.ck-agents__line {
 /* Where there is no room beside the names, the time goes under the access. */
 @container (max-width: 560px) {
   .ck-agents__row {
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto var(--do, 0px);
   }
 
   .ck-agents__who,

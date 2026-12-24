@@ -91,7 +91,7 @@ export function ConnectAgent({ app, address, can, access, onAccess, onFetchKey, 
           ) : null}
         </div>
         <CopyBox key={access} label={`Copy the ${access} key`} value={() => onFetchKey(access)} busyLabel="Fetching the key…" onBusy={setBusy} disabled={disabled} {...host}>
-          <span aria-hidden="true">{"•".repeat(16)}</span>
+          <span className="ck-agents__dots" aria-hidden="true">{"•".repeat(16)}</span>
         </CopyBox>
       </div>
     </>

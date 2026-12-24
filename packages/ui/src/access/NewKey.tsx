@@ -1,6 +1,8 @@
 /** A new key in the place of one that all agents have: whom it hits, and what becomes of the old one. */
 import { useState } from "react";
+import { Key01Icon } from "@hugeicons/core-free-icons";
 import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
+import { Icon } from "../primitives/Icon.js";
 import { When } from "../time.js";
 import type { AccessAgent } from "./Agents.js";
 import type { AgentAccess } from "./ConnectAgent.js";
@@ -47,6 +49,7 @@ export function NewKey({ app, access, agents, standsStill, now, pending, wrong, 
         if (!open) onClose();
       }}
       actionId="new-key"
+      icon={<Icon icon={Key01Icon} size={18} />}
       pending={pending}
       title={`New ${access} key for ${app}`}
       description={

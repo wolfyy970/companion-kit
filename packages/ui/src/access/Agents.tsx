@@ -349,9 +349,9 @@ function Row({ title, badge, hint, access, used, action, children }: RowProps) {
 
 /** Whose key it is that isn't one of the two, and what it can do if that isn't one of the four. */
 function about(k: AccessKey): string {
-  const holder = k.project ? k.holder : "";
-  if (!k.older) return holder;
-  return [holder || "Anyone who still has it", k.can && !k.access ? `older key: ${k.can}` : "older key"].join(", ");
+  if (!k.older) return k.project ? k.holder : "";
+  const what = k.project ? `${k.holder}, older key` : "Older key, for anyone who still has it";
+  return k.can && !k.access ? `${what}. ${k.can}` : what;
 }
 
 /**

@@ -1,6 +1,6 @@
 # Access
 
-Who may use an app's server, and how an agent gets in. Every app that keeps to this can be set up by an agent that has never seen it. Its owner hands it a prompt and a key. Nobody asks the server for a key. A server may be written in anything: `access-check` tests it from outside.
+Who may use an app's server, and how an agent gets in. Every app that keeps to this can be set up by an agent that has never seen it. Its owner hands it a prompt and a key. Nobody asks the server for a key. A server may be written in anything: `access-check` tests it from outside. What an app does that has an older version of this is in [MOVING.md](../MOVING.md).
 
 ## Keys
 
@@ -15,7 +15,7 @@ There is one read key and one write key for all agents. The owner copies the sam
 
 After the prefix come 48 random hex digits. A key is sent as `Authorization: Bearer <key>` and nowhere else. It stops at the next call after it is removed, and after it is replaced unless the owner lets it go on for a day.
 
-A call may be under way when its key is stopped. It gives nothing out after that: no key is made, copied or replaced, and no report key is asked for. So look the key up again in the same step that gives something out. That goes for keys from before this model too.
+A call may be under way when its key is stopped. It gives nothing out after that: no key is made, copied or replaced, and no report key is asked for. So look the key up again in the same step that gives something out. That goes for keys from before this model too. A key that nobody knows gives nothing out either, whatever else is said of it.
 
 Whoever has a key that stopped is told so for 90 days, with 401: when the owner replaced it, and to ask them for the new one, or when it was stopped. It is never called unknown.
 
@@ -72,7 +72,7 @@ The app's own words for read and write are also in `GET /v1/connect`, as `can`, 
 
 ## Handing over the key
 
-The owner's app has a page for it, Settings, Agents. They choose Read or Write, copy the prompt, and copy the key. The prompt names the app, the server's address, the access and what that lets one do there. There is never a key in it: a chat keeps what is pasted into it.
+The owner's app has a page for it, Settings, Agents. They choose Read or Write, copy the prompt, and copy the read or write key. The prompt names the app, the server's address, the access and what that lets one do there. There is never a key in it: a chat keeps what is pasted into it.
 
 The agent asks its owner for the key through the form for secrets of its environment, never in the chat. Its name there is the app's in capitals, with `_` for all but letters and digits, and `_KEY`, such as `NOTES_KEY`. Without such a form the owner saves it in a private file the agent names. The agent compares what the server `says` with what its prompt was for, and tells the owner. With more than it was to have, it keeps to what its prompt said.
 
@@ -153,53 +153,6 @@ A request from another web page is refused with 403.
 The profile says how to start the server and which tools read, make and remove one of its things: see `Profile` in `go/accesscheck`. Whatever the server doesn't have yet has to be named in `without`; anything else that is missing fails. Every tool that changes something has to be in the profile, or it fails too. The whole check takes about ten minutes, to see a report key run out that nobody collects. `-quick` leaves that out, and says so.
 
 It can't see everything. It doesn't wait a day to see a replaced key stop: test that with a clock you can move. It has one address, so test there what neighbours can do to each other. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there. It sees neither what is given out while a project is being removed, nor a key that is stopped while its call is under way, nor a clock that is put back, so test those there too.
-
-## Moving to this
-
-From kit v0.3.0 or older. `access-check` fails a server that has not moved, and says what is missing.
-
-### The server
-
-With `go/access` and `go/mcpserve`:
-
-1. `access.Config` needs `KeyFile`: a file of its own for the two keys, in the data folder. Leave it out of backups, and name it as `keys_file` in the profile for `access-check`. It takes `Can` too: what `Read` and `Write` let one do there, if the words of the contract don't say it well enough. `Asked` is gone.
-2. Read who is calling with `store.Caller(r)`, in place of `store.Who(raw)`. It knows the agent by its header or its session. `Holder` is the agent's name, so what is written down under it goes on.
-3. Ask `key.MayChange(project)` wherever a write is checked, in place of comparing `key.Project`, and `key.ProjectFor(named)` for the project that something new is for. A tool that makes something needs an argument for that: an agent may have several projects.
-4. `mcpserve.Server` needs `Access`, the store, and `Says`: `func(c caller) string { return store.Says(c.Key) }`. It has the tool `register` by itself. Take out of `Instructions` what they say about this key's access.
-5. Where the app refuses a key itself, return `store.NotAllowed(key, access.Write)`, and send its text. For an `ErrNoKey` send `access.Refusal(err)`.
-6. An owner key for a device is `store.MakeOwnerKey(holder, by)`. `MakeKey`, `Ask`, `Waiting`, `Answer`, `AllowPhrase` and `Request` are gone.
-7. In the profile, `owner` is a command that prints a first owner key, in place of `allow`, where the server leaves none in a file.
-
-The tables are brought up to date at the start. Keys with a project of their own go on working, as `older`. An older version can still open the database: to it a new write key is one that may change nothing. A request that was waiting is over.
-
-### The app
-
-`AccessRequests`, `ConnectAgent` and `ProjectKeys` are gone. `Agents` is the whole page, for Settings, Agents. Pass in:
-
-| | |
-|---|---|
-| `app`, `base`, `can` | Its name, and `address` and `can` from `GET /v1/connect` |
-| `projects`, `agents`, `keys` | `GET /v1/projects`, `/v1/agents` and `/v1/keys`, as they come. Fetch the last two again now and then, and after each of the calls below |
-| `ownKeyId` | The `id` from `GET /v1/me`. That key can't be stopped there |
-| `onFetchKey(access)` | `POST /v1/keys` with `{"access"}`. Give back its `key`, and keep it nowhere: if the app logs or caches what its server answers, leave this call out |
-| `onNewKey(keyId, changeOver)` | `POST /v1/keys/{id}/replace` with `{"change_over"}`. Don't pass its `key` on |
-| `onStopKey(keyId)` | `DELETE /v1/keys/{id}` |
-| `onSeen(agentId)`, `onForget(agentId)` | `POST /v1/agents/{id}/seen`, `DELETE /v1/agents/{id}` |
-| `standsStill(agentId)` | May be left out. What would stand still without this agent now, as a fact: "2 runs waiting" |
-| `onCopy(text)` | Only where a page can't write to the clipboard, as in a desktop shell |
-| `disabled` | While the server can't be reached |
-
-A call that is refused, or gets no answer, throws an `Error` with the server's `error` as its message: the owner reads it. The page no longer removes projects. An app that has them does that where it shows them.
-
-### Older and newer beside each other
-
-A server with this kit still answers `GET /v1/requests`, with an empty list, so that an app from before goes on. `POST /v1/connect` is 410 and says where to read how it is now. Such an app has no way to hand over a key, so bring the app and the server up to date together, and the server first. A server from before has no `/v1/agents`: pass an empty list. It can't give out the key of all agents either, and the page shows what it answers.
-
-**Atlas 0.1.0** (kit v0.3.0): all of the above. Its server opens the kit in `internal/store/access.go`, and `KeysThroughProxy` is now only about machines, of which it has none: drop the option. `atlas allow` goes. The first owner has the `owner-key` file, as before. What compares `Project` when a write comes in becomes `MayChange`, and its tools that make something take the project. In the app `App.tsx` drops `AccessRequests`, its banner and the notice for a request, and `atlas-service.ts` the calls to `/v1/requests`. `SettingsView.tsx` has `Agents` in place of `ConnectAgent` and `ProjectKeys`.
-
-**Watchtower 0.7.0** (kit v0.2.0): all of the above, and `Older.Works` from v0.3.0. `AccessAsked`, `FormatAccessRequest` and the event `access_request` go, and so does `watchtower allow`: the first owner has the bootstrap proof, and one who lost every key `watchtower token mint --owner`. Its own list of calls in `discovery.go` changes with them. The keys its machines report with stay as they are: `AllowReport`, `report_key_request`, `POST /v1/connect/key` and `--keys-through-proxy`. So does pairing a machine, which has a phrase of its own. In the web app `App.tsx` drops `AccessRequests`, and `AddTargetPanel.tsx` leads to the page Agents in place of `ConnectAgent`.
-
-A server with an MCP endpoint of its own puts `store.Says(key)` first in `instructions`, `access.Needs(tool, access.Write, store.Says(key))` in the refusal, gives an `Mcp-Session-Id` with `initialize`, and has the tool `register`.
 
 ## Not here yet
 

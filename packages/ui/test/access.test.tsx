@@ -58,9 +58,9 @@ describe("the page Agents", () => {
         "Shop, Mail (mail-2), gone Infra, in Flow Write 1 min ago " +
         "Mira's Mac Owner 3 min ago This app " +
         "Shop Nightly backup Sends only Not used yet Stop " +
-        "billing bot Anyone who still has it, older key: Works on problems As before Stop " +
+        "billing bot Older key, for anyone who still has it. Works on problems As before Stop " +
         "Mail (mail) Claude, older key Write Stop " +
-        "Old shared read key Anyone who still has it, older key Read Stop",
+        "Old shared read key Older key, for anyone who still has it Read Stop",
     );
   });
 
