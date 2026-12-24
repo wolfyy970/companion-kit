@@ -84,3 +84,10 @@ Companion Kit defines a Calm Dark Graphite Monochrome system with a single Signa
 - Desktop titlebar: `40px` hidden-inset drag strip (`trafficLightOffset: { x: 10, y: 10 }`).
 - Mobile breakpoint (`<= 680px`): top bar with slide-over navigation drawer.
 - Right inspector drawer: `380px` collapsible detail pane (`Esc` to close).
+
+## Opening an app
+
+- `FirstScreen` draws it and `createConnection` decides it. An app passes its name, its mark and the state, never layout or words of its own.
+- One card of `480px` that hangs from the top, so that what is found later moves nothing above it. Servers keep their place in the list. What would move something under the pointer or the focus waits, and says so.
+- The secret is always called "access key". Each thing that can go wrong has its own words, in `packages/ui/src/open/words.ts`, beside the server or the field it is about.
+- What was last known stays, under a strip that says how old it is, while its server is away. It goes at once when its key is refused.
