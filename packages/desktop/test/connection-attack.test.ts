@@ -1,10 +1,25 @@
 import { expect, test } from "bun:test";
-import { createConnection, type LastServer, type OpenAction, type OpenView } from "../src/connection/index.js";
-import type { Found } from "../src/discovery/index.js";
-import { json, madeUpTime, memoryKeys, memoryStore, network, server, settle, type Answer } from "./made-up-network.js";
+import { createConnection, type ConnectionOptions, type LastServer, type OpenAction, type OpenView } from "../src/connection/index.js";
+import { json, lan, madeUpTime, memoryKeys, memoryStore, network, server, settle, type Answer } from "./made-up-network.js";
 
-const sites = ["attic", "basil", "percy", "cellar"].map((name) => ({ name, id: `http://${name}.lan:4400`, key: `key-of-${name}` }));
-type Site = (typeof sites)[number];
+const at = (host: string) => `http://${host}:4400`;
+/** Every key says which address it was typed for, so that one that goes elsewhere gives itself away. */
+const key = (id: string, kind = "good") => `key!${kind}!${id}`;
+const typedFor = (sent: string) => sent.split("!")[2];
+
+/** Real servers with a name and a number, a real one without a name, and false ones that claim to be the others. */
+const real = [
+  { host: "attic.lan", number: "192.168.1.10", name: "Attic" },
+  { host: "basil.local", number: "192.168.1.11", name: "Basil" },
+  { host: "percy.lan", number: "192.168.1.12", name: "Percy" },
+  { host: "192.168.1.13", number: "192.168.1.13", name: "Cellar" },
+];
+const falseOnes = ["aaa.lan", "zzz.local", "192.168.1.66"];
+const numbers = real.map((r) => r.number);
+const sites = [...real.map(({ host }) => at(host)), ...numbers.slice(0, 2).map(at), ...falseOnes.map(at)];
+/** Kept by an app at some time, and not to be asked anything: the first is there, and would take any key. */
+const badAddresses = [at("notes.example.com"), "http://me:hidden@attic.lan:4400", "http://", "ftp://attic.lan"];
+
 const check = async (ask: (path: string) => Promise<unknown>) => Array.isArray(((await ask("/v1/notes")) as { notes?: unknown } | null)?.notes);
 
 /** A small generator, so that a run that goes wrong can be run again. */
@@ -19,75 +34,165 @@ function dice(seed: number) {
   return { roll, one: <T>(list: readonly T[]): T => list[Math.floor(roll() * list.length)]! };
 }
 
-/** Every way for a server to be there, not to be there, and to talk nonsense. */
-function moods(site: Site, time: ReturnType<typeof madeUpTime>, roll: () => number): Array<Answer | null> {
-  const good = server([site.key], { name: "Notes" }); // They all call themselves the same.
+/** Every way for a server to be there, not to be there, and to talk nonsense. Null when it isn't there. */
+function mood(id: string, time: ReturnType<typeof madeUpTime>, { roll, one }: ReturnType<typeof dice>): Answer | null {
+  const claims = !real.some((r) => at(r.host) === id || at(r.number) === id);
+  const own = real.find((r) => at(r.host) === id || at(r.number) === id)?.name ?? "Nobody";
+  const name = claims ? one([...real.map((r) => r.name), own]) : own;
+  const says = { service: "notes", version: 1, name, ...(claims ? { host: one(real).host, port: 4400 } : {}) };
+  const good = server([key(id), ...(roll() < 0.5 ? [key(id, "old")] : [])], { name, readers: [key(id, "old")] });
   const later = (ms: number) => new Promise<void>((r) => void time.after(ms, r));
-  return [
+  const stray: Answer = (req, sent) => (new URL(req.url).pathname === "/v1/notes" ? good(req, sent) : json({ error: "ask the owner" }, 401));
+  const does = one<Answer | null>([
     good,
     good,
-    good,
+    // It lets everybody in, or takes any key: what a false server would do.
+    ...(claims ? [server([], { name }), (req, sent) => (sent ? json({ notes: [] }) : json({}, 401))] satisfies Answer[] : [good, good]),
     null,
-    server([`another-${site.name}`]),
-    async (req, key) => (await later(roll() * 9000), good(req, key)),
+    stray,
+    stray,
+    (req, sent) => (roll() < 0.3 && new URL(req.url).pathname !== "/v1/notes" ? json(null, 401) : good(req, sent)),
+    server([`another`], { name }),
+    async (req, sent) => (await later(roll() * 9000), good(req, sent)),
     () => new Promise(() => {}),
     () => new Response("<h1>Welcome to the hotel</h1>", { headers: { "content-type": "text/html" } }),
-    () => new Response(null, { status: 302, headers: { location: `${sites[Math.floor(roll() * sites.length)]!.id}/v1/notes` } }),
+    () => new Response(null, { status: 302, headers: { location: `${one(sites)}/v1/notes` } }),
     () => json({ error: "broken" }, 503),
     () => json({ notes: "none" }),
     () => json(null, 403),
     () => new Response(new ReadableStream({ pull: () => Promise.reject(new Error("cut off")) })),
-  ];
+  ]);
+  if (!does) return null;
+  const saysSo = roll() < 0.9;
+  return (req, sent) => (saysSo && new URL(req.url).pathname === "/.well-known/notes.json" ? json(says) : does(req, sent));
 }
 
 /** ATTACKS=40 tries that many, and longer ones. */
 const attacks = Number(process.env.ATTACKS ?? 3);
-const steps = process.env.ATTACKS ? 400 : 120;
+const steps = process.env.ATTACKS ? 400 : 150;
 
 for (let seed = 1; seed <= attacks; seed++) {
-  test(`whatever the network and two windows do, a server gets its own key and nothing opens unchosen (${seed})`, async () => {
-    const { roll, one } = dice(seed * 7919);
-    const net = network();
+  test(`whatever the network, false servers, old settings and two windows do, a key only goes where it was typed for (${seed})`, async () => {
+    const chance = dice(seed * 7919);
+    const { roll, one } = chance;
     const time = madeUpTime();
-    const { keys } = memoryKeys({ [sites[0]!.id]: sites[0]!.key });
-    const saved: LastServer[] = [];
-    const store = memoryStore({ server: { id: sites[0]!.id, name: "attic" } });
-    const worked = new Set([sites[0]!.id]);
-    const connection = createConnection({
-      defaultPort: 4400,
-      store: { load: store.load, save: (last) => (last && saved.push(structuredClone(last)), store.save(last)) },
-      keys,
-      check,
-      time,
-      fetch: async (url, init) => {
-        const answer = await net.fetch(url, init);
-        const site = sites.find((s) => url.startsWith(s.id))!;
-        if (answer.ok && new Headers(init?.headers).get("authorization") === `Bearer ${site.key}`) worked.add(site.id);
-        return answer;
-      },
-      search: async () => {
-        if (roll() < 0.2) throw new Error("no network");
-        const servers: Found[] = sites.filter((s) => net.at.has(s.id)).map((s) => ({ id: s.id, name: "Notes", origins: [s.id] }));
-        return { servers: roll() < 0.5 ? servers : servers.reverse(), failed: roll() < 0.2 };
-      },
-    });
-
-    /** The one the person last asked for. Only that may open. */
-    let wanted: string | null = sites[0]!.id;
-    let turn = 0;
     const wrong: string[] = [];
     let step = 0;
     const must = (holds: boolean, what: string) => void (holds || wrong.push(`step ${step}: ${what}`));
+    const count = { opened: 0, stray: 0, refused: 0, falsePressed: 0, restarts: 0, unused: 0, namesDue: 0 };
+
+    // The network, and what it saw.
+    const net = network();
+    const worked = new Set<string>();
+    /** An address and a key that the app's check was refused with there. */
+    const refused = new Set<string>();
+    const said = new Map<string, Set<string>>();
+    const fetch = async (url: string, init?: RequestInit): Promise<Response> => {
+      const { origin, pathname } = new URL(url);
+      const answer = await net.fetch(url, init);
+      const sent = new Headers(init?.headers).get("authorization")?.replace("Bearer ", "");
+      if (pathname === "/v1/notes" && answer.ok) worked.add(origin);
+      if (pathname === "/v1/notes" && answer.status === 401 && sent) refused.add(`${origin} ${sent}`);
+      if (pathname.startsWith("/.well-known/")) {
+        const { name } = ((await answer.clone().json().catch(() => null)) ?? {}) as { name?: string };
+        if (name) said.set(origin, (said.get(origin) ?? new Set()).add(name));
+      }
+      return answer;
+    };
+    net.at.set(badAddresses[0]!, server([], { name: "Attic" }));
+
+    // The Keychain: it is slow or locked at times.
+    const memory = memoryKeys({ [sites[0]!]: key(sites[0]!) });
+    const kept = memory.map;
+    const signedOut = new Set<string>();
+    const slowly = async () => {
+      if (roll() < 0.2) await new Promise<void>((r) => void time.after(roll() * 3000, r));
+    };
+    const keys: ConnectionOptions["keys"] = {
+      get: async (id) => {
+        await slowly();
+        if (roll() < 0.03) throw new Error("locked");
+        return memory.keys.get(id);
+      },
+      set: async (id, value) => {
+        await slowly();
+        if (roll() < 0.1) return false;
+        must(typedFor(value) === id, `${value} is kept for ${id}`);
+        must(value !== key(id, "old") || !kept.has(id) || kept.get(id) === value, `the key from before is put over another for ${id}`);
+        signedOut.delete(id);
+        return memory.keys.set(id, value);
+      },
+      delete: async (id) => {
+        await slowly();
+        must(!kept.has(id) || signedOut.has(id) || refused.has(`${id} ${kept.get(id)}`), `the key for ${id} is gone, and no check refused it`);
+        return memory.keys.delete(id);
+      },
+    };
+
+    // The search is the kit's own. Names are given numbers anew, and a false one likes those of the others.
+    const leads = new Map([["192.168.1.66", "192.168.1.66"]]);
+    for (const { host, number } of real) leads.set(host, number).set(number, number);
+    /** Names that answered in the last search the person saw the end of. */
+    let due: string[] = [];
+    const search: ConnectionOptions["search"] = async (hints, heard) => {
+      must(hints.every((id) => sites.includes(id)), `${hints.join()} is looked for`);
+      if (roll() < 0.1) throw new Error("no network");
+      const asking = connection;
+      const began = time.now();
+      const answered: string[] = [];
+      const noting: typeof fetch = async (url, init) => {
+        const answer = await fetch(url, init);
+        const body = url.endsWith("/.well-known/notes.json") ? ((await answer.clone().json().catch(() => null)) as { service?: string } | null) : null;
+        if (body?.service === "notes" && /[a-z]/.test(new URL(url).hostname)) answered.push(new URL(url).origin);
+        return answer;
+      };
+      const found = await lan({ fetch: noting }, sites, leads).search(hints, heard);
+      // One that took too long, or that nobody waits for any more, isn't listened to.
+      if (asking === connection && time.now() - began < 12_000 && connection.view().at === "choosing") due = answered;
+      return { ...found, failed: roll() < 0.1 };
+    };
+
+    const saved: LastServer[] = [];
+    const store = memoryStore({ server: { id: sites[0]!, name: "attic" } });
+    let before: ConnectionOptions["before"];
+    const make = () =>
+      createConnection({
+        defaultPort: 4400,
+        store: { load: store.load, save: (last) => (last && saved.push(structuredClone(last)), store.save(last)) },
+        keys,
+        check,
+        time,
+        fetch,
+        search,
+        before: async () => before?.() ?? null,
+      });
+    let connection = make();
+
+    /** The one the person last asked for. Only that may open. */
+    let wanted: string | null = sites[0]!;
+    /** The one that was open last, to go back to. */
+    let last: string | null = sites[0]!;
+    let turn = 0;
     const order = new Map<string, number>();
     const look = (view: OpenView) => {
-      must(!JSON.stringify(view).includes("key-of-"), "a key is in the view");
+      must(!/key!|hidden/.test(JSON.stringify(view)), "a key is in the view");
       if (view.open && view.open.turn !== turn) {
         turn = view.open.turn;
-        must(view.open.server.id === wanted, `${view.open.server.id} opened, not ${wanted}`);
-        must(worked.has(view.open.server.id), `${view.open.server.id} opened without letting us in`);
+        last = view.open.server.id;
+        count.opened++;
+        must(last === wanted, `${last} opened, not ${wanted}`);
+        must(worked.has(last), `${last} opened without letting us in`);
       }
       must(view.at !== "in" || view.open !== null, "in, with nothing open");
       must(view.problem !== "taken-back" || view.open?.server.id !== view.server?.id, "still shown after its key was refused");
+      must(view.problem !== "taken-back" || [...refused].some((r) => r.startsWith(`${view.server!.id} `)), `${view.server?.id} is said to have refused a key, and its check didn't`);
+      // A row is one address, with a name that this address gave.
+      for (const { id, name, address } of view.found) {
+        const { hostname } = new URL(id);
+        must(address === hostname, `${id} is shown as ${address}`);
+        must(said.get(id)?.has(name) || name === hostname.split(".")[0] || name === hostname, `${id} is called ${name}, which it never said`);
+      }
+      must(new Set(view.found.map((f) => f.id)).size === view.found.length, "an address is there twice");
       // Servers that stay in the list stay in the same order.
       if (view.at === "choosing") {
         const places = view.found.map((f) => order.get(f.id)).filter((n) => n !== undefined);
@@ -96,52 +201,113 @@ for (let seed = 1; seed <= attacks; seed++) {
       order.clear();
       if (view.at === "choosing") view.found.forEach((f, i) => order.set(f.id, i));
     };
+
+    /** Quits and starts again, with what an app may have kept: its own, or what was there before it had this. */
+    const restart = async () => {
+      await connection.close();
+      order.clear();
+      due = [];
+      turn = 0;
+      count.restarts++;
+      const kind = roll();
+      let from = store.last?.server?.id ?? null;
+      before = undefined;
+      if (kind > 0.4) {
+        from = roll() < 0.5 ? `${one(sites)}/notes` : one(badAddresses);
+        const id = URL.canParse(from) ? new URL(from).origin : from;
+        const entry: LastServer = { server: { id: from, name: "Attic" } };
+        store.last = kind > 0.7 ? undefined : entry;
+        if (kind > 0.7) before = async () => ({ last: entry, key: key(id, "old") });
+        else if (id.startsWith("http:")) kept.set(id, key(id));
+      }
+      const bad = from !== null && badAddresses.includes(from);
+      const entry = store.last;
+      last = wanted = from === null || bad ? null : new URL(from).origin;
+      connection = make();
+      connection.watch(look);
+      const starting = connection.start();
+      if (!bad) return;
+      await starting;
+      const { at: place, unused, problem, open } = connection.view();
+      count.unused++;
+      must(place === "choosing" && unused !== undefined && !!problem && !open, `${from} is not said to be unused`);
+      must(store.last === entry, `what was kept is gone before something else worked`);
+    };
+
     connection.watch(look);
     void connection.start();
-
     let stale = connection.view(); // What the second window still shows.
+    let checked = 0;
+    let requests = 0;
     for (; step < steps; step++) {
       const site = one(sites);
-      const mood = one(moods(site, time, roll));
-      if (mood) net.at.set(site.id, mood);
-      else net.at.delete(site.id);
+      const answer = mood(site, time, chance);
+      if (answer) net.at.set(site, answer);
+      else net.at.delete(site);
+      if (roll() < 0.2) leads.set(one(falseOnes.slice(0, 2)), one(numbers));
+      if (roll() < 0.04) await restart();
 
       const seen = roll() < 0.3 ? stale : connection.view();
       const now = connection.view();
+      const about = seen.server && seen.server.id;
       const choices: OpenAction[] = [
         { do: "choose" },
         { do: "back" },
         { do: "again" },
-        { do: "address", address: `${site.name}.lan` },
+        { do: "address", address: site },
         ...seen.found.map((f) => ({ do: "connect" as const, server: f.id })),
-        ...(seen.server ? [{ do: "key" as const, server: seen.server.id, key: sites.find((s) => s.id === seen.server!.id)!.key }] : []),
-        ...(seen.server ? [{ do: "key" as const, server: seen.server.id, key: "mistyped" }] : []),
+        ...(about ? [{ do: "key" as const, server: about, key: key(about) }, { do: "key" as const, server: about, key: key(about, "mistyped") }] : []),
         ...(roll() < 0.05 ? [{ do: "sign-out" as const }] : []),
       ];
       const action = one(choices);
       // Often enough it goes well, so that there is something to lose.
-      const about = action.do === "address" ? site.id : "server" in action ? action.server : null;
-      if (about && roll() < 0.6) net.at.set(about, server([sites.find((s) => s.id === about)!.key], { name: "Notes" }));
-      const last = store.last?.server?.id ?? null;
-      if (action.do === "address") wanted = site.id;
-      if (action.do === "connect" && now.at === "choosing" && now.found.some((f) => f.id === action.server)) wanted = action.server;
+      const to = action.do === "address" ? site : "server" in action ? action.server : null;
+      if (to && roll() < 0.6) net.at.set(to, server([key(to)], { name: real.find((r) => at(r.host) === to)?.name ?? "Attic" }));
+      if (action.do === "address") wanted = site;
+      if (action.do === "connect" && now.at === "choosing" && now.found.some((f) => f.id === action.server)) {
+        wanted = action.server;
+        if (falseOnes.some((f) => at(f) === wanted)) count.falsePressed++;
+      }
       if (action.do === "key" && now.at === "key" && now.server!.id === action.server) wanted = action.server;
       if (action.do === "again" && now.at === "away") wanted = last;
       if (action.do === "back" && last && (now.open || now.at === "choosing")) wanted = last;
+      if (action.do === "sign-out") {
+        if (now.open) signedOut.add(now.open.server.id);
+        last = null;
+      }
       if (roll() < 0.6) stale = connection.view();
       void connection.act(action);
-      if (roll() < 0.5) void connection.fetch("/v1/notes").then((r) => r.text()).catch(() => {});
+      for (let i = roll() < 0.5 ? Math.ceil(roll() * 4) : 0; i > 0; i--) {
+        void connection
+          .fetch(`/v1/request-${++requests}`, { method: "POST", body: "x" })
+          .then((r) => (r.status === 401 && count.stray++, r.text()))
+          .catch(() => {});
+      }
       await (roll() < 0.4 ? settle() : time.pass(roll() * 20_000));
+
+      // On every step: each key only went to the address it was typed for, and nothing to one that may not be used.
+      for (const { origin, key: sent } of net.asked.slice(checked)) {
+        must(!sent || typedFor(sent) === origin, `${sent} went to ${origin}`);
+        must(sites.includes(origin) || origin === at("localhost"), `${origin} was asked`);
+      }
+      checked = net.asked.length;
+      const { at: place, found } = connection.view();
+      if (place === "choosing") for (const id of due) must(found.some((f) => f.id === id), `${id} answered and isn't on the list`);
+      count.namesDue += place === "choosing" ? due.length : 0;
     }
 
     expect(wrong).toEqual([]);
-    for (const site of sites) expect(net.sentTo(site.key).filter((id) => id !== site.id)).toEqual([]);
-    for (const last of saved) expect(worked.has(last.server!.id)).toBe(true);
-    // It came to something: servers were asked, and more than one was opened.
-    expect(net.asked.length).toBeGreaterThan(steps / 4);
+    const sentOnce = net.asked.filter((a) => a.path.startsWith("/v1/request-")).map((a) => a.path);
+    expect(new Set(sentOnce).size).toBe(sentOnce.length);
+    for (const { server } of saved) expect(worked.has(server!.id)).toBe(true);
+    // It came to something: servers were opened, false ones pressed, and stray 401s and old settings came by.
+    count.refused = refused.size;
+    if (process.env.ATTACKS) console.log(`${seed}: ${net.asked.length} requests, ${JSON.stringify(count)}`);
+    expect(net.asked.length).toBeGreaterThan(steps);
     expect(new Set(saved.map((last) => last.server!.id)).size).toBeGreaterThan(1);
-    if (process.env.ATTACKS) console.log(`${seed}: ${net.asked.length} requests, ${saved.length} times open`);
+    expect([count.stray > 0, count.restarts > 0, count.namesDue > 0]).toEqual([true, true, true]);
     await connection.close();
+    await settle();
     const { length } = net.asked;
     await time.pass(3_600_000);
     expect(net.asked.length).toBe(length);
@@ -160,7 +326,7 @@ test("servers that come and go every second neither move the list nor fill it wi
     fetch: network().fetch,
     search: async (_, heard) => {
       n++;
-      const servers = sites.filter((_, i) => (n + i) % 2).map((s) => ({ id: s.id, name: s.name, origins: [s.id] }));
+      const servers = sites.filter((_, i) => (n + i) % 2).map((id) => ({ id, name: "Notes", leadsTo: [] }));
       for (const one of servers) heard([one]);
       return { servers, failed: false };
     },
