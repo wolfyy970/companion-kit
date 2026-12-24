@@ -19,7 +19,9 @@ Things belong to a project or to the owner. A refusal to change another's thing 
 
 What a project added for itself goes with it. What the owner gave it is the owner's again.
 
-A project is the one that was added then, not whichever has its id now. One that comes under the id of another that is gone has none of its keys and none of its requests, however the other went.
+A project is the one that was added then, not whichever has its id now. One that comes under the id of another that is gone has none of its keys and none of its requests, however the other went. What ended with a project stays ended, even if the server's clock is put back.
+
+From the moment the owner removes a project until it is gone, nothing is given out for its id: no key is made or collected, no request is taken or allowed, and no project is added under it. If the server can't finish, the project is still listed, without its keys, and can be removed again.
 
 A project's id is a lower-case letter or digit, then up to 63 lower-case letters, digits, dots, hyphens or underscores. Its name is 1 to 80 characters in any alphabet, on one line, with nothing in it that can't be seen or that reorders the words around it. The owner goes by the name, so a name that a person could take for another project's is refused: compare what is left after Unicode's list of lookalikes (UTS #39), without regard to capitals.
 
@@ -55,7 +57,7 @@ Errors are `{"error": text}`: 401 for no key or one that doesn't work, 403 for a
 | `GET /v1/connect` | any key that sees | `{"address"}`, where agents on other machines reach the server |
 | `GET /v1/projects` | any key that sees | `[{"id", "name", "added_at"}]` |
 | `POST /v1/projects` | owner | Adds `{"id", "name"}` |
-| `DELETE /v1/projects/{id}` | owner | Stops its keys. The app lets go of its things |
+| `DELETE /v1/projects/{id}` | owner | Stops its keys. The app lets go of its things. Asking, adding, making a key or removing it once more is 409 until that is done |
 | `GET /v1/requests` | owner | Who is waiting, with their phrases |
 | `POST /v1/requests/{id}` | owner | `{"allow": true}`, `{"allow": true, "access": "read"}` or `{"allow": false}` |
 | `GET /v1/keys` | owner | Who holds which key, and when it was last used |
@@ -104,7 +106,7 @@ A request from another web page is refused with 403.
 
 The profile says how to start the server and which tools read, make and remove one of its things: see `Profile` in `go/accesscheck`. Whatever the server doesn't have yet has to be named in `without`; anything else that is missing fails. Every tool that changes something has to be in the profile, or it fails too. The whole check takes about ten minutes, to see a report key run out that nobody collects. `-quick` leaves that out, and says so.
 
-It can't see everything. It doesn't wait a day to see a request run out, and says so: test that with a clock you can move. It has one address, so test there what neighbours can do to each other. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there.
+It can't see everything. It doesn't wait a day to see a request run out, and says so: test that with a clock you can move. It has one address, so test there what neighbours can do to each other. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there. It sees neither what is asked for while a project is being removed nor a clock that is put back, so test those there too.
 
 ## Not here yet
 
