@@ -515,7 +515,7 @@ describe("access in the DOM", () => {
         projects={[{ id: "shop", name: "Shop" }]}
         keys={[{ id: "key_1", access: "write", project: "shop", holder: "Claude" }]}
         holds={() => "1 website"}
-        removing="Its history stays."
+        removing={() => "Its history stays."}
         onRemoveKey={(id) => void removed.push(id)}
         onRemoveProject={(id) => void removed.push(id)}
       />,

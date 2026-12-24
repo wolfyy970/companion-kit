@@ -32,7 +32,8 @@ export interface AccessProject {
 /** GET /v1/keys. The key itself is never in the list. */
 export interface AccessKey {
   id: string;
-  access: AccessLevel;
+  /** Empty for an older key that is none of the four. */
+  access: AccessLevel | "";
   project?: string;
   holder: string;
   last_used_at?: string;
@@ -115,7 +116,7 @@ export interface ProjectKeysProps {
   /** What a project has, in the app's words, such as "1 website, 2 jobs". */
   holds: (projectId: string) => string;
   /** What becomes of a removed project's things, in the app's words. */
-  removing: string;
+  removing: (projectId: string) => string;
   onRemoveKey: (id: string) => void | Promise<void>;
   onRemoveProject: (id: string) => void | Promise<void>;
   now?: Date;
@@ -138,12 +139,13 @@ function mayDo(k: AccessKey, project: string): string {
 
 type Removing = { kind: "key"; key: AccessKey } | { kind: "project"; project: AccessProject; keys: number };
 
-/** Every project and who holds its keys, then the owner's, then the older ones. */
+/** Every key that works: each project's, then the owner's and any other, then the older ones. */
 export function ProjectKeys(props: ProjectKeysProps) {
   const { projects, keys, ownKeyId, holds, now = new Date(), disabled = false } = props;
   const [removing, setRemoving] = useState<Removing | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const keysOf = (project: string) => keys.filter((k) => !k.older && k.project === project);
   const row = (k: AccessKey, project = "") => (
     <li key={k.id} className="ck-keys__row">
       <span className="ck-keys__holder">{k.holder}</span>
@@ -184,13 +186,13 @@ export function ProjectKeys(props: ProjectKeysProps) {
     <div className="ck-keys-stack">
       {projects.length === 0 ? <p className="ck-keys__empty">No projects yet. An agent adds its own when you connect it.</p> : null}
       {projects.map((p) => {
-        const own = keys.filter((k) => !k.older && k.project === p.id);
+        const own = keysOf(p.id);
         return (
           <section key={p.id} className="ck-keys" aria-label={p.name}>
             <div className="ck-keys__head">
               <h3 className="ck-keys__title">{p.name}</h3>
               <span className="ck-keys__holds">{holds(p.id)}</span>
-              <Button size="sm" variant="quiet" disabled={disabled} onClick={() => setRemoving({ kind: "project", project: p, keys: own.length })}>
+              <Button size="sm" variant="quiet" disabled={disabled} onClick={() => setRemoving({ kind: "project", project: p, keys: own.filter((k) => k.access !== "report").length })}>
                 Remove project
               </Button>
             </div>
@@ -198,7 +200,7 @@ export function ProjectKeys(props: ProjectKeysProps) {
           </section>
         );
       })}
-      {group("Yours", keys.filter((k) => !k.older && k.access === "owner"))}
+      {group("Yours", keys.filter((k) => !k.older && !projects.some((p) => p.id === k.project)))}
       {group("Older keys", keys.filter((k) => k.older))}
       <ConfirmDialog
         open={removing !== null}
@@ -211,7 +213,7 @@ export function ProjectKeys(props: ProjectKeysProps) {
         title={removing?.kind === "project" ? `Remove ${removing.project.name}?` : `Remove ${removing?.key.holder ?? "this key"}?`}
         description={
           removing?.kind === "project"
-            ? `${removing.keys === 0 ? "" : removing.keys === 1 ? "Its key stops working now. " : `Its ${removing.keys} keys stop working now. `}${props.removing}`
+            ? `${removing.keys === 0 ? "" : removing.keys === 1 ? "Its key stops working now. " : `Its ${removing.keys} keys stop working now. `}${props.removing(removing.project.id)}`
             : "Its key stops working now. It can ask for a new one."
         }
         confirmLabel={removing?.kind === "project" ? "Remove project" : "Remove key"}

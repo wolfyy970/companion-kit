@@ -39,11 +39,13 @@ describe("who may use the server", () => {
           key({ id: "2", access: "read", project: "shop", holder: "Codex" }),
           key({ id: "3", access: "report", project: "shop", holder: "Nightly backup" }),
           key({ id: "4", access: "owner", holder: "Mira's Mac" }),
-          key({ id: "5", access: "write", holder: "billing bot", older: true, can: "Works on problems" }),
+          key({ id: "5", access: "", holder: "billing bot", older: true, can: "Works on problems" }),
+          key({ id: "6", access: "report", holder: "Disk check" }),
+          key({ id: "7", access: "report", project: "gone", holder: "Left over" }),
         ]}
         ownKeyId="4"
         holds={(id) => (id === "shop" ? "1 website" : "Nothing yet")}
-        removing="Its history stays."
+        removing={() => "Its history stays."}
         onRemoveKey={noop}
         onRemoveProject={noop}
       />,
@@ -51,7 +53,7 @@ describe("who may use the server", () => {
     const text = words(html);
     expect(text).toContain("Shop 1 website Remove project Claude Write access to Shop Not used yet Remove Codex Read access Not used yet Remove Nightly backup Only sends readings");
     expect(text).toContain("Mail Nothing yet Remove project No keys. Its agent can ask again.");
-    expect(text).toContain("Yours Mira's Mac Owner access Not used yet This app Older keys billing bot Works on problems Remove");
+    expect(text).toContain("Yours Mira's Mac Owner access Not used yet This app Disk check Only sends readings Not used yet Remove Left over Only sends readings Not used yet Remove Older keys billing bot Works on problems Remove");
     expect(html).not.toContain('aria-label="Remove Mira');
   });
 
