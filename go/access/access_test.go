@@ -2,6 +2,7 @@ package access
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -197,61 +198,155 @@ func TestNoProjectPassesForAnother(t *testing.T) {
 }
 
 func TestOneAddressCantTakeEveryPlace(t *testing.T) {
-	w := open(t, nil)
-	mux := http.NewServeMux()
-	w.Handle(mux)
-	ask := func(from string) int {
-		r := httptest.NewRequest("POST", "/v1/connect", strings.NewReader(`{"project":"shop","access":"read","holder":"x"}`))
-		r.RemoteAddr = from
-		w.now = w.now.Add(time.Second) // so that they are listed in order
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, r)
-		return rec.Code
-	}
+	c := newCrowd(t, nil)
 	for i := range maxAsks {
-		if code := ask("[2001:db8:1:2::" + fmt.Sprint(i+1) + "]:4000"); code != 200 {
-			t.Fatalf("ask %d: %d", i, code)
-		}
+		c.may(true, "192.0.2.7", "", fmt.Sprintf("ask %d", i))
 	}
-	if code := ask("[2001:db8:1:2::ffff]:4000"); code != 429 {
-		t.Errorf("one more from the same machine: %d", code)
-	}
-	if code := ask("192.0.2.7:4000"); code != 200 || len(w.asked) != maxAsks+1 {
-		t.Errorf("another machine: %d, and the owner was told %d times", code, len(w.asked))
+	c.may(false, "192.0.2.7", "", "one more")
+	c.may(true, "192.0.2.8", "", "another machine")
+	if len(c.asked) != maxAsks+1 {
+		t.Errorf("the owner was told %d times", len(c.asked))
 	}
 	// Refusing makes no room for more of the same. Allowing does.
-	waiting, err := w.Waiting()
-	w.must(err)
-	_, err = w.Answer(waiting[0].ID, false, "", "Owner")
-	w.must(err)
-	if code := ask("[2001:db8:1:2::1]:4000"); code != 429 {
-		t.Errorf("after one was refused: %d", code)
+	waiting, err := c.Waiting()
+	c.must(err)
+	_, err = c.Answer(waiting[0].ID, false, "", "Owner")
+	c.must(err)
+	c.may(false, "192.0.2.7", "", "after one was refused")
+	_, err = c.Answer(waiting[1].ID, true, "", "Owner")
+	c.must(err)
+	c.may(true, "192.0.2.7", "", "after one was allowed")
+}
+
+// Machines at home share a network, and every link-local address does.
+func TestOneMachineDoesNotUseUpItsNeighboursAllowance(t *testing.T) {
+	for one, neighbour := range map[string]string{"2001:db8:1:2::1": "2001:db8:1:2::2", "fe80::1%en0": "fe80::2%en0", "192.0.2.7": "192.0.2.8"} {
+		c := newCrowd(t, nil)
+		for range maxAsks {
+			c.may(true, one, "", "asking")
+		}
+		waiting, err := c.Waiting()
+		c.must(err)
+		for _, r := range waiting {
+			_, err := c.Answer(r.ID, false, "", "Owner")
+			c.must(err)
+		}
+		for range triesAllowed {
+			c.send(one, "", "/v1/connect/key", `{"request":"guess"}`)
+		}
+		c.may(false, one, "", "the one that asked and guessed")
+		c.may(true, neighbour, "", "its neighbour")
 	}
-	_, err = w.Answer(waiting[1].ID, true, "", "Owner")
-	w.must(err)
-	if code := ask("[2001:db8:1:2::1]:4000"); code != 200 {
-		t.Errorf("after one was allowed: %d", code)
+}
+
+// One machine may have as many addresses as it likes, or invent them when the
+// server listens to what a proxy says. An honest request keeps its place all
+// the same, whether it was there first or comes when everything is taken.
+func TestAnHonestRequestKeepsItsPlace(t *testing.T) {
+	many := func(format string) func(int) (string, string) {
+		return func(i int) (string, string) { return fmt.Sprintf(format, i+0x100), "" }
+	}
+	for what, x := range map[string]struct {
+		flood          func(int) (addr, says string)
+		honest, says   string
+		proxied, polls bool // polls says that the flood comes back for each request too
+	}{
+		"from the same IPv6 network":       {flood: many("2001:db8:1:2::%x"), honest: "2001:db8:1:2::1"},
+		"from another IPv6 network":        {flood: many("2001:db8:1:2::%x"), honest: "2001:db8:9:9::1", polls: true},
+		"over IPv4":                        {flood: many("2001:db8:1:2::%x"), honest: "192.0.2.1", polls: true},
+		"from the same IPv4 network":       {flood: func(i int) (string, string) { return fmt.Sprintf("192.0.2.%d", 2+i%250), "" }, honest: "192.0.2.1"},
+		"through the proxy, others direct": {flood: func(i int) (string, string) { return "192.0.2.7", fmt.Sprintf("203.%d.%d.9", i/200, i%200) }, honest: "127.0.0.1", says: "198.51.100.4", proxied: true, polls: true},
+	} {
+		for _, first := range []bool{true, false} {
+			c := newCrowd(t, func(cfg *Config) { cfg.ThroughProxy = x.proxied })
+			flood := func(from, to int) {
+				for i := from; i < to; i++ {
+					addr, says := x.flood(i)
+					if _, secret := c.send(addr, says, "/v1/connect", good); x.polls && secret != "" {
+						c.send(addr, says, "/v1/connect/key", `{"request":"`+secret+`"}`)
+					}
+				}
+			}
+			if !first {
+				flood(0, maxWaiting+8)
+			}
+			code, secret := c.send(x.honest, x.says, "/v1/connect", good)
+			if code != 200 {
+				t.Fatalf("%s, first=%v: %d", what, first, code)
+			}
+			poll := func() string {
+				c.now = c.now.Add(pollEvery)
+				_, _, err := c.Collect(secret)
+				return fmt.Sprint(err)
+			}
+			for round := range 3 {
+				if got := poll(); got != ErrPending.Error() {
+					t.Errorf("%s, first=%v: lost its place after %d more (%s)", what, first, round*maxWaiting, got)
+					break
+				}
+				flood((2+round)*maxWaiting, (3+round)*maxWaiting)
+			}
+			waiting, err := c.Waiting()
+			c.must(err)
+			if len(waiting) != maxWaiting || len(c.asked) > maxWaiting {
+				t.Errorf("%s, first=%v: %d are waiting, and the owner was told %d times", what, first, len(waiting), len(c.asked))
+			}
+		}
+	}
+}
+
+const good = `{"project":"shop","access":"read","holder":"x"}`
+
+// crowd is a server that many machines ask.
+type crowd struct {
+	*world
+	mux *http.ServeMux
+}
+
+func newCrowd(t *testing.T, change func(*Config)) *crowd {
+	c := &crowd{open(t, change), http.NewServeMux()}
+	c.Handle(c.mux)
+	return c
+}
+
+// send makes one call from an address, which says it is for another when says
+// is not empty.
+func (c *crowd) send(addr, says, path, body string) (code int, secret string) {
+	r := httptest.NewRequest("POST", path, strings.NewReader(body))
+	r.RemoteAddr = net.JoinHostPort(addr, "4000")
+	if says != "" {
+		r.Header.Set("X-Forwarded-For", says)
+	}
+	c.now = c.now.Add(time.Millisecond) // so that they are listed in order
+	rec := httptest.NewRecorder()
+	c.mux.ServeHTTP(rec, r)
+	var a struct{ Request string }
+	_ = json.Unmarshal(rec.Body.Bytes(), &a) // a refusal has none
+	return rec.Code, a.Request
+}
+
+func (c *crowd) may(want bool, addr, says, what string) {
+	c.Helper()
+	if code, _ := c.send(addr, says, "/v1/connect", good); (code == 200) != want || !want && code != 429 {
+		c.Errorf("%s, from %s: %d", what, addr, code)
 	}
 }
 
 // Behind a proxy every caller has the proxy's address. The last one it names
 // is the one it saw. The ones before are what the caller claims.
 func TestBehindAProxyEachCallerCountsForItself(t *testing.T) {
-	w := open(t, func(c *Config) { c.ThroughProxy = true })
-	mux := http.NewServeMux()
-	w.Handle(mux)
-	good := `{"project":"shop","access":"read","holder":"x"}`
+	c := newCrowd(t, func(c *Config) { c.ThroughProxy = true })
 	for i := range maxAsks {
-		if code, _ := w.post(mux, "/v1/connect", good, "X-Forwarded-For", fmt.Sprintf("198.51.100.%d, 203.0.113.9", i)); code != 200 {
-			t.Fatalf("ask %d: %d", i, code)
-		}
+		c.may(true, "127.0.0.1", fmt.Sprintf("198.51.100.%d, 203.0.113.9", i), "asking")
 	}
-	if code, _ := w.post(mux, "/v1/connect", good, "X-Forwarded-For", "198.51.100.77, 203.0.113.9"); code != 429 {
-		t.Errorf("one more from the same caller: %d", code)
+	c.may(false, "127.0.0.1", "198.51.100.77, 203.0.113.9", "one more from the same caller")
+	c.may(true, "127.0.0.1", "203.0.113.10", "another caller")
+	// Somebody who gets past the proxy can't use up a caller's allowance.
+	for range triesAllowed {
+		c.send("192.0.2.7", "203.0.113.10", "/v1/connect/key", `{"request":"guess"}`)
 	}
-	if code, _ := w.post(mux, "/v1/connect", good, "X-Forwarded-For", "203.0.113.10"); code != 200 {
-		t.Errorf("another caller: %d", code)
-	}
+	c.may(true, "127.0.0.1", "203.0.113.10", "a caller somebody else named")
+	c.may(true, "192.0.2.7", "nobody", "a name that is no address")
 }
 
 // A site can point its own name at the server, and then its page looks like the
@@ -342,18 +437,23 @@ func (limited) Who(string) (Key, error) { return Key{ID: "old", Holder: "bot", O
 
 func TestOnlySoManyWait(t *testing.T) {
 	w := open(t, nil)
+	first, _ := w.ask(shop)
 	seen := map[string]bool{}
 	for range maxWaiting {
+		w.now = w.now.Add(time.Second)
 		_, r := w.ask(shop)
 		if seen[r.Phrase] {
 			t.Errorf("%s twice", r.Phrase)
 		}
 		seen[r.Phrase] = true
 	}
-	_, _, err := w.Ask(shop)
-	w.is(err, ErrTooMany)
-	w.now = w.now.Add(requestLife)
-	w.ask(shop)
+	waiting, err := w.Waiting()
+	w.must(err)
+	if len(waiting) != maxWaiting {
+		t.Errorf("%d are waiting", len(waiting))
+	}
+	_, _, err = w.Collect(first)
+	w.is(err, ErrNoKey)
 }
 
 // older is an app's keys from before.
@@ -466,7 +566,6 @@ func TestGuessingIsSlowAndAskingIsNot(t *testing.T) {
 	w := open(t, nil)
 	mux := http.NewServeMux()
 	w.Handle(mux)
-	good := `{"project":"shop","access":"read","holder":"x"}`
 	for i := range maxAsks {
 		if code, body := w.post(mux, "/v1/connect", good); code != 200 {
 			t.Fatalf("asking for the %dth time: %d %s", i, code, body)

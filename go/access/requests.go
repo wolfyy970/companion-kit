@@ -14,7 +14,9 @@ import (
 const (
 	requestLife = 10 * time.Minute // to be allowed, and then again to be collected
 	pollEvery   = 3 * time.Second
-	maxWaiting  = 32
+	// maxWaiting is how many the owner is shown at a time. One more takes the
+	// place of another: see makeRoom.
+	maxWaiting = 32
 	// maxAsks is how many requests one address may have waiting or refused at
 	// a time. Those the owner allowed don't count.
 	maxAsks = 5
@@ -55,8 +57,18 @@ type Ask struct {
 	Name    string `json:"name"`
 	Access  string `json:"access"`
 	Holder  string `json:"holder"`
-	// From is the address it came from, so that one can't take every place.
-	From string `json:"-"`
+	From    Origin `json:"-"`
+}
+
+// Origin is where a request came from.
+type Origin struct {
+	// Asker is the one address, and what is counted against it is counted
+	// against nobody else. Every machine at home may share a network.
+	Asker string
+	// Network is the network that address is in, and Peer the one the
+	// connection came from. They differ only behind a proxy, where Asker and
+	// Network are what it was told.
+	Network, Peer string
 }
 
 var words = []string{
@@ -98,6 +110,7 @@ func (s *Store) Ask(a Ask) (secret string, r Request, err error) {
 	}
 	now := s.cfg.Now().UTC()
 	secret = random(32)
+	full := false
 	err = s.tx(func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM access_requests WHERE expires_at < ?`, stamp(now.Add(-requestLife))); err != nil {
 			return err
@@ -108,10 +121,10 @@ func (s *Store) Ask(a Ask) (secret string, r Request, err error) {
 		}
 		var asked int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM access_requests WHERE asker = ? AND state IN ('waiting', 'refused') AND expires_at > ?`,
-			a.From, stamp(now)).Scan(&asked); err != nil {
+			a.From.Asker, stamp(now)).Scan(&asked); err != nil {
 			return err
 		}
-		if len(waiting) >= maxWaiting || a.From != "" && asked >= maxAsks {
+		if a.From.Asker != "" && asked >= maxAsks {
 			return ErrTooMany
 		}
 		isNew := false
@@ -135,15 +148,37 @@ func (s *Store) Ask(a Ask) (secret string, r Request, err error) {
 		}
 		r = Request{ID: "req_" + random(12), Phrase: phrase, Access: a.Access, Project: a.Project, ProjectName: a.Name,
 			NewProject: isNew, Holder: a.Holder, AskedAt: now, ExpiresAt: now.Add(requestLife)}
+		if full = len(waiting) >= maxWaiting; full {
+			if err := makeRoom(tx, a.From, now); err != nil {
+				return err
+			}
+		}
 		return insertRequest(tx, secret, r, "", a.From, "waiting", "")
 	})
 	if err != nil {
 		return "", Request{}, err
 	}
-	if s.cfg.Asked != nil {
+	if s.cfg.Asked != nil && !full { // the owner has been told often enough
 		s.cfg.Asked(r)
 	}
 	return secret, r, nil
+}
+
+// makeRoom gives up one waiting request for a new one, so that nobody can keep
+// others out by asking a lot. It goes by who takes up the most: first the
+// network the connections come from, which nobody can make up, then the network
+// and the address of the asker. Between equals, such as one machine that asks
+// from many addresses and its honest neighbour, it gives up one that nobody has
+// come back for, and then the oldest.
+func makeRoom(tx *sql.Tx, from Origin, now time.Time) error {
+	_, err := tx.Exec(`DELETE FROM access_requests WHERE id = (
+		SELECT id FROM access_requests WHERE state = 'waiting' AND expires_at > ?
+		ORDER BY COUNT(*) OVER (PARTITION BY peer) + (peer = ?) DESC,
+			COUNT(*) OVER (PARTITION BY peer, network) + (peer = ? AND network = ?) DESC,
+			COUNT(*) OVER (PARTITION BY asker) + (asker = ?) DESC,
+			polled, asked_at, id
+		LIMIT 1)`, stamp(now), from.Peer, from.Peer, from.Network, from.Asker)
+	return err
 }
 
 // AllowReport makes a request that is allowed already, for a key that can only
@@ -160,17 +195,17 @@ func (s *Store) AllowReport(by Key, subject, holder string) (secret string, err 
 	now := s.cfg.Now().UTC()
 	secret = random(32)
 	r := Request{ID: "req_" + random(12), Access: Report, Holder: holder, AskedAt: now, ExpiresAt: now.Add(requestLife)}
-	if err := s.tx(func(tx *sql.Tx) error { return insertRequest(tx, secret, r, subject, "", "allowed", by.Holder) }); err != nil {
+	if err := s.tx(func(tx *sql.Tx) error { return insertRequest(tx, secret, r, subject, Origin{}, "allowed", by.Holder) }); err != nil {
 		return "", err
 	}
 	return secret, nil
 }
 
-func insertRequest(tx *sql.Tx, secret string, r Request, subject, asker, state, allowedBy string) error {
+func insertRequest(tx *sql.Tx, secret string, r Request, subject string, from Origin, state, allowedBy string) error {
 	_, err := tx.Exec(`INSERT INTO access_requests
-		(id, secret_digest, phrase, access, project, project_name, holder, subject, asker, state, allowed_by, asked_at, expires_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ID, digest(secret), r.Phrase, r.Access, r.Project, r.ProjectName, r.Holder, subject, asker, state, allowedBy, stamp(r.AskedAt), stamp(r.ExpiresAt))
+		(id, secret_digest, phrase, access, project, project_name, holder, subject, asker, network, peer, state, allowed_by, asked_at, expires_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, digest(secret), r.Phrase, r.Access, r.Project, r.ProjectName, r.Holder, subject, from.Asker, from.Network, from.Peer, state, allowedBy, stamp(r.AskedAt), stamp(r.ExpiresAt))
 	return err
 }
 
@@ -283,10 +318,11 @@ func (s *Store) Collect(secret string) (k Key, raw string, err error) {
 	if s.tooSoon(hash, now) {
 		return Key{}, "", ErrSlowDown
 	}
+	first := false // that somebody came back for it
 	err = s.tx(func(tx *sql.Tx) (err error) {
 		var id, state, expires string
-		err = tx.QueryRow(`SELECT id, access, project, holder, subject, state, allowed_by, expires_at
-			FROM access_requests WHERE secret_digest = ?`, hash).Scan(&id, &k.Access, &k.Project, &k.Holder, &k.Subject, &state, &k.MadeBy, &expires)
+		err = tx.QueryRow(`SELECT id, access, project, holder, subject, state, allowed_by, expires_at, NOT polled
+			FROM access_requests WHERE secret_digest = ?`, hash).Scan(&id, &k.Access, &k.Project, &k.Holder, &k.Subject, &state, &k.MadeBy, &expires, &first)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNoKey
 		}
@@ -307,6 +343,11 @@ func (s *Store) Collect(secret string) (k Key, raw string, err error) {
 		k, raw, err = s.insertKey(tx, k)
 		return err
 	})
+	if errors.Is(err, ErrPending) && first {
+		if _, err := s.db.Exec(`UPDATE access_requests SET polled = 1 WHERE secret_digest = ?`, hash); err != nil {
+			return Key{}, "", err
+		}
+	}
 	if err != nil {
 		return Key{}, "", err
 	}
@@ -366,6 +407,12 @@ func (t *tries) add(address string, now time.Time) {
 			if len(recent(at, now)) == 0 {
 				delete(t.by, a)
 			}
+		}
+		for a := range t.by { // still full, so one of them gets off lightly
+			if len(t.by) < triesTracked {
+				break
+			}
+			delete(t.by, a)
 		}
 	}
 	t.by[address] = append(recent(t.by[address], now), now)

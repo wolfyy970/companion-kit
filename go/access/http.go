@@ -153,13 +153,13 @@ func (s *Store) connect(w http.ResponseWriter, r *http.Request) {
 	}
 	var a Ask
 	if !read(w, r, &a) {
-		s.tries.add(s.asker(r), s.cfg.Now())
+		s.tries.add(s.origin(r).Asker, s.cfg.Now())
 		return
 	}
-	a.From = s.asker(r)
+	a.From = s.origin(r)
 	secret, req, err := s.Ask(a)
 	if err != nil && !errors.Is(err, ErrTooMany) {
-		s.tries.add(s.asker(r), s.cfg.Now())
+		s.tries.add(s.origin(r).Asker, s.cfg.Now())
 	}
 	answer(w, http.StatusOK, map[string]any{
 		"request": secret, "phrase": req.Phrase,
@@ -176,13 +176,13 @@ func (s *Store) connectKey(w http.ResponseWriter, r *http.Request) {
 		Request string `json:"request"`
 	}
 	if !read(w, r, &body) {
-		s.tries.add(s.asker(r), s.cfg.Now())
+		s.tries.add(s.origin(r).Asker, s.cfg.Now())
 		return
 	}
 	k, raw, err := s.Collect(body.Request)
 	switch {
 	case errors.Is(err, ErrNoKey):
-		s.tries.add(s.asker(r), s.cfg.Now())
+		s.tries.add(s.origin(r).Asker, s.cfg.Now())
 		fail(w, http.StatusBadRequest, ErrExpired.Error())
 	case err != nil:
 		answer(w, 0, nil, err)
@@ -207,32 +207,50 @@ func (s *Store) mayAsk(w http.ResponseWriter, r *http.Request) bool {
 		fail(w, http.StatusForbidden, "keys are only given out on the server's own network. Use its local address")
 		return false
 	}
-	if s.tries.spent(s.asker(r), s.cfg.Now()) {
+	// Only what this one address did counts, so nobody can shut out another.
+	if s.tries.spent(s.origin(r).Asker, s.cfg.Now()) {
 		fail(w, http.StatusTooManyRequests, "too many tries. Wait five minutes")
 		return false
 	}
 	return true
 }
 
-// asker is the address a request came from. Behind a proxy that is what the
-// proxy says, last in the list: what comes before is the caller's own word.
-func (s *Store) asker(r *http.Request) string {
-	from := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(from); err == nil {
-		from = host
+// origin says where a request came from. Behind a proxy the asker is who the
+// proxy says it is for, last in the list: what comes before is the caller's own
+// word. Somebody who gets past the proxy can write that too, so what they say
+// counts only beside others from their own network.
+func (s *Store) origin(r *http.Request) Origin {
+	peer, _ := parseAddr(r.RemoteAddr)
+	from := Origin{Asker: peer.String(), Network: network(peer), Peer: network(peer)}
+	if !s.cfg.ThroughProxy {
+		return from
 	}
-	if s.cfg.ThroughProxy {
-		if all := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ","); strings.TrimSpace(all[len(all)-1]) != "" {
-			from = strings.TrimSpace(all[len(all)-1])
-		}
-	}
-	// One machine has a whole range of IPv6 addresses to itself.
-	if ip, err := netip.ParseAddr(from); err == nil && ip.Unmap().Is6() {
-		if p, err := ip.WithZone("").Prefix(64); err == nil {
-			return p.String()
-		}
+	all := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	if asker, ok := parseAddr(strings.TrimSpace(all[len(all)-1])); ok {
+		from.Asker, from.Network = asker.String()+" through "+peer.String(), network(asker)
 	}
 	return from
+}
+
+func parseAddr(text string) (netip.Addr, bool) {
+	if host, _, err := net.SplitHostPort(text); err == nil {
+		text = host
+	}
+	ip, err := netip.ParseAddr(text)
+	return ip.Unmap(), err == nil
+}
+
+// network is the part of an address that machines side by side have in common.
+func network(ip netip.Addr) string {
+	bits := 24
+	if ip.Is6() {
+		bits = 64
+	}
+	p, err := ip.WithZone("").Prefix(bits)
+	if err != nil {
+		return ip.String()
+	}
+	return p.String()
 }
 
 func read(w http.ResponseWriter, r *http.Request, into any) bool {

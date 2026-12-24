@@ -29,8 +29,9 @@ No key is needed for these two calls, so they are guarded in other ways:
 
 - They are for programs. A request with an `Origin` or `Sec-Fetch-Site` header comes from a web page and is 403, even from a page that seems to be the server's own: any site can point its name at the server. Programs may use whatever name or address leads to the server.
 - Unless the owner has said otherwise, a request that came through a proxy is 403. It has one of the headers `Forwarded`, `X-Forwarded-For`, `X-Real-Ip` or `CF-Connecting-IP`.
-- One address may have a few requests waiting, at least five and at most ten, and then gets 429. So nobody fills the owner's list, or tells them of something every second.
-- An address that guesses gets 429, after twenty wrong requests at most.
+- One address may have a few requests waiting, at least five and at most ten, and then gets 429. An address that guesses gets 429, after twenty wrong requests at most. Count each address by itself, in IPv6 too: every machine in a home may share a /64, and none may use up what its neighbours have.
+- A machine can have many addresses, so counting them is not enough. The owner's list is short, and a request that comes when it is full takes the place of another: one from the network with the most waiting, and there one that nobody has come back for. The owner is not told of those. An honest request, which asks again every `interval`, keeps its place.
+- What a proxy says about the caller can be made up by anybody who gets past the proxy. It may only set callers apart who come from the same place.
 
 `POST /v1/connect` with `{"project", "name", "access", "holder"}`. `access` is `read`, `write` or `owner`; an owner has no project. `holder` says who is asking and where. The answer is `{"request", "phrase", "expires_in", "interval"}`. `request` is a secret that collects the key. The asker tells the owner the `phrase`, and the owner compares it with the one their app shows.
 
@@ -100,7 +101,7 @@ A request from another web page is refused with 403.
 
 The profile says how to start the server and which tools read, make and remove one of its things: see `Profile` in `go/accesscheck`. Whatever the server doesn't have yet has to be named in `without`; anything else that is missing fails. Every tool that changes something has to be in the profile, or it fails too. The whole check takes about ten minutes, to see a request run out. `-quick` leaves that out, and says so.
 
-It can't see everything. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there.
+It can't see everything. It has one address, so test there what neighbours can do to each other. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there.
 
 ## Not here yet
 
