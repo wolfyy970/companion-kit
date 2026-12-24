@@ -34,6 +34,12 @@ function dice(seed: number) {
   return { roll, one: <T>(list: readonly T[]): T => list[Math.floor(roll() * list.length)]! };
 }
 
+/** A server whose other routes all say 401, whatever the key is. */
+const stray =
+  (good: Answer): Answer =>
+  (req, sent) =>
+    new URL(req.url).pathname === "/v1/notes" ? good(req, sent) : json({ error: "ask the owner" }, 401);
+
 /** Every way for a server to be there, not to be there, and to talk nonsense. Null when it isn't there. */
 function mood(id: string, time: ReturnType<typeof madeUpTime>, { roll, one }: ReturnType<typeof dice>): Answer | null {
   const claims = !real.some((r) => at(r.host) === id || at(r.number) === id);
@@ -42,15 +48,14 @@ function mood(id: string, time: ReturnType<typeof madeUpTime>, { roll, one }: Re
   const says = { service: "notes", version: 1, name, ...(claims ? { host: one(real).host, port: 4400 } : {}) };
   const good = server([key(id), ...(roll() < 0.5 ? [key(id, "old")] : [])], { name, readers: [key(id, "old")] });
   const later = (ms: number) => new Promise<void>((r) => void time.after(ms, r));
-  const stray: Answer = (req, sent) => (new URL(req.url).pathname === "/v1/notes" ? good(req, sent) : json({ error: "ask the owner" }, 401));
   const does = one<Answer | null>([
     good,
     good,
     // It lets everybody in, or takes any key: what a false server would do.
     ...(claims ? [server([], { name }), (req, sent) => (sent ? json({ notes: [] }) : json({}, 401))] satisfies Answer[] : [good, good]),
     null,
-    stray,
-    stray,
+    stray(good),
+    stray(good),
     (req, sent) => (roll() < 0.3 && new URL(req.url).pathname !== "/v1/notes" ? json(null, 401) : good(req, sent)),
     server([`another`], { name }),
     async (req, sent) => (await later(roll() * 9000), good(req, sent)),
@@ -70,6 +75,9 @@ function mood(id: string, time: ReturnType<typeof madeUpTime>, { roll, one }: Re
 /** ATTACKS=40 tries that many, and longer ones. */
 const attacks = Number(process.env.ATTACKS ?? 3);
 const steps = process.env.ATTACKS ? 400 : 150;
+/** What all of them together came across. */
+const count = { opened: 0, stray: 0, refused: 0, falsePressed: 0, restarts: 0, unused: 0, namesDue: 0 };
+const everOpen = new Set<string>();
 
 for (let seed = 1; seed <= attacks; seed++) {
   test(`whatever the network, false servers, old settings and two windows do, a key only goes where it was typed for (${seed})`, async () => {
@@ -79,7 +87,6 @@ for (let seed = 1; seed <= attacks; seed++) {
     const wrong: string[] = [];
     let step = 0;
     const must = (holds: boolean, what: string) => void (holds || wrong.push(`step ${step}: ${what}`));
-    const count = { opened: 0, stray: 0, refused: 0, falsePressed: 0, restarts: 0, unused: 0, namesDue: 0 };
 
     // The network, and what it saw.
     const net = network();
@@ -152,7 +159,6 @@ for (let seed = 1; seed <= attacks; seed++) {
       return { ...found, failed: roll() < 0.1 };
     };
 
-    const saved: LastServer[] = [];
     const store = memoryStore({ server: { id: sites[0]!, name: "attic" } });
     let before: ConnectionOptions["before"];
     const make = () =>
@@ -161,10 +167,7 @@ for (let seed = 1; seed <= attacks; seed++) {
         store: {
           load: store.load,
           save: (last) => {
-            if (last) {
-              saved.push(structuredClone(last));
-              must(worked.has(last.server!.id), `${last.server!.id} is saved, and never worked`);
-            }
+            if (last) must(worked.has(last.server!.id), `${last.server!.id} is saved, and never worked`);
             store.save(last);
           },
         },
@@ -189,6 +192,7 @@ for (let seed = 1; seed <= attacks; seed++) {
         turn = view.open.turn;
         last = view.open.server.id;
         count.opened++;
+        everOpen.add(last);
         must(last === wanted, `${last} opened, not ${wanted}`);
         must(worked.has(last), `${last} opened without letting us in`);
       }
@@ -253,8 +257,10 @@ for (let seed = 1; seed <= attacks; seed++) {
       const answer = mood(site, time, chance);
       if (answer) net.at.set(site, answer);
       else net.at.delete(site);
+      const { open } = connection.view();
+      if (open && roll() < 0.1) net.at.set(open.server.id, stray(server([key(open.server.id)], { name: real.find((r) => at(r.host) === open.server.id)?.name ?? "Attic" })));
       if (roll() < 0.2) leads.set(one(falseOnes.slice(0, 2)), one(numbers));
-      if (roll() < 0.04) await restart();
+      if (roll() < 0.04 || step % 25 === 24) await restart();
 
       const seen = roll() < 0.3 ? stale : connection.view();
       const now = connection.view();
@@ -308,12 +314,8 @@ for (let seed = 1; seed <= attacks; seed++) {
     expect(wrong).toEqual([]);
     const sentOnce = net.asked.filter((a) => a.path.startsWith("/v1/request-")).map((a) => a.path);
     expect(new Set(sentOnce).size).toBe(sentOnce.length);
-    // It came to something: servers were opened, false ones pressed, and stray 401s and old settings came by.
-    count.refused = refused.size;
-    if (process.env.ATTACKS) console.log(`${seed}: ${net.asked.length} requests, ${JSON.stringify(count)}`);
-    expect(net.asked.length).toBeGreaterThan(steps);
-    expect(new Set(saved.map((last) => last.server!.id)).size).toBeGreaterThan(1);
-    expect([count.stray > 0, count.restarts > 0, count.namesDue > 0]).toEqual([true, true, true]);
+    count.refused += refused.size;
+    if (process.env.ATTACKS) console.log(`${seed}: ${net.asked.length} requests`);
     await connection.close();
     await settle();
     const { length } = net.asked;
@@ -321,6 +323,12 @@ for (let seed = 1; seed <= attacks; seed++) {
     expect(net.asked.length).toBe(length);
   }, 60_000);
 }
+
+test("the attack came to something", () => {
+  if (process.env.ATTACKS) console.log(count);
+  expect(Object.entries(count).filter(([, n]) => n === 0)).toEqual([]);
+  expect(everOpen.size).toBeGreaterThan(2);
+});
 
 test("servers that come and go every second neither move the list nor fill it with the same one", async () => {
   const time = madeUpTime();
