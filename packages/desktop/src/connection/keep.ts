@@ -14,7 +14,7 @@ export function keychainKeys(store: Pick<KeychainStoreWithConfig, "read" | "set"
   };
 }
 
-/** What was open last, in the app's settings.json. */
+/** What was open last, in the app's settings.json. Whether its address may be opened is for the connection to say. */
 export function settingsStore(stateDir: string): ConnectionOptions["store"] {
   return {
     load() {
@@ -23,8 +23,8 @@ export function settingsStore(stateDir: string): ConnectionOptions["store"] {
       const { server, way, at } = connection as Partial<LastServer>;
       const when = typeof at === "string" ? { at } : {};
       if (typeof way === "string") return { way, ...when };
-      if (typeof server?.id !== "string" || !URL.canParse(server.id)) return null;
-      return { server: { id: new URL(server.id).origin, name: String(server.name ?? "") }, ...when };
+      if (typeof server?.id !== "string") return null;
+      return { server: { id: server.id, name: String(server.name ?? "") }, ...when };
     },
     save: (last) => void updateSettings(stateDir, { connection: last }),
   };

@@ -1,4 +1,5 @@
 import type { ConnectionKeys, LastServer } from "../src/connection/index.js";
+import { createLanDiscovery } from "../src/discovery/index.js";
 
 /** Made-up servers behind made-up names. Every request is written down, with the key it carried. */
 export interface Asked {
@@ -43,6 +44,19 @@ export function network() {
     /** Every address a key was sent to. */
     sentTo: (key: string) => [...new Set(asked.filter((a) => a.key === key).map((a) => a.origin))],
   };
+}
+
+/** The kit's own search on a made-up network. `numbers` is what the network says each name stands for. */
+export function lan(net: Pick<ReturnType<typeof network>, "fetch">, hints: string[], numbers: Map<string, string>) {
+  return createLanDiscovery({
+    service: "notes",
+    defaultPort: 4400,
+    hintUrls: hints,
+    fetchImpl: net.fetch,
+    resolveIpImpl: async (host) => numbers.get(host) ?? null,
+    ownAddressesImpl: () => ["192.168.1.7"],
+    bonjourImpl: async () => ({ urls: [], failed: false }),
+  });
 }
 
 export function memoryKeys(start: Record<string, string> = {}) {

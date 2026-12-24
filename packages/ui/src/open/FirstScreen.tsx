@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref }
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
 import type { FoundServer, OpenAction, OpenView, WayView } from "./types.js";
-import { awayWords, problemWords, whenWords } from "./words.js";
+import { awayWords, problemWords, unusedWords, whenWords } from "./words.js";
 
 export interface FirstScreenProps {
   /** What people call the app. */
@@ -191,7 +191,7 @@ function Choosing({ app, view, onAction }: Part) {
   const [held, setHeld] = useState(false);
   const [shown, setShown] = useState<Shown>(view);
   const [typing, setTyping] = useState(false);
-  const [address, setAddress] = useState("");
+  const [address, setAddress] = useState(view.unused ?? "");
   const field = useRef<HTMLInputElement>(null);
   const worked = useFocusBack(view.trying);
 
@@ -216,7 +216,7 @@ function Choosing({ app, view, onAction }: Part) {
   // went would move the buttons under it.
   const [said, setSaid] = useState<Record<string, string>>({});
   const about = typed ? ADDRESS : pressed;
-  const words = view.problem && !view.trying ? problemWords(view.problem, app, view.server, view.said) : null;
+  const words = !view.problem || view.trying ? null : view.unused !== undefined ? unusedWords(view.problem, app) : problemWords(view.problem, app, view.server, view.said);
   if (words && about && said[about] !== words) setSaid({ ...said, [about]: words });
   const problem = (id: string, name?: string) =>
     said[id] ? (

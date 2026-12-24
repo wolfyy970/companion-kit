@@ -1,6 +1,8 @@
+import { isUnderAName } from "../discovery/discovery.js";
 import { fetchWithCurlFallback } from "../discovery/lan-fetch.js";
+import { isHostName } from "../discovery/lan-http.js";
 import type { Found, SearchResult } from "../discovery/types.js";
-import { readAddress, serverAt } from "./address.js";
+import { readAddress, serverAt, unusedAddress } from "./address.js";
 import { askServer, NotOpened, onServer, until, type Ask, type Send } from "./ask.js";
 import type { OpenAction, OpenView, Problem, Question, ServerView } from "./types.js";
 
@@ -94,12 +96,13 @@ interface Opened extends Target {
   key: string | null;
   turn: number;
   over: AbortController;
+  /** When a 401 last had the key checked. */
+  checkedAt: number;
 }
 
-/** One server in the list. Once it is there it keeps its place. */
+/** One address on the list, with what it said itself. Once it is there it keeps its place. */
 interface Row {
-  view: ServerView;
-  origins: string[];
+  server: Found;
   /** How many searches in a row didn't find it. */
   missed: number;
 }
@@ -110,6 +113,7 @@ interface Now {
   server: ServerView | null;
   trying: boolean;
   problem: Problem | null;
+  unused?: string | undefined;
   said?: string | undefined;
   question?: (Question & { id: number }) | undefined;
 }
@@ -117,6 +121,8 @@ interface Now {
 const ASK_FOR_MS = 5000;
 /** How long a request may take before the server is looked at. */
 const SLOW_AFTER_MS = 8000;
+/** A server may answer one route with 401 for ever: between two checks of a key there is at least this long. */
+const CHECK_AGAIN_MS = 30_000;
 const SEARCH_FOR_MS = 12_000;
 /** The pause after a search: short while there is nothing to choose from. */
 const SEARCH_AGAIN_MS = { empty: 3000, found: 8000 };
@@ -144,6 +150,7 @@ export function createConnection(o: ConnectionOptions) {
   let last: LastServer | null = null;
   /** A key from before that the Keychain hasn't taken yet. Until it has, `before` is asked again at the next launch. */
   let held: { address: string; key: string } | null = null;
+  let changing: Promise<unknown> = Promise.resolve();
   const watching = new Set<(view: OpenView) => void>();
   let closed = false;
 
@@ -161,6 +168,8 @@ export function createConnection(o: ConnectionOptions) {
   const withData = new Set<string>();
 
   let rows: Row[] = [];
+  /** Numbers that no key is kept for. The Keychain isn't asked again at every search. */
+  const keyless = new Set<string>();
   let search: OpenView["search"] = "looking";
   let searching = false;
   let offSearch = () => {};
@@ -172,7 +181,7 @@ export function createConnection(o: ConnectionOptions) {
     calledOff = new AbortController();
     turn++;
     entering = undefined;
-    become({ said: undefined, question: undefined, ...next });
+    become({ unused: undefined, said: undefined, question: undefined, ...next });
     return turn;
   }
 
@@ -200,24 +209,25 @@ export function createConnection(o: ConnectionOptions) {
   }
 
   function view(): OpenView {
-    const { said, question, ...rest } = now;
-    // In the list, a server is the row that was pressed, whichever of its addresses is being tried.
-    if (now.at === "choosing" && now.server) rest.server = rows.find((r) => r.origins.includes(now.server!.id))?.view ?? now.server;
+    const { unused, said, question, ...rest } = now;
     const isLast = now.server && now.server.id === lastTarget()?.server.id;
     return {
       ...rest,
+      ...(unused ? { unused } : {}),
       ...(said ? { said } : {}),
       ...(question ? { question } : {}),
       ...(isLast && last?.at ? { answeredAt: last.at } : {}),
       open: opened && { server: opened.server, turn: opened.turn },
       back: now.at === "key" || now.at === "asking" || (now.at === "choosing" && lastTarget() !== null),
-      found: rows.map(({ view, missed }) => ({ ...view, ...(missed > 1 ? { quiet: true as const } : {}) })),
+      found: rows.map((row) => ({ ...listed(row), ...(row.missed > 1 ? { quiet: true as const } : {}) })),
       search,
       ways: ways.map(({ id, label, about, button }) =>
         withData.has(id) ? { id, label, about: "Open the data that is already here.", button: "Open" } : { id, label, about, button: button ?? "Set up" },
       ),
     };
   }
+
+  const listed = ({ server }: Row): ServerView => serverAt(server.id, o.defaultPort, server.name);
 
   const wayTarget = (way: Way): Target => ({ way, server: { id: way.id, name: "This Mac", address: "This Mac" } });
 
@@ -244,49 +254,61 @@ export function createConnection(o: ConnectionOptions) {
     if (closed || searching || now.at !== "choosing") return;
     searching = true;
     let off = () => {};
-    const tooLong = new Promise<SearchResult>((end) => (off = time.after(SEARCH_FOR_MS, () => end({ servers: [], failed: true }))));
+    let latest: Found[] = [];
+    const cut = () => ({ servers: latest, failed: true });
+    const tooLong = new Promise<SearchResult>((end) => (off = time.after(SEARCH_FOR_MS, () => end(cut()))));
     let listening = true;
     const heard = (servers: Found[]) => {
-      if (listening && now.at === "choosing" && take(servers)) become({});
+      if (!listening) return;
+      latest = usable(servers);
+      if (now.at === "choosing" && take(latest.filter(atOnce))) become({});
     };
     const hints = last?.server ? [last.server.id] : [];
-    const { servers, failed } = await Promise.race([o.search(hints, heard).catch(() => ({ servers: [], failed: true })), tooLong]);
+    const { servers: all, failed } = await Promise.race([o.search(hints, heard).catch(cut), tooLong]);
     off();
     listening = false;
+    if (!closed && now.at === "choosing") {
+      const servers = usable(all);
+      take(servers.filter(atOnce));
+      // A search that failed says nothing about who is there.
+      if (!failed) for (const row of rows) row.missed = servers.some((s) => s.id === row.server.id) ? 0 : row.missed + 1;
+      for (const server of servers) if (!atOnce(server) && !(await leftOut(server))) take([server]);
+    }
     searching = false;
     if (closed || now.at !== "choosing") return;
-    take(servers);
-    // A search that failed says nothing about who is there.
-    if (!failed) for (const row of rows) row.missed = servers.some((s) => overlap(s, row)) ? 0 : row.missed + 1;
     search = failed ? "failed" : "done";
     offSearch(); // The person may have left and come back meanwhile.
     offSearch = time.after(rows.length ? SEARCH_AGAIN_MS.found : SEARCH_AGAIN_MS.empty, () => void look());
     tell();
   }
 
-  const overlap = (a: { origins: string[] }, b: { origins: string[] }) => a.origins.some((id) => b.origins.includes(id));
+  const usable = (servers: Found[]) => servers.filter(({ id }) => "id" in readAddress(id, o.defaultPort));
 
-  /** Puts what was found in the list: new ones at the end, known ones where they are. True when something is new. */
+  /** A bare number waits until the search is over: a name that leads to its server may still be heard of. */
+  const atOnce = ({ id }: Found) => id === last?.server?.id || isHostName(new URL(id).hostname) || rows.some((row) => row.server.id === id);
+
+  /** The servers on the list that lately answered. */
+  const present = () => rows.filter((row) => row.missed < 2).map((row) => row.server);
+
+  /** Whether a number stays off the list because its server is there under a name, and no key is kept for the number. */
+  async function leftOut(server: Found): Promise<boolean> {
+    if (!isUnderAName(server, present())) return false;
+    if (keyless.has(server.id)) return true;
+    const none = await keyFor(server.id).then((key) => key === null, () => false);
+    if (none) keyless.add(server.id);
+    return none;
+  }
+
+  /** Puts what was found on the list: new ones at the end, known ones where they are. True when something is new. */
   function take(servers: Found[]): boolean {
     let news = false;
     for (const server of servers) {
-      const origins = server.origins.filter((id) => id === last?.server?.id || "id" in readAddress(id, o.defaultPort));
-      if (!origins.length) continue;
-      const known = rows.find((row) => overlap({ origins }, row));
-      const id = known?.view.id ?? (origins.includes(server.id) ? server.id : origins[0]!);
-      const next = { view: serverAt(id, o.defaultPort, server.name || known?.view.name), origins: [...new Set([...(known?.origins ?? []), ...origins])], missed: 0 };
-      news ||= !known || known.view.name !== next.view.name || known.missed > 0;
-      if (known) Object.assign(known, next);
-      else rows.push(next);
+      const known = rows.find((row) => row.server.id === server.id);
+      news ||= !known || known.server.name !== server.name || known.missed > 0;
+      if (known) Object.assign(known, { server, missed: 0 });
+      else rows.push({ server, missed: 0 });
     }
     return news;
-  }
-
-  /** The address to open a server in the list by: the one that is in use, or that there is a key for, or its best. */
-  async function addressOf(row: Row): Promise<string> {
-    if (last?.server && row.origins.includes(last.server.id)) return last.server.id;
-    for (const id of row.origins) if (await keyFor(id).catch(() => null)) return id;
-    return row.view.id;
   }
 
   /** Asks one server whether it lets us in with this key. */
@@ -373,14 +395,18 @@ export function createConnection(o: ConnectionOptions) {
     if (why === "wrong-key" || why === "too-little") return way ? notNow(target, from, "trouble") : refused(target, key!, typed !== null, why);
     if (why && why !== "needs-key") return notNow(target, from, why);
 
-    if (typed && header && !(await o.keys.set(address, typed).catch(() => false))) return over() ? undefined : become({ at: "key", trying: false, problem: "not-kept" });
-    if (held && (await o.keys.set(held.address, held.key).catch(() => false))) held = null;
+    if (typed && header) {
+      if (held?.address === address) held = null; // This one is newer.
+      const kept = await change(() => o.keys.set(address, typed)).catch(() => false);
+      if (!kept) return over() ? undefined : become({ at: "key", trying: false, problem: "not-kept" });
+    }
+    await keepHeld();
     if (over()) return;
     // The same server with the same key: whatever is under way with it goes on.
     if (opened?.address !== address || opened.key !== key) {
       const before = opened;
       forget();
-      opened = { ...target, address, key, authorization: header, turn: mine, over: new AbortController() };
+      opened = { ...target, address, key, authorization: header, turn: mine, over: new AbortController(), checkedAt: -Infinity };
       if (before?.way) void closeUnused(before.way);
     }
     last = { ...(way ? { way: way.id } : { server: { id: server.id, name: server.name } }), at: stamp() };
@@ -405,17 +431,60 @@ export function createConnection(o: ConnectionOptions) {
     }
   }
 
-  const keyFor = async (address: string) => (held?.address === address ? held.key : o.keys.get(address));
+  /** The key kept for an address, or else the one from before that couldn't be kept yet. */
+  async function keyFor(address: string): Promise<string | null> {
+    const before = held?.address === address ? held.key : null;
+    try {
+      return (await o.keys.get(address)) ?? before;
+    } catch (error) {
+      if (before) return before;
+      throw error;
+    }
+  }
+
+  /** Changes to the keys go one after the other, so that an older one never undoes a newer one. */
+  function change<T>(run: () => Promise<T>): Promise<T> {
+    const done = changing.then(run);
+    changing = done.catch(() => {});
+    return done;
+  }
+
+  /** Has the Keychain take the key from before, unless it has one for that address: that is newer. */
+  async function keepHeld(): Promise<void> {
+    const mine = held;
+    if (!mine) return;
+    const { address, key } = mine;
+    const settled = await change(async () => held !== mine || (await o.keys.get(address)) !== null || o.keys.set(address, key)).catch(() => false);
+    if (settled && held === mine) held = null;
+  }
 
   /** Forgets a key that was turned down, unless another has been kept in its place since. */
   async function drop(id: string, key: string): Promise<void> {
-    if (held?.address === id) held = null;
-    if ((await o.keys.get(id).catch(() => null)) === key) await o.keys.delete(id);
+    if (held?.address === id && held.key === key) held = null;
+    // What can't be deleted is refused again the next time.
+    await change(async () => ((await o.keys.get(id)) === key ? o.keys.delete(id) : undefined)).catch(() => {});
   }
 
-  /** What is open answered a request with "401": it goes at once, whatever the person is doing. */
+  /**
+   * A request was answered with 401. That may be one route's own word, or something in between: only the app's check
+   * says whether it is the key. One check stands for all that come within CHECK_AGAIN_MS.
+   */
+  async function doubt(was: Opened): Promise<void> {
+    // Either way: a clock that is set back must not put it off for long.
+    if (opened !== was || Math.abs(time.now() - was.checkedAt) < CHECK_AGAIN_MS) return;
+    was.checkedAt = time.now();
+    const why = await lets(was.address, was.authorization, was.over.signal);
+    if (opened !== was || !why) return;
+    return why === "wrong-key" || why === "needs-key" ? turnedDown(was) : lookAgain(was);
+  }
+
+  /** A request came to nothing. Whether it is the server or only that request is for a look at the server to say. */
+  function lookAgain(was: Opened): void {
+    if (opened === was && now.at === "in" && !now.trying) void open(was, null, "in");
+  }
+
+  /** The key of what is open doesn't work any more: it goes at once, whatever the person is doing. */
   async function turnedDown(was: Opened): Promise<void> {
-    if (opened !== was) return;
     forget();
     const key = was.way ? null : was.key;
     if (now.at !== "in" && now.at !== "away") {
@@ -456,11 +525,8 @@ export function createConnection(o: ConnectionOptions) {
     if (closed) return;
     switch (action.do) {
       case "connect": {
-        const row = rows.find((r) => r.view.id === action.server);
-        if (!row || now.at !== "choosing") return;
-        const mine = begin({ server: row.view, trying: true, problem: null });
-        const id = await addressOf(row);
-        return mine === turn ? open({ server: serverAt(id, o.defaultPort, row.view.name) }, null, "choosing") : undefined;
+        const row = rows.find((r) => r.server.id === action.server);
+        return row && now.at === "choosing" ? open({ server: listed(row) }, null, "choosing") : undefined;
       }
       case "address": {
         const read = readAddress(action.address, o.defaultPort);
@@ -484,7 +550,11 @@ export function createConnection(o: ConnectionOptions) {
       }
       case "choose":
         // Coming back from a key, the list is as it was. Otherwise it starts with what was there lately.
-        if (now.at !== "key" && now.at !== "choosing") rows = rows.filter((row) => row.missed < 2);
+        if (now.at !== "key" && now.at !== "choosing") {
+          const there = present();
+          rows = rows.filter((row) => there.includes(row.server) && !isUnderAName(row.server, there));
+          keyless.clear();
+        }
         if (!rows.length) search = "looking";
         return void begin({ at: "choosing", server: null, trying: false, problem: null });
       case "back": {
@@ -499,7 +569,7 @@ export function createConnection(o: ConnectionOptions) {
         last = held = null;
         remember();
         begin({ at: "choosing", server: null, trying: false, problem: null });
-        if (was && !was.way) await o.keys.delete(was.address);
+        if (was && !was.way) await change(() => o.keys.delete(was.address));
         if (was?.way) await closeUnused(was.way);
       }
     }
@@ -519,28 +589,28 @@ export function createConnection(o: ConnectionOptions) {
     /** At launch. What was open last opens straight away; without it, the person chooses. */
     async start(): Promise<void> {
       const kept = o.store.load();
-      last = kept ?? null;
-      if (kept === undefined) {
-        const mine = turn;
-        const before = (await o.before?.().catch(() => null)) ?? null;
-        if (mine !== turn || closed) return;
-        const { server } = before?.last ?? {};
-        // An app may have kept more than the address, such as a slash at the end.
-        if (server && URL.canParse(server.id)) last = { ...before!.last, server: { ...server, id: new URL(server.id).origin } };
-        else if (before?.last.way) last = before.last;
-        if (before?.key && last?.server) {
-          held = { address: last.server.id, key: before.key };
-          if (await o.keys.set(held.address, held.key).catch(() => false)) held = null;
+      const mine = turn;
+      const before = kept === undefined ? ((await o.before?.().catch(() => null)) ?? null) : null;
+      if (mine !== turn || closed) return;
+      const from = kept ?? before?.last ?? null;
+      if (from?.server?.id.trim()) {
+        // Whoever kept it, it goes by the rule for one that is typed. It stays kept until something else has worked.
+        const read = readAddress(from.server.id, o.defaultPort);
+        if ("problem" in read) return void begin({ at: "choosing", server: null, trying: false, problem: read.problem, unused: unusedAddress(from.server.id) });
+        last = { ...from, server: { ...from.server, id: read.id } };
+        if (before?.key) {
+          held = { address: read.id, key: before.key };
+          await keepHeld();
           if (mine !== turn || closed) return;
         }
-      }
+      } else if (from?.way) last = from;
       const target = lastTarget();
       return target ? open(target, null, "opening") : act({ do: "choose" });
     },
 
     /**
-     * A request to the server that is open, with its key. Once another server is open, or the key is refused, it fails,
-     * and so does reading the rest of an answer that had already begun.
+     * A request to the server that is open, with its key, sent once. The app gets the answer as it is, a 401 too. Once
+     * another server is open, or the key is refused, it fails, and so does reading the rest of an answer that had begun.
      */
     async fetch(path: string, init: RequestInit = {}): Promise<Response> {
       const to = opened;
@@ -551,26 +621,19 @@ export function createConnection(o: ConnectionOptions) {
       const { signal } = to.over;
       let response: Response;
       const url = onServer(to.address, path);
-      // Whether it is the server or only this request is for a look at the server to say.
-      const look = () => {
-        if (opened === to && now.at === "in" && !now.trying) void open(to, null, "in");
-      };
-      const off = time.after(SLOW_AFTER_MS, look);
+      const off = time.after(SLOW_AFTER_MS, () => lookAgain(to));
       try {
         response = await send(url, { ...init, headers, redirect: "manual", signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal });
       } catch (error) {
         const left = init.signal?.aborted && (init.signal.reason as Error | undefined)?.name !== "TimeoutError";
-        if (!left) look();
+        if (!left) lookAgain(to);
         throw error;
       } finally {
         off();
       }
       signal.throwIfAborted();
       last!.at = stamp();
-      if (response.status === 401) {
-        void turnedDown(to);
-        return new Response(null, { status: 401, headers: response.headers });
-      }
+      if (response.status === 401) void doubt(to);
       return new Response(response.body && until(signal, response.body), { status: response.status, statusText: response.statusText, headers: response.headers });
     },
 

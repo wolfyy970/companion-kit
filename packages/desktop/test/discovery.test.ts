@@ -6,6 +6,7 @@ import {
   isLoopbackHost,
   isNear,
   isRfc1918Host,
+  isUnderAName,
   normalizeServerInput,
   switchOffer,
   type DiscoveredServer,
@@ -114,24 +115,39 @@ function network(servers: Record<string, { ip?: string; says?: object }>, more: 
   });
 }
 
-test("one server under several names and numbers is found once, by its best address", async () => {
-  const same = { ip: "192.168.1.42", says: { machine: "attic" } };
+test("every address that answers is found, with what was said there and the number it leads to", async () => {
   const found = await network(
-    { "http://attic.local:9100": same, "http://attic.lan:9100": same, "http://192.168.1.42:9100": same },
+    {
+      "http://attic.local:9100": { ip: "192.168.1.42", says: { machine: "attic" } },
+      "http://attic.lan:9100": { ip: "192.168.1.42", says: { name: "Another" } },
+      "http://desk.local:9100": { ip: "192.168.1.7", says: { name: "" } },
+      "http://localhost:9100": { ip: "127.0.0.1", says: {} },
+    },
     { bonjourImpl: async () => ({ urls: ["http://attic.local:9100"], failed: false }) },
-  ).search(["http://192.168.1.42:9100", "http://attic.lan:9100"]);
+  ).search(["http://desk.local:9100", "http://attic.lan:9100"]);
   expect(found.failed).toBe(false);
-  expect(found.servers).toHaveLength(1);
-  expect(found.servers[0]).toMatchObject({ id: "http://attic.local:9100", name: "attic" });
-  expect([...found.servers[0]!.origins].sort()).toEqual(["http://192.168.1.42:9100", "http://attic.lan:9100", "http://attic.local:9100"]);
+  expect(found.servers.sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+    { id: "http://attic.lan:9100", name: "Another", leadsTo: ["192.168.1.42 9100"] },
+    { id: "http://attic.local:9100", name: "attic", leadsTo: ["192.168.1.42 9100"] },
+    { id: "http://desk.local:9100", name: "", leadsTo: ["here 9100"] },
+    { id: "http://localhost:9100", name: "MyKB", leadsTo: ["here 9100"] },
+  ]);
 });
 
-test("this Mac's own server is found once, whichever of its names answers", async () => {
-  const { servers } = await network({
-    "http://localhost:9100": { ip: "127.0.0.1", says: {} },
-    "http://desk.local:9100": { ip: "192.168.1.7", says: {} },
-  }).search(["http://desk.local:9100"]);
-  expect(servers.map((s) => s.id)).toEqual(["http://desk.local:9100"]);
+test("a number, or localhost, is under a name that leads to the same number and port, and a name never is", async () => {
+  const at = (id: string, ...leadsTo: string[]) => ({ id, name: "", leadsTo });
+  const attic = at("http://attic.local:9100", "192.168.1.42 9100");
+  expect(isUnderAName(at("http://192.168.1.42:9100", "192.168.1.42 9100"), [attic])).toBe(true);
+  expect(isUnderAName(at("http://localhost:9100", "here 9100"), [at("http://desk.local:9100", "here 9100")])).toBe(true);
+  expect(isUnderAName(at("http://attic.lan:9100", "192.168.1.42 9100"), [attic])).toBe(false);
+  expect(isUnderAName(at("http://192.168.1.42:9200", "192.168.1.42 9200"), [attic])).toBe(false);
+  expect(isUnderAName(at("http://localhost:9100", "here 9100"), [at("http://127.0.0.1:9100", "here 9100")])).toBe(false);
+  expect(isUnderAName(at("http://192.168.1.9:9100"), [at("http://lost.local:9100")])).toBe(false);
+  // For an app that still asks for the list itself.
+  const same = { ip: "192.168.1.42", says: { machine: "attic" } };
+  const list = await network({ "http://attic.local:9100": same, "http://192.168.1.42:9100": same }).discover(["http://192.168.1.42:9100", "http://attic.local:9100"]);
+  expect(list.map((s) => s.url)).toEqual(["http://attic.local:9100"]);
+  expect(list[0]).not.toHaveProperty("leadsTo");
 });
 
 test("two servers with the same name stay two, whatever they say about where they are", async () => {
@@ -151,7 +167,7 @@ test("two servers with the same name stay two, whatever they say about where the
 test("a server that is found by its number is also looked for by the name it gives", async () => {
   const same = { ip: "192.168.1.42", says: { host: "attic.local" } };
   const { servers } = await network({ "http://192.168.1.42:9100": same, "http://attic.local:9100": same }).search(["http://192.168.1.42:9100"]);
-  expect(servers).toEqual([{ id: "http://attic.local:9100", name: "MyKB", origins: ["http://attic.local:9100", "http://192.168.1.42:9100"] }]);
+  expect(servers.map((s) => s.id)).toEqual(["http://192.168.1.42:9100", "http://attic.local:9100"]);
 });
 
 test("a search that couldn't be made is not one that found nothing", async () => {

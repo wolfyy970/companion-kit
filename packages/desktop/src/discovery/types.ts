@@ -73,13 +73,16 @@ export interface DiscoveredServer {
   version?: number;
 }
 
-/** One server a search found, with every address it answered at. */
+/** One address that answered. */
 export interface Found {
-  /** The best of its addresses. */
   id: string;
-  /** What it calls itself, or "". Only a label. */
+  /** What it calls itself there, or "". Only a label. */
   name: string;
-  origins: string[];
+  /**
+   * The numbers, with the port, that the network gives this address. Only good for leaving out a bare number whose
+   * server is there under a name (`isUnderAName`): two addresses with the same number may be two servers.
+   */
+  leadsTo: string[];
 }
 
 export interface SearchResult {

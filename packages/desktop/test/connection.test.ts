@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createConnection, type ConnectionOptions, type LastServer, type Question, type Way } from "../src/connection/index.js";
 import type { Found } from "../src/discovery/index.js";
-import { gate, json, madeUpTime, memoryKeys, memoryStore, network, server, settle } from "./made-up-network.js";
+import { gate, json, madeUpTime, memoryKeys, memoryStore, network, server, settle, type Answer } from "./made-up-network.js";
 
 const A = "http://attic.local:4400";
 const B = "http://basil.lan:4400";
@@ -165,18 +165,142 @@ test("one request that fails doesn't close a server that answers", async () => {
   expect(t.see()).toMatchObject({ at: "in", open, trying: false });
 });
 
-test("a key that was taken back hides what was shown at once, is forgotten, and is not tried again", async () => {
+/** How often the server on A was asked what the app checks, with this key. */
+const checks = (t: ReturnType<typeof setUp>, key = "key-a") => t.net.asked.filter((a) => a.origin === A && a.path === "/v1/notes" && a.key === key).length;
+
+/** A server whose one route says 401 whatever the key is. */
+const stray =
+  (keys = ["key-a"]): Answer =>
+  (req, key) =>
+    new URL(req.url).pathname === "/v1/stray" ? json({ error: "ask the owner" }, 401) : server(keys)(req, key);
+
+test("a key that was taken back is forgotten once the check refuses it, and is not tried again", async () => {
   const t = await openedOnA();
   t.net.at.set(A, server(["another"]));
-  const answer = await t.connection.fetch("/v1/notes");
+  const answer = await t.connection.fetch("/v1/other");
   expect(answer.status).toBe(401);
-  expect(t.see()).toMatchObject({ at: "key", problem: "taken-back", open: null, server: { id: A } });
   await settle();
+  expect(checks(t)).toBe(2); // When it opened, and now.
+  expect(t.see()).toMatchObject({ at: "key", problem: "taken-back", open: null, server: { id: A } });
   expect(t.keys.has(A)).toBe(false);
-  const asked = t.net.sentTo("key-a").length && t.net.asked.length;
+  const asked = t.net.asked.length;
   await t.time.pass(600_000);
   expect(t.net.asked.length).toBe(asked);
   await expect(t.connection.fetch("/v1/notes")).rejects.toThrow();
+});
+
+test("one stray 401 reaches the app as it is, is not sent again, and costs no key", async () => {
+  const t = await openedOnA();
+  t.net.at.set(A, stray());
+  const { open } = t.see();
+  const answer = await t.connection.fetch("/v1/stray", { method: "POST", body: "x" });
+  expect([answer.status, await answer.json()]).toEqual([401, { error: "ask the owner" }]);
+  await settle();
+  expect(t.net.asked.filter((a) => a.path === "/v1/stray")).toHaveLength(1);
+  expect(checks(t)).toBe(2);
+  expect(t.see()).toMatchObject({ at: "in", open, problem: null, trying: false });
+  expect(t.keys.get(A)).toBe("key-a");
+  await t.connection.close();
+  const next = createConnection(t.options);
+  await next.start();
+  expect(next.view().at).toBe("in");
+});
+
+test("a 401 whose check gets no answer, or trouble, costs no key: the server is away until it answers", async () => {
+  const fails: Array<[Answer, string]> = [
+    [() => Promise.reject(new Error("reset")), "no-answer"],
+    [() => json({}, 503), "trouble"],
+    [() => new Response("<h1>Hotel</h1>"), "not-it"],
+  ];
+  for (const [fail, problem] of fails) {
+    const t = await openedOnA();
+    const { open } = t.see();
+    t.net.at.set(A, (req, key) => (new URL(req.url).pathname === "/v1/stray" ? json({}, 401) : fail(req, key)));
+    await t.connection.fetch("/v1/stray");
+    await settle();
+    expect(t.see()).toMatchObject({ at: "away", problem, open });
+    expect(t.keys.get(A)).toBe("key-a");
+    t.net.at.set(A, server(["key-a"]));
+    await t.time.pass(20_000);
+    expect(t.see()).toMatchObject({ at: "in", open });
+  }
+});
+
+test("many 401s at once lead to one check", async () => {
+  const t = await openedOnA();
+  const slow = gate();
+  t.net.at.set(A, async (req, key) => {
+    if (new URL(req.url).pathname === "/v1/notes") await slow.shut;
+    return stray()(req, key);
+  });
+  await Promise.all(Array.from({ length: 50 }, () => t.connection.fetch("/v1/stray")));
+  slow.open();
+  await t.time.pass(4000);
+  expect(checks(t)).toBe(2);
+  expect(t.see().at).toBe("in");
+});
+
+test("a route that says 401 forever leads to a check now and then, and a key taken back meanwhile is still noticed", async () => {
+  const t = await openedOnA();
+  t.net.at.set(A, stray());
+  for (let second = 0; second < 300; second++) {
+    await t.connection.fetch("/v1/stray");
+    await t.time.pass(1000);
+  }
+  expect(checks(t) - 1).toBeGreaterThan(1);
+  expect(checks(t) - 1).toBeLessThanOrEqual(10);
+  expect(t.see().at).toBe("in");
+  t.net.at.set(A, stray(["another"]));
+  for (let second = 0; second < 31 && t.see().at === "in"; second++) {
+    await t.connection.fetch("/v1/stray").catch(() => {});
+    await t.time.pass(1000);
+  }
+  expect(t.see()).toMatchObject({ at: "key", problem: "taken-back", open: null });
+}, 30_000);
+
+test("a stray 401 in the background doesn't disturb what the person is choosing", async () => {
+  const t = await openedOnA();
+  t.net.at.set(A, stray());
+  await t.connection.act({ do: "choose" });
+  await t.connection.act({ do: "address", address: B });
+  const before = t.see();
+  await t.connection.fetch("/v1/stray");
+  await settle();
+  expect(t.see()).toEqual(before);
+  expect(before).toMatchObject({ at: "choosing", problem: "no-answer", open: { server: { id: A } } });
+});
+
+test("a check that belongs to a session that has ended says nothing about the next one", async () => {
+  const t = await openedOnA();
+  const slow = gate();
+  t.net.at.set(A, async (req, key) => {
+    if (new URL(req.url).pathname === "/v1/stray") return json({}, 401);
+    if (key === "key-a") await slow.shut;
+    return server(["newer"])(req, key);
+  });
+  t.net.at.set(B, server());
+  await t.connection.fetch("/v1/stray");
+  await settle();
+  expect(checks(t)).toBe(2);
+  await t.connection.act({ do: "address", address: B });
+  t.keys.set(A, "newer");
+  await t.connection.act({ do: "address", address: A });
+  expect(t.see()).toMatchObject({ at: "in", open: { server: { id: A } } });
+  slow.open();
+  await settle();
+  expect(t.see()).toMatchObject({ at: "in", open: { server: { id: A } } });
+  expect(t.keys.get(A)).toBe("newer");
+});
+
+test("a server that wanted no key and now does is asked about", async () => {
+  const t = setUp({ last: last() });
+  t.net.at.set(A, server());
+  await t.connection.start();
+  expect(t.see().at).toBe("in");
+  t.net.at.set(A, server(["key-a"]));
+  expect((await t.connection.fetch("/v1/notes")).status).toBe(401);
+  await settle();
+  expect(t.see()).toMatchObject({ at: "key", server: { id: A }, problem: null, open: null });
 });
 
 test("a key that was replaced where it is kept is used, and the refused one isn't tried again", async () => {
@@ -308,7 +432,7 @@ test("quitting while it connects leaves nothing running and saves nothing that h
 });
 
 const C = "http://percy.lan:4400";
-const found = (id: string, name = "", ...more: string[]) => ({ id, name, origins: [id, ...more] });
+const found = (id: string, name = ""): Found => ({ id, name, leadsTo: [] });
 
 /** A network whose search a test answers, one search at a time. */
 function searchable() {
@@ -448,21 +572,6 @@ test("another server that offers itself under the same name gets nothing of the 
   expect(t.net.sentTo("key-b")).toEqual([B]);
 });
 
-test("a server known by two addresses is opened by the one there is a key for", async () => {
-  const s = searchable();
-  const number = "http://192.168.1.42:4400";
-  s.servers = [found(A, "attic", number)];
-  const t = setUp({ search: s.search, keys: { [number]: "key-a" } });
-  t.net.at.set(A, server(["key-a"]));
-  t.net.at.set(number, server(["key-a"]));
-  t.connection.start();
-  await settle();
-  expect(t.see().found).toHaveLength(1);
-  await t.connection.act({ do: "connect", server: A });
-  expect(t.see()).toMatchObject({ at: "in", open: { server: { id: number, name: "attic" } } });
-  expect(t.net.sentTo("key-a")).toEqual([number]);
-});
-
 test("a server that isn't in the list can't be pressed", async () => {
   const s = searchable();
   const t = setUp({ search: s.search });
@@ -474,18 +583,43 @@ test("a server that isn't in the list can't be pressed", async () => {
   expect(t.net.asked).toEqual([]);
 });
 
-test("plain http outside the network isn't listed, except where the person already was", async () => {
+test("plain http outside the network isn't listed", async () => {
   const s = searchable();
+  s.servers = [found("http://notes.example.com:4400", "ours"), found("https://safe.example.com", "safe")];
+  const t = setUp({ search: s.search });
+  await t.connection.start();
+  await settle();
+  expect(t.see().found).toEqual([{ id: "https://safe.example.com", name: "safe", address: "https://safe.example.com" }]);
+});
+
+test("a server used last over plain http outside the network is asked nothing, and is said to be why", async () => {
   const out = "http://notes.example.com:4400";
-  const other = "http://other.example.com:4400";
-  s.servers = [found(out, "ours"), found(other, "theirs"), found("https://safe.example.com", "safe")];
-  const t = setUp({ last: last(out), search: s.search });
-  t.connection.start();
-  await settle();
-  expect(t.see().at).toBe("away");
-  await t.connection.act({ do: "choose" });
-  await settle();
-  expect(t.see().found.map((f) => f.id)).toEqual([out, "https://safe.example.com"]);
+  const s = searchable();
+  s.servers = [found(out, "ours")];
+  const t = setUp({ last: last(out), keys: { [out]: "key-out" }, search: s.search });
+  t.net.at.set(out, server(["key-out"]));
+  t.net.at.set("https://notes.example.com", server(["key-new"]));
+  await t.connection.start();
+  await t.time.pass(60_000);
+  expect(t.see()).toMatchObject({ at: "choosing", server: null, problem: "plain-http", unused: out, back: false, found: [] });
+  expect(s.hints).toEqual([]);
+  expect(t.net.asked).toEqual([]);
+  // Nothing is lost until something else has worked, and that is only opened with a key of its own.
+  await t.connection.act({ do: "address", address: "https://notes.example.com" });
+  expect(t.see()).toMatchObject({ at: "key", server: { id: "https://notes.example.com" }, problem: null });
+  expect(t.see().unused).toBeUndefined();
+  expect([t.store.last, t.keys.get(out)]).toEqual([last(out), "key-out"]);
+  await t.connection.act({ do: "key", server: "https://notes.example.com", key: "key-new" });
+  expect(t.store.last?.server?.id).toBe("https://notes.example.com");
+  expect(t.net.sentTo("key-out")).toEqual([]);
+  expect(t.net.asked.some((a) => a.origin === out)).toBe(false);
+});
+
+test("the address that isn't used is shown without what it carried", async () => {
+  const t = setUp({ last: last("http://me:secret@attic.local:4400") });
+  await t.connection.start();
+  expect(t.see()).toMatchObject({ at: "choosing", problem: "address" });
+  expect(JSON.stringify(t.see())).not.toContain("secret");
 });
 
 const HERE = "http://127.0.0.1:4777";
@@ -668,6 +802,46 @@ test("an address from before counts as it is, and one that is none is left out",
     await none.connection.start();
     expect(none.see()).toMatchObject({ at: "choosing", back: false });
   }
+});
+
+test("a kept address may have a slash or a path at the end", async () => {
+  for (const id of [`${A}/`, `${A}/notes/?all=1`]) {
+    const t = setUp({ last: last(id), keys: { [A]: "key-a" } });
+    t.net.at.set(A, server(["key-a"]));
+    await t.connection.start();
+    expect(t.see()).toMatchObject({ at: "in", open: { server: { id: A } } });
+  }
+});
+
+test("a key from before never replaces one that is kept already", async () => {
+  // The settings couldn't be saved, so what was before is asked for again.
+  const t = setUp({ last: undefined, keys: { [A]: "key-a" }, before: async () => ({ last: { server: { id: A, name: "" } }, key: "old" }) });
+  t.net.at.set(A, server(["key-a", "old"]));
+  await t.connection.start();
+  expect(t.see().at).toBe("in");
+  expect(t.keys.get(A)).toBe("key-a");
+  expect(t.net.sentTo("old")).toEqual([]);
+});
+
+test("a Keychain that is slow with the key from before doesn't put it over a newer one", async () => {
+  const slow = gate();
+  const t = setUp({ last: undefined, before: async () => ({ last: { server: { id: A, name: "" } }, key: "old" }) });
+  const { keys } = t.options;
+  const c = createConnection({ ...t.options, keys: { ...keys, set: async (id, key) => (key === "old" && (await slow.shut), keys.set(id, key)) } });
+  t.net.at.set(A, server(["key-a"]));
+  void c.start();
+  await settle();
+  // The person doesn't wait for it: the old key is refused, and another one is typed.
+  void c.act({ do: "address", address: A });
+  await settle();
+  expect(c.view()).toMatchObject({ at: "key", server: { id: A } });
+  const typing = c.act({ do: "key", server: A, key: "key-a" });
+  await settle();
+  slow.open();
+  await typing;
+  await settle();
+  expect(c.view().at).toBe("in");
+  expect(t.keys.get(A)).toBe("key-a");
 });
 
 test("a server that is away at the first launch still has its key from before", async () => {

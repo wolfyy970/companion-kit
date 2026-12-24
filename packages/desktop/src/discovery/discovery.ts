@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import dns from "node:dns/promises";
 import os from "node:os";
 import { fetchWithCurlFallback } from "./lan-fetch.js";
-import { isLanHttpOrigin, isLoopbackHost, isNear } from "./lan-http.js";
+import { isHostName, isLanHttpOrigin, isLoopbackHost, isNear } from "./lan-http.js";
 import type {
   DiscoveredServer,
   DiscoveryConfig,
@@ -55,7 +55,7 @@ function runBoundedCommand(cmd: string, args: string[], ms: number): Promise<{ o
   });
 }
 
-/** Every address a name stands for, as the network says it. Only this tells whether two names are one server. */
+/** Every address a name stands for, as the network says it. */
 async function resolveHost(host: string): Promise<string[]> {
   if (isLoopbackHost(host)) return ["127.0.0.1"];
   if (IPV4_RE.test(host)) return [host];
@@ -114,37 +114,18 @@ export function normalizeServerInput(raw: string, defaultPort: number, urlScheme
 
 /** One address that answered, with what the network says it stands for. */
 interface Answered extends DiscoveredServer {
-  addresses: string[];
+  leadsTo: string[];
   /** Where it says it would rather be reached. Only a place to look: whoever answers there is asked too. */
   claims: string | null;
 }
 
-/** A name can be recognized, a number less so, and "localhost" is no use on another computer. */
-const hostRank = (host: string) => (isLoopbackHost(host) ? 2 : IPV4_RE.test(host) ? 1 : 0);
-
 /**
- * One group per server, best address first. Two addresses are one server when the network gives them the same number
- * and port. What a server says about itself doesn't count, so two that share a name stay two.
+ * Whether a bare number, or localhost, is to be left out because a name on the list leads to the same number and port.
+ * A name never is, so no server can hide another that has one.
  */
-function groupByServer(answered: Answered[], own: string[]): Answered[][] {
-  const groups: Array<{ marks: Set<string>; members: Answered[] }> = [];
-  for (const server of answered) {
-    const here = (a: string) => isLoopbackHost(a) || own.includes(a);
-    const marks = new Set([server.url, ...server.addresses.map((a) => `${here(a) ? "here" : a} ${server.port}`)]);
-    const same = groups.filter((g) => [...marks].some((m) => g.marks.has(m)));
-    const into = same[0] ?? { marks: new Set<string>(), members: [] };
-    if (!same.length) groups.push(into);
-    for (const other of same.slice(1)) {
-      other.marks.forEach((m) => into.marks.add(m));
-      into.members.push(...other.members);
-      groups.splice(groups.indexOf(other), 1);
-    }
-    marks.forEach((m) => into.marks.add(m));
-    into.members.push(server);
-  }
-  return groups.map((g) =>
-    [...g.members].sort((a, b) => hostRank(a.host) - hostRank(b.host) || SOURCE_RANK[a.source] - SOURCE_RANK[b.source] || a.url.localeCompare(b.url)),
-  );
+export function isUnderAName(server: Found, list: readonly Found[]): boolean {
+  const named = ({ id }: Found) => isHostName(new URL(id).hostname);
+  return !named(server) && list.some((other) => named(other) && other.leadsTo.some((place) => server.leadsTo.includes(place)));
 }
 
 /**
@@ -217,6 +198,9 @@ export function createLanDiscovery(config: DiscoveryConfig) {
   const own = config.ownAddressesImpl ?? ownAddresses;
   const browse = config.bonjourImpl ?? browseBonjour;
 
+  /** For a server that doesn't say what it is called. */
+  const unnamed = (host: string) => `${config.service} (${host})`;
+
   const normalizeInput = (raw: string) => normalizeServerInput(raw, config.defaultPort, urlScheme);
 
   async function readJson(url: string, timeoutMs: number): Promise<Record<string, unknown> | null> {
@@ -244,6 +228,9 @@ export function createLanDiscovery(config: DiscoveryConfig) {
     const { hostname: host, port: written, protocol } = new URL(origin);
     const port = Number(written || (protocol === "https:" ? 443 : 80));
     const addresses = await resolve(host).catch(() => []);
+    // This computer has several numbers, and all of them lead to it.
+    const here = own();
+    const leadsTo = [...new Set(addresses.map((a) => `${isLoopbackHost(a) || here.includes(a) ? "here" : a} ${port}`))];
     const ip = addresses.find((a) => IPV4_RE.test(a)) ?? null;
     const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : null);
     const path = (value: unknown, otherwise: string) => (typeof value === "string" && value.startsWith("/") ? value : otherwise);
@@ -253,7 +240,7 @@ export function createLanDiscovery(config: DiscoveryConfig) {
       url: origin,
       mcpUrl: `${origin}${path(meta?.mcpPath, defaultMcpPath)}`,
       llmsUrl: `${origin}${path(meta?.llmsPath, defaultLlmsPath)}`,
-      name: text(meta?.name) ?? `${config.service} (${host})`,
+      name: text(meta?.name) ?? unnamed(host),
       host,
       ip,
       port,
@@ -265,7 +252,7 @@ export function createLanDiscovery(config: DiscoveryConfig) {
       ...(meta?.capabilities && typeof meta.capabilities === "object" ? { capabilities: meta.capabilities } : {}),
       model: text(meta?.agent?.model),
       version: typeof meta?.version === "number" ? meta.version : 1,
-      addresses,
+      leadsTo,
       claims: rather && isNear(rather) ? normalizeInput(`${protocol}//${rather}:${Number(meta?.port) || port}`) : null,
     };
   }
@@ -276,11 +263,9 @@ export function createLanDiscovery(config: DiscoveryConfig) {
     return origin ? askOne(origin, source, timeoutMs) : null;
   }
 
-  async function searchAll(hints: string[], heard?: (groups: Answered[][]) => void): Promise<{ groups: Answered[][]; failed: boolean }> {
-    const here = own();
+  async function searchAll(hints: string[], heard?: (answered: Answered[]) => void): Promise<{ answered: Answered[]; failed: boolean }> {
     const sources = new Map<string, DiscoverySource>();
     const answered: Answered[] = [];
-    const group = () => groupByServer(answered.map((s) => ({ ...s, source: sources.get(s.url)! })), here);
 
     const ask = async (url: string, source: DiscoverySource): Promise<void> => {
       const origin = normalizeInput(url);
@@ -291,7 +276,7 @@ export function createLanDiscovery(config: DiscoveryConfig) {
       const server = await askOne(origin, source, defaultTimeout);
       if (!server) return;
       answered.push(server);
-      heard?.(group());
+      heard?.(answered);
       if (server.claims) await ask(server.claims, source);
     };
 
@@ -305,36 +290,35 @@ export function createLanDiscovery(config: DiscoveryConfig) {
       ...[...(config.hintUrls ?? []), ...hints].map((url) => ask(url, "hint")),
     ]);
     const failed = await announced;
-    return { groups: group(), failed: failed || here.length === 0 };
+    return { answered: answered.map((s) => ({ ...s, source: sources.get(s.url)! })), failed: failed || own().length === 0 };
   }
 
-  const found = (groups: Answered[][]): Found[] =>
-    groups.map((g) => {
-      const named = g.find((s) => s.machine) ?? g.find((s) => !s.name.startsWith(`${config.service} (`));
-      return { id: g[0]!.url, name: named?.machine ?? named?.name ?? "", origins: g.map((s) => s.url) };
-    });
+  const found = ({ url, name, host, machine, leadsTo }: Answered): Found => ({
+    id: url,
+    name: machine ?? (name === unnamed(host) ? "" : name),
+    leadsTo,
+  });
 
   return {
     normalizeInput,
     probe,
 
     /**
-     * What is on the network, one entry per server. `heard` gets what there is each time another one answers. A search
-     * that couldn't be made says so: that is not the same as finding nothing.
+     * Every address that answers, each with what was said there and nowhere else. `heard` gets what there is each time
+     * another one answers. A search that couldn't be made says so: that is not the same as finding nothing.
      */
     async search(hints: string[] = [], heard?: (servers: Found[]) => void): Promise<SearchResult> {
-      const { groups, failed } = await searchAll(hints, heard && ((so) => heard(found(so))));
-      return { servers: found(groups), failed };
+      const { answered, failed } = await searchAll(hints, heard && ((so) => heard(so.map(found))));
+      return { servers: answered.map(found), failed };
     },
 
     /** The same search for an app that hasn't moved to `createConnection`. Goes with the last of them. */
     async discover(hints: string[] = []): Promise<DiscoveredServer[]> {
-      const { groups } = await searchAll(hints);
-      return groups
-        .map(([best]) => {
-          const { addresses: _, claims: __, ...server } = best!;
-          return server;
-        })
+      const { answered } = await searchAll(hints);
+      const list = answered.map(found);
+      return answered
+        .filter((_, i) => !isUnderAName(list[i]!, list))
+        .map(({ leadsTo: _, claims: __, ...server }) => server)
         .sort((a, b) => SOURCE_RANK[a.source] - SOURCE_RANK[b.source] || a.name.localeCompare(b.name));
     },
 

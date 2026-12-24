@@ -32,6 +32,13 @@ export function problemWords(problem: Problem, app: string, server: ServerView |
   }
 }
 
+/** Why the address that was used until now isn't opened. */
+export function unusedWords(problem: Problem, app: string): string {
+  const until = `${app} used this address until now.`;
+  if (problem === "plain-http") return `${until} Outside your network it has to start with https://.`;
+  return `${until} It can't be used as it is. Check it, then connect.`;
+}
+
 /** "today at 9:41 AM", "yesterday at 7:22 PM", "on Mon, Dec 21 at 7:22 PM". Empty without a time. */
 export function whenWords(iso: string | undefined, now: number): string {
   const ms = parseWhen(iso ?? "");

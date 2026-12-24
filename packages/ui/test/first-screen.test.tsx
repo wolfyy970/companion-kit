@@ -107,6 +107,18 @@ describe("choosing a server", () => {
     expect(s.holder.querySelector("form")!.textContent).toContain("Use https:// for an address outside your network.");
   });
 
+  it("shows the address that was used until now and why it isn't opened, to be corrected", async () => {
+    const s = await show({ search: "done", found: [attic], problem: "plain-http", unused: "http://notes.example.com:4400" });
+    expect(s.field("Enter an address").value).toBe("http://notes.example.com:4400");
+    expect(s.holder.querySelector("form")!.textContent).toContain("Notes used this address until now. Outside your network it has to start with https://.");
+    await s.type("Enter an address", "https://notes.example.com");
+    await s.submit("Enter an address");
+    expect(s.actions).toEqual([{ do: "address", address: "https://notes.example.com" }]);
+    await s.draw({ problem: "no-answer", unused: undefined as never, server: { id: "https://notes.example.com", name: "notes", address: "https://notes.example.com" } });
+    expect(s.holder.querySelector("form [role=alert]")!.textContent).toBe("It doesn't answer. Check that it's on, then try again.");
+    expect(s.field("Enter an address").value).toBe("https://notes.example.com");
+  });
+
   it("keeps the room of what was said, so the button under it doesn't move when it is pressed", async () => {
     const s = await show({ search: "done", found: [attic, basil], server: attic, problem: "no-answer" });
     const line = () => s.holder.querySelectorAll("li")[0]!.querySelector("[role=alert]")!;

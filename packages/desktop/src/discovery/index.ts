@@ -1,4 +1,4 @@
-export { createLanDiscovery, formatLocation, normalizeServerInput, switchOffer } from "./discovery.js";
+export { createLanDiscovery, formatLocation, isUnderAName, normalizeServerInput, switchOffer } from "./discovery.js";
 export { fetchWithCurlFallback } from "./lan-fetch.js";
 export { advertiseBonjour, buildWellKnownManifest } from "./server-well-known.js";
 export { isLanHttpOrigin, isLocalMdnsName, isLoopbackHost, isNear, isRfc1918Host } from "./lan-http.js";

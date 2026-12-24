@@ -76,12 +76,13 @@ test("settings that make no sense are not opened", () =>
   inFolder(async (dir) => {
     const store = settingsStore(dir);
     expect(store.load()).toBeUndefined();
-    for (const connection of [{ server: { id: "nonsense" } }, { server: 4 }, {}, "x"]) {
+    for (const connection of [{ server: { id: 7 } }, { server: 4 }, {}, "x"]) {
       updateSettings(dir, { connection });
       expect(store.load()).toBeNull();
     }
+    // Which addresses may be opened is for the connection to say, whoever kept them.
     updateSettings(dir, { connection: { server: { id: "http://attic.local:4400/path?x=1", name: 7 } } });
-    expect(store.load()).toEqual({ server: { id: "http://attic.local:4400", name: "7" } });
+    expect(store.load()).toEqual({ server: { id: "http://attic.local:4400/path?x=1", name: "7" } });
   }));
 
 async function behindProxy(connection: ReturnType<typeof createConnection>) {

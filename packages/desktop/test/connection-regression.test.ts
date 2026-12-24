@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { createConnection, settingsStore, type ConnectionOptions } from "../src/connection/index.js";
 import { createLanDiscovery } from "../src/discovery/index.js";
 import * as settings from "../src/host/settings.js";
-import { json, madeUpTime, memoryKeys, memoryStore, network, server, settle } from "./made-up-network.js";
+import { madeUpTime, memoryKeys, memoryStore, network, server, settle } from "./made-up-network.js";
 
 const A = "http://attic.local:4400";
 const B = "http://basil.local:4400";
@@ -62,15 +62,15 @@ test("only the origin displayed on the key form accepts submission across a refr
   const { net, time, options, map } = fixture();
   net.at.set(A, server(["typed"]));
   net.at.set(B, server(["typed"]));
-  let origins = [A];
-  options.search = async () => ({ servers: origins.map((id) => ({ id, origins: [id], name: id === A ? "Attic" : "Basil" })), failed: false });
+  let there = [A];
+  options.search = async () => ({ servers: there.map((id) => ({ id, leadsTo: [], name: id === A ? "Attic" : "Basil" })), failed: false });
   const c = createConnection(options);
   await c.start();
   await settle();
-  origins = [A, B];
+  there = [A, B];
   await time.pass(10_000);
   await c.act({ do: "connect", server: B });
-  origins = [A];
+  there = [A];
   await time.pass(10_000);
   expect(c.view()).toMatchObject({ at: "key", server: { id: B, name: "Basil", address: "basil.local" } });
   await c.act({ do: "key", server: A, key: "typed" });
@@ -80,32 +80,6 @@ test("only the origin displayed on the key form accepts submission across a refr
   expect([...map.keys()]).toEqual([B]);
   expect(c.view().open?.server.id).toBe(B);
 });
-
-for (const revoked of [false, true]) {
-  test(revoked ? "true rejection forgets the saved key" : "one route's 401 preserves a working sign-in", async () => {
-    const { net, store, map, options } = fixture();
-    store.last = last(A);
-    map.set(A, "saved");
-    net.at.set(A, server(["saved"]));
-    const c = createConnection(options);
-    await c.start();
-    expect(c.view().at).toBe("in");
-    const normal = server([revoked ? "other" : "saved"]);
-    net.at.set(A, (req, key) => new URL(req.url).pathname === "/v1/extra" ? json({}, 401) : normal(req, key));
-    expect((await c.fetch("/v1/extra")).status).toBe(401);
-    await settle();
-    const { at, problem } = c.view();
-    const kept = map.has(A);
-    await c.close();
-    const next = createConnection(options);
-    await next.start();
-    const restart = next.view().at;
-    expect((await net.fetch(`${A}/v1/notes`, { headers: { authorization: "Bearer saved" } })).status).toBe(revoked ? 401 : 200);
-    expect({ at, problem, kept, restart }).toEqual(revoked
-      ? { at: "key", problem: "taken-back", kept: false, restart: "key" }
-      : { at: "in", problem: null, kept: true, restart: "in" });
-  });
-}
 
 // Exercise the settings decoder, but keep both reads and subsequent saves in memory.
 function decoded(id: string) {
@@ -146,7 +120,7 @@ for (const [id, problem] of [
       let threw = false;
       try { await restored.start(); } catch { threw = true; }
       expect({ threw, at: restored.view().at, contacted: net.asked.length > 0, sent: net.sentTo("saved"), imported: source === "legacy" && map.size > 0 })
-        .toEqual({ threw: false, at: problem ? "choosing" : "in", contacted: !problem, sent: problem ? [] : [origin], imported: source === "legacy" && !problem });
+        .toEqual({ threw: false, at: problem ? "choosing" : "in", contacted: !problem, sent: problem ? [] : [origin!], imported: source === "legacy" && !problem });
     });
   }
 }
@@ -188,12 +162,12 @@ test("after separation a saved key on Basil cannot change the Attic selection", 
   map.set(B, "reader");
   net.at.set(A, server(["typed"]));
   net.at.set(B, server(["typed"], { readers: ["reader"] }));
-  let servers = [{ id: A, name: "Attic", origins: [A, B] }];
+  let servers = [{ id: A, name: "Attic", leadsTo: ["10.0.0.1 4400"] }, { id: B, name: "Basil", leadsTo: ["10.0.0.1 4400"] }];
   options.search = async () => ({ servers, failed: false });
   const c = createConnection(options);
   await c.start();
   await settle();
-  servers = [{ id: B, name: "Basil", origins: [B] }, { id: A, name: "Attic", origins: [A] }];
+  servers = [{ id: B, name: "Basil", leadsTo: ["10.0.0.2 4400"] }, { id: A, name: "Attic", leadsTo: ["10.0.0.1 4400"] }];
   await time.pass(10_000);
   const row = c.view().found.find((s) => s.id === A)!;
   await c.act({ do: "connect", server: row.id });

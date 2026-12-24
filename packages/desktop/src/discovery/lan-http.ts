@@ -29,6 +29,11 @@ export function isLocalMdnsName(host: string): boolean {
   return host.trim().toLowerCase().replace(/\.$/, "").endsWith(".local");
 }
 
+/** A name, as opposed to a bare number or "localhost". Takes a `URL.hostname`. */
+export function isHostName(hostname: string): boolean {
+  return !isLoopbackHost(hostname) && !IPV4_RE.test(hostname) && !hostname.startsWith("[");
+}
+
 const NEAR_NAME = /^[^.]+$|\.(local|lan|home|internal|home\.arpa|ts\.net)$/;
 /** Without a router, and Tailscale's. */
 const NEAR_NUMBER = /^169\.254\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;

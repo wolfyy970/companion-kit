@@ -8,7 +8,7 @@ export interface ServerView {
   id: string;
   /** What it calls itself, or the first part of its address. Only a label. */
   name: string;
-  /** The address that answered, never the one a server claims. */
+  /** Where a key for it would go: its host, the port when it isn't the usual one, and https when it is. */
   address: string;
 }
 
@@ -61,6 +61,8 @@ export interface OpenView {
   trying: boolean;
   /** Why the last try didn't work. */
   problem: Problem | null;
+  /** An address kept from before that `problem` keeps from being opened. It is there to be corrected. */
+  unused?: string;
   /** The words of a way in: what it is doing, or with the problem "way" what went wrong. */
   said?: string;
   /** Asked by a way in. Its number is what an answer names. */
