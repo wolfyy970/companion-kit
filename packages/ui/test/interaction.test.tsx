@@ -80,6 +80,7 @@ const { ConversationBoard } = await import("../src/conversation/ConversationBoar
 const { Icon } = await import("../src/primitives/Icon.js");
 const { DashboardSquare01Icon } = await import("@hugeicons/core-free-icons");
 const { Dialog } = await import("../src/primitives/Dialog.js");
+const { AccessRequests, ProjectKeys } = await import("../src/access/index.js");
 
 const host = () => {
   const div = win.document.createElement("div");
@@ -486,6 +487,49 @@ describe("PreviewHarness overlayOnly in the DOM", () => {
     expect(container.querySelector(".ck-shell")).toBeNull();
     expect(container.querySelector(".ck-rail")).toBeNull();
     expect(container.querySelector(".ck-preview__bar")).toBeTruthy();
+    act(() => root.unmount());
+  });
+});
+
+describe("access in the DOM", () => {
+  const press = (name: string, nth = 0) => {
+    const found = [...win.document.querySelectorAll("button")].filter((b) => b.textContent?.trim() === name);
+    act(() => (found[nth] as unknown as HTMLButtonElement).click());
+  };
+
+  it("sends the answer that was tapped", async () => {
+    const sent: unknown[] = [];
+    const ask = { id: "req_1", phrase: "amber-cedar-41", access: "write" as const, project: "shop", project_name: "Shop", holder: "Claude" };
+    const { root } = render(<AccessRequests app="Notes" requests={[ask]} onAnswer={(id, a) => void sent.push([id, a])} />);
+    await act(async () => press("Allow")); // the buttons are off until it is sent
+    await act(async () => press("Read access"));
+    await act(async () => press("Refuse"));
+    expect(sent).toEqual([["req_1", { allow: true }], ["req_1", { allow: true, access: "read" }], ["req_1", { allow: false }]]);
+    act(() => root.unmount());
+  });
+
+  it("removes a key or a project only after it says what stops", async () => {
+    const removed: string[] = [];
+    const { root } = render(
+      <ProjectKeys
+        projects={[{ id: "shop", name: "Shop" }]}
+        keys={[{ id: "key_1", access: "write", project: "shop", holder: "Claude" }]}
+        holds={() => "1 website"}
+        removing="Its history stays."
+        onRemoveKey={(id) => void removed.push(id)}
+        onRemoveProject={(id) => void removed.push(id)}
+      />,
+    );
+    press("Remove");
+    expect(removed).toEqual([]);
+    expect(win.document.body.textContent).toContain("Remove Claude?");
+    expect(win.document.body.textContent).toContain("Its key stops working now. It can ask for a new one.");
+    await act(async () => press("Remove key"));
+    expect(removed).toEqual(["key_1"]);
+    press("Remove project");
+    expect(win.document.body.textContent).toContain("Its key stops working now. Its history stays.");
+    await act(async () => press("Remove project", 1));
+    expect(removed).toEqual(["key_1", "shop"]);
     act(() => root.unmount());
   });
 });

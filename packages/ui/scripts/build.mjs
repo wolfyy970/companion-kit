@@ -32,6 +32,7 @@ const css = [
   ["src/tokens/tokens-tailwind.css", "tokens/tokens-tailwind.css"],
   ["src/shell/shell.css", "shell/shell.css"],
   ["src/conversation/conversation.css", "conversation/conversation.css"],
+  ["src/access/access.css", "access/access.css"],
 ];
 for (const [from, to] of css) {
   const target = join(dist, to);
@@ -39,11 +40,12 @@ for (const [from, to] of css) {
   cpSync(join(root, from), target);
 }
 
-// dist/styles.css is the one import that carries tokens, shell and conversation styles.
+// dist/styles.css is the one import that carries tokens, shell, conversation and access styles.
 const styles = [
   readFileSync(join(root, "src/tokens/tokens.css"), "utf8"),
   readFileSync(join(root, "src/shell/shell.css"), "utf8"),
   readFileSync(join(root, "src/conversation/conversation.css"), "utf8"),
+  readFileSync(join(root, "src/access/access.css"), "utf8"),
 ].join("\n");
 writeFileSync(join(dist, "styles.css"), styles);
 

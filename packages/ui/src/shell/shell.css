@@ -366,6 +366,14 @@
   color: var(--color-ink);
 }
 
+.ck-rail__settings[data-active] {
+  background: var(--color-surface);
+}
+
+.ck-rail__settings[data-active] .ck-rail__label {
+  color: var(--color-ink);
+}
+
 .ck-rail__connection-text {
   display: flex;
   flex-direction: column;
@@ -598,12 +606,6 @@
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.01em;
-}
-
-.ck-settings__subtitle {
-  margin: var(--space-xxs) 0 0;
-  color: var(--color-muted);
-  font-size: 12.5px;
 }
 
 .ck-settings__layout {

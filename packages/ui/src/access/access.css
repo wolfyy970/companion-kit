@@ -1,0 +1,152 @@
+/* Who may use the server: requests, projects and their keys. */
+.ck-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md) var(--space-xl);
+  padding: var(--space-md) var(--space-lg);
+  background: var(--color-surface);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-lg);
+  color: var(--color-ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.ck-ask__text {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.ck-ask__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ck-ask__about,
+.ck-ask__phrase {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ck-ask__about {
+  color: var(--color-muted);
+}
+
+.ck-ask__phrase strong {
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.ck-ask__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.ck-keys-stack {
+  display: grid;
+  gap: var(--space-lg);
+  font-size: 13px;
+}
+
+.ck-keys {
+  background: var(--color-surface);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+}
+
+.ck-keys > .ck-keys__empty {
+  padding: 0 var(--space-lg) var(--space-md);
+}
+
+.ck-keys__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  min-height: 44px;
+  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-lg);
+}
+
+.ck-keys__title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ck-keys__holds {
+  flex: 1;
+  color: var(--color-muted);
+}
+
+.ck-keys__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ck-keys__row {
+  display: grid;
+  grid-template-columns: 1.3fr 1.5fr 1fr 80px;
+  align-items: center;
+  gap: var(--space-md);
+  min-height: 40px;
+  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-lg);
+  border-top: 1px solid var(--color-hairline);
+}
+
+.ck-keys__row > :last-child {
+  justify-self: end;
+}
+
+.ck-keys__holder {
+  overflow-wrap: anywhere;
+}
+
+.ck-keys__may,
+.ck-keys__used,
+.ck-keys__empty {
+  margin: 0;
+  color: var(--color-muted);
+}
+
+.ck-connect {
+  display: grid;
+  gap: var(--space-sm);
+  font-size: 13px;
+}
+
+.ck-connect p {
+  margin: 0;
+}
+
+.ck-connect__say {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+  background: var(--color-well);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 680px) {
+  .ck-keys__row {
+    grid-template-columns: 1fr auto;
+    gap: var(--space-xxs) var(--space-md);
+    padding-block: var(--space-sm);
+  }
+
+  .ck-keys__may,
+  .ck-keys__used {
+    grid-column: 1;
+  }
+
+  .ck-keys__row > :last-child {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}

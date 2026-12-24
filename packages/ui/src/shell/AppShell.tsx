@@ -274,7 +274,13 @@ export function AppShell({
           <span className="ck-rail__connection-server">{connection.serverLabel}</span>
         </span>
       </button>
-      <button type="button" className="ck-rail__settings" onClick={connection.onOpenSettings}>
+      <button
+        type="button"
+        className="ck-rail__settings"
+        data-active={activeId === "settings" || undefined}
+        aria-current={activeId === "settings" ? "page" : undefined}
+        onClick={connection.onOpenSettings}
+      >
         <Icon icon={Settings01Icon} size={16} />
         <span className="ck-rail__label">Settings</span>
         <kbd className="ck-kbd ck-rail__shortcut">Cmd+,</kbd>
