@@ -9,7 +9,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,11 +28,17 @@ type world struct {
 
 func open(t *testing.T, change func(*Config)) *world {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "app.db"))
+	return openAt(t, filepath.Join(t.TempDir(), "app.db"), 1, change)
+}
+
+// openAt opens a database that may be there already, as an app would.
+func openAt(t *testing.T, name string, connections int, change func(*Config)) *world {
+	t.Helper()
+	db, err := sql.Open("sqlite", name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	db.SetMaxOpenConns(1)
+	db.SetMaxOpenConns(connections)
 	t.Cleanup(func() { _ = db.Close() })
 	w := &world{T: t, now: time.Date(2026, 3, 4, 9, 41, 0, 0, time.UTC)}
 	cfg := Config{App: "Notes", Prefix: "nt", Now: func() time.Time { return w.now }, Asked: func(r Request) { w.asked = append(w.asked, r) }}
@@ -99,6 +108,31 @@ func TestARequestRunsOutBeforeAndAfterItIsAllowed(t *testing.T) {
 	w.is(err, ErrExpired)
 }
 
+// The owner may be away. What a machine collects by itself needs no day.
+func TestTheOwnerHasADay(t *testing.T) {
+	c := newCrowd(t, nil)
+	if _, body := c.post(c.mux, "/v1/connect", good); !strings.Contains(body, `"expires_in":86400`) {
+		t.Errorf("the asker is told %s", body)
+	}
+	secret, r := c.ask(Ask{Access: Owner, Holder: "Mira's Mac"})
+	c.now = c.now.Add(23 * time.Hour)
+	_, err := c.Answer(r.ID, true, "", "Owner")
+	c.must(err)
+	c.now = c.now.Add(23 * time.Hour)
+	_, _, err = c.Collect(secret)
+	c.must(err)
+
+	report := func(after time.Duration) error {
+		secret, err := c.AllowReport(Key{Access: Write, Holder: "Claude"}, "backup", "Backup")
+		c.must(err)
+		c.now = c.now.Add(after)
+		_, _, err = c.Collect(secret)
+		return err
+	}
+	c.must(report(10*time.Minute - time.Second))
+	c.is(report(10*time.Minute), ErrExpired)
+}
+
 func TestARefusedProjectIsNotAdded(t *testing.T) {
 	w := open(t, nil)
 	secret, r := w.ask(shop)
@@ -106,6 +140,10 @@ func TestARefusedProjectIsNotAdded(t *testing.T) {
 	w.must(err)
 	_, _, err = w.Collect(secret)
 	w.is(err, ErrRefused)
+	w.now = w.now.Add(23 * time.Hour)
+	w.ask(shop) // this tidies up
+	_, _, err = w.Collect(secret)
+	w.is(err, ErrRefused) // whoever comes back the next day hears it too
 	if p, err := w.Projects(); err != nil || len(p) != 0 {
 		t.Errorf("projects %v, %v", p, err)
 	}
@@ -197,8 +235,78 @@ func TestNoProjectPassesForAnother(t *testing.T) {
 	}
 }
 
+// Two may ask for the same new project under different names, and the owner may
+// have both on the screen. Once there is a project, the other request would be
+// for that one, and the owner saw another.
+func TestARequestIsOnlyForTheProjectTheOwnerSaw(t *testing.T) {
+	for how, add := range map[string]func(*world, Request) error{
+		"allowed":                             func(w *world, r Request) error { _, err := w.Answer(r.ID, true, "", "Owner"); return err },
+		"allowed on the server's own machine": func(w *world, r Request) error { _, err := w.AllowPhrase(r.Phrase, "here"); return err },
+		"added by the owner":                  func(w *world, _ Request) error { _, err := w.AddProject("shop", "Shop"); return err },
+		"taken in from the app":               func(w *world, _ Request) error { return w.Adopt(Project{"shop", "Shop", w.now}) },
+	} {
+		t.Run(how, func(t *testing.T) {
+			w := open(t, nil)
+			refused, no := w.ask(shop)
+			_, err := w.Answer(no.ID, false, "", "Owner")
+			w.must(err)
+			one, first := w.ask(shop)
+			two, second := w.ask(Ask{Project: "shop", Name: "Bakery", Access: Write, Holder: "x"})
+			_, mail := w.ask(Ask{Project: "mail", Access: Write, Holder: "x"})
+			if !second.NewProject || second.ProjectName != "Bakery" {
+				t.Fatalf("the owner sees %+v", second)
+			}
+			w.must(add(w, first))
+
+			_, err = w.Answer(second.ID, true, "", "Owner")
+			w.is(err, ErrNotFound)
+			_, _, err = w.Collect(two)
+			w.is(err, ErrExpired) // as for one that ran out
+			_, _, err = w.Collect(refused)
+			w.is(err, ErrRefused)
+			if left, err := w.Waiting(); err != nil || len(left) != 1 || left[0].ID != mail.ID {
+				t.Errorf("still waiting: %+v, %v", left, err)
+			}
+			_, _, err = w.Collect(one)
+			if strings.HasPrefix(how, "allowed") {
+				w.must(err)
+			} else {
+				w.is(err, ErrExpired)
+			}
+			// It can ask again, and then the owner sees whose it is.
+			if _, r := w.ask(Ask{Project: "shop", Name: "Bakery", Access: Write, Holder: "x"}); r.NewProject || r.ProjectName != "Shop" {
+				t.Errorf("asked again, and the owner sees %+v", r)
+			}
+		})
+	}
+}
+
+// Projects from before may have one name between them, and only then does the
+// owner need more than the name.
+func TestTheOwnerIsToldWhenANameIsNotEnough(t *testing.T) {
+	w := open(t, nil)
+	for id, name := range map[string]string{"shop": "Shop", "shop-2": "SHOP", "mail": "Mail"} {
+		w.must(w.Adopt(Project{id, name, w.now}))
+	}
+	for id, want := range map[string]bool{"shop": true, "shop-2": true, "mail": false, "new": false} {
+		_, r := w.ask(Ask{Project: id, Access: Read, Holder: "x"})
+		waiting, err := w.Waiting()
+		w.must(err)
+		for _, r := range []Request{r, w.asked[len(w.asked)-1], waiting[len(waiting)-1]} {
+			text, err := json.Marshal(r)
+			w.must(err)
+			if r.Project != id || strings.Contains(string(text), `"same_name":true`) != want {
+				t.Errorf("%s: %s", id, text)
+			}
+		}
+		w.now = w.now.Add(time.Second)
+	}
+}
+
 func TestOneAddressCantTakeEveryPlace(t *testing.T) {
 	c := newCrowd(t, nil)
+	_, err := c.AddProject("shop", "Shop") // allowing the first of several for a new one ends the others
+	c.must(err)
 	for i := range maxAsks {
 		c.may(true, "192.0.2.7", "", fmt.Sprintf("ask %d", i))
 	}
@@ -216,6 +324,12 @@ func TestOneAddressCantTakeEveryPlace(t *testing.T) {
 	_, err = c.Answer(waiting[1].ID, true, "", "Owner")
 	c.must(err)
 	c.may(true, "192.0.2.7", "", "after one was allowed")
+	c.may(false, "192.0.2.7", "", "and one more")
+	// The owner said no for a reason, and an honest agent has to be able to ask
+	// again the same day.
+	c.now = c.now.Add(refusedLife)
+	c.may(true, "192.0.2.7", "", "ten minutes after it was refused")
+	c.may(false, "192.0.2.7", "", "while the others are still waiting")
 }
 
 // Machines at home share a network, and every link-local address does.
@@ -424,7 +538,7 @@ func TestAProjectFromBeforeIsTakenIn(t *testing.T) {
 	for range 2 { // at every start
 		w.must(w.Adopt(Project{ID: "shop", Name: long, AddedAt: before}))
 		w.must(w.Adopt(Project{ID: "twin", Name: long, AddedAt: before}))
-		w.must(w.Adopt(Project{ID: "shop", Name: "Another name", AddedAt: w.now}))
+		w.must(w.Adopt(Project{ID: "shop", Name: "Another name", AddedAt: before}))
 	}
 	projects, err := w.Projects()
 	w.must(err)
@@ -447,6 +561,133 @@ func TestAProjectFromBeforeIsTakenIn(t *testing.T) {
 	if err := w.Adopt(Project{ID: "Not an id", Name: "x"}); !errors.As(err, &input) {
 		t.Errorf("a project nobody could ask for: %v", err)
 	}
+}
+
+// An owner who goes back to an older version of the app, removes a project there
+// and adds another under its id, leaves the kit with the first. Nobody who was
+// let into that one gets into the second.
+func TestAProjectInTheIDOfAnotherHasNoneOfItsKeys(t *testing.T) {
+	var gone []string
+	w := open(t, func(c *Config) { c.Removed = func(id string) error { gone = append(gone, id); return nil } })
+	key := func(access, project string) string {
+		_, raw, err := w.MakeKey(access, project, "Claude", "Owner")
+		w.must(err)
+		return raw
+	}
+	first, mail := Project{"shop", "Shop", w.now}, Project{"mail", "Mail", w.now}
+	for _, p := range []Project{first, mail} {
+		w.must(w.Adopt(p))
+	}
+	stop, keep := []string{key(Write, "shop"), key(Read, "shop")}, []string{key(Write, "mail"), key(Owner, "")}
+	allowed, r := w.ask(shop)
+	_, err := w.Answer(r.ID, true, "", "Owner")
+	w.must(err)
+	waiting, seen := w.ask(shop)
+	_, other := w.ask(Ask{Project: "mail", Access: Read, Holder: "x"})
+	works := func(raws []string, want error) {
+		t.Helper()
+		for _, raw := range raws {
+			_, err := w.Key(raw)
+			w.is(err, want)
+		}
+	}
+
+	w.now = w.now.Add(time.Minute)
+	second := Project{"shop", "Another shop", w.now}
+	// It is one step: when the last of it fails, nothing has changed.
+	_, err = w.db.Exec(`CREATE TRIGGER broken BEFORE UPDATE ON access_projects BEGIN SELECT RAISE(ABORT, 'the disk is full'); END`)
+	w.must(err)
+	if err := w.Adopt(second); err == nil {
+		t.Error("it could not be taken in, and nobody was told")
+	}
+	works(stop, nil)
+	_, err = w.db.Exec(`DROP TRIGGER broken`)
+	w.must(err)
+
+	w.must(w.Adopt(second))
+	works(stop, ErrNoKey)
+	works(keep, nil)
+	for _, secret := range []string{allowed, waiting} {
+		_, _, err := w.Collect(secret)
+		w.is(err, ErrExpired)
+	}
+	_, err = w.Answer(seen.ID, true, "", "Owner")
+	w.is(err, ErrNotFound)
+	if left, err := w.Waiting(); err != nil || len(left) != 1 || left[0].ID != other.ID {
+		t.Errorf("the owner is asked about %+v, %v", left, err)
+	}
+	if projects, err := w.Projects(); err != nil || len(projects) != 2 || projects[0] != second {
+		t.Errorf("taken in as %+v, %v", projects, err)
+	}
+	if len(gone) != 0 {
+		t.Errorf("the app was told to let go of %v, which is the second one's now", gone)
+	}
+
+	again := []string{key(Write, "shop")}
+	w.must(w.Adopt(second)) // at the next start
+	works(again, nil)
+}
+
+// What comes under an id is the same project only if it was added at the very
+// same moment, in whatever zone the app writes that down.
+func TestAProjectIsTheSameByItsExactTime(t *testing.T) {
+	at := time.Date(2026, 3, 4, 9, 41, 7, 987654320, time.UTC)
+	written, err := time.Parse(time.RFC3339Nano, at.In(time.FixedZone("x", 20700)).Format(time.RFC3339Nano))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, x := range map[string]struct {
+		time time.Time
+		same bool
+	}{
+		"as it is":                      {at, true},
+		"in another zone":               {at.In(time.FixedZone("x", -5*3600)), true},
+		"as text, in the app's own":     {written, true},
+		"a nanosecond later":            {at.Add(1), false},
+		"a nanosecond before":           {at.Add(-1), false},
+		"in the same microsecond":       {at.Truncate(time.Microsecond), false},
+		"in the same second":            {at.Truncate(time.Second), false},
+		"in the second it's nearest to": {at.Round(time.Second), false},
+	} {
+		w := open(t, nil)
+		w.must(w.Adopt(Project{"shop", "Shop", at}))
+		_, raw, err := w.MakeKey(Write, "shop", "Claude", "Owner")
+		w.must(err)
+		secret, _ := w.ask(shop)
+		w.must(w.Adopt(Project{"shop", "Shop", x.time}))
+		wantKey, wantRequest := error(nil), ErrPending
+		if !x.same {
+			wantKey, wantRequest = ErrNoKey, ErrExpired
+		}
+		if _, err := w.Key(raw); !errors.Is(err, wantKey) {
+			t.Errorf("%s: the key: %v, want %v", what, err, wantKey)
+		}
+		if _, _, err := w.Collect(secret); !errors.Is(err, wantRequest) {
+			t.Errorf("%s: the request: %v, want %v", what, err, wantRequest)
+		}
+	}
+}
+
+// Without its time nobody can say whether a project is the one that is here.
+func TestAProjectWithoutATimeIsNotTakenIn(t *testing.T) {
+	w := open(t, nil)
+	refused := func() {
+		t.Helper()
+		var input *InputError
+		if err := w.Adopt(Project{ID: "shop", Name: "Shop"}); !errors.As(err, &input) || !strings.Contains(err.Error(), "when it was added") {
+			t.Errorf("without a time: %v", err)
+		}
+	}
+	refused()
+	if projects, err := w.Projects(); err != nil || len(projects) != 0 {
+		t.Errorf("projects %v, %v", projects, err)
+	}
+	w.must(w.Adopt(Project{"shop", "Shop", w.now}))
+	_, raw, err := w.MakeKey(Write, "shop", "Claude", "Owner")
+	w.must(err)
+	refused()
+	_, err = w.Key(raw)
+	w.must(err)
 }
 
 // An app that keeps more about a project hears of it before anybody can use it.
@@ -473,7 +714,7 @@ func TestTheAppIsToldOfANewProject(t *testing.T) {
 	_, r = w.ask(Ask{Project: "mail", Access: Read, Holder: "y"}) // there already
 	_, err = w.Answer(r.ID, true, "", "Owner")
 	w.must(err)
-	w.must(w.Adopt(Project{ID: "old", Name: "Old"}))
+	w.must(w.Adopt(Project{"old", "Old", w.now}))
 	if len(told) != 2 || told[0].ID != "shop" || told[1].ID != "mail" || told[1].Name != "Mail" {
 		t.Errorf("told of %+v", told)
 	}
@@ -549,6 +790,12 @@ func (o *older) Who(raw string) (Key, error) {
 }
 func (o *older) List() ([]Key, error)        { return []Key{{ID: "old", Access: Owner, Older: true}}, nil }
 func (o *older) Owners(Querier) (int, error) { return o.owners, nil }
+func (o *older) Works(_ Querier, k Key) error {
+	if k.ID != "old" || o.owners < 1 {
+		return ErrNoKey
+	}
+	return nil
+}
 func (o *older) Stop(id string) error {
 	if id != "old" {
 		return ErrNotFound
@@ -632,6 +879,476 @@ func TestRemovingAProjectTakesItsRequestsToo(t *testing.T) {
 		t.Errorf("the app was told of %v", gone)
 	}
 	w.is(w.RemoveProject("shop"), ErrNotFound)
+}
+
+// Clocks are put back, by hand or by a server that starts without the time.
+func TestWhatIsEndedStaysEndedWhateverTheClockSays(t *testing.T) {
+	for how, end := range map[string]func(*world) error{
+		"replaced": func(w *world) error { return w.Adopt(Project{"shop", "Another shop", w.now}) },
+		"removed":  func(w *world) error { return w.RemoveProject("shop") },
+		"removed, and there is another": func(w *world) error {
+			return errors.Join(w.RemoveProject("shop"), add(w, "shop", "Another shop"))
+		},
+	} {
+		t.Run(how, func(t *testing.T) {
+			w := open(t, nil)
+			before := w.now
+			w.now = w.now.Add(48 * time.Hour)
+			w.must(add(w, "shop", "Shop"))
+			w.now = w.now.Add(time.Minute)
+			waiting, seen := w.ask(shop)
+			allowed, yes := w.ask(shop)
+			_, err := w.Answer(yes.ID, true, "", "Owner")
+			w.must(err)
+			refused, no := w.ask(shop)
+			_, err = w.Answer(no.ID, false, "", "Owner")
+			w.must(err)
+
+			w.now = w.now.Add(time.Minute)
+			w.must(end(w))
+			for _, now := range []time.Time{w.now, seen.AskedAt, seen.AskedAt.Add(-time.Second), before} {
+				w.now = now
+				for secret, want := range map[string]error{waiting: ErrExpired, allowed: ErrExpired, refused: ErrRefused} {
+					if _, _, err := w.Collect(secret); !errors.Is(err, want) {
+						t.Errorf("at %s: collecting: %v, want %v", now, err, want)
+					}
+				}
+				if left, err := w.Waiting(); err != nil || len(left) != 0 {
+					t.Errorf("at %s: the owner is asked about %+v, %v", now, left, err)
+				}
+				_, err := w.Answer(seen.ID, true, "", "Owner")
+				w.is(err, ErrNotFound)
+				if keys, err := w.Keys(); err != nil || len(keys) != 0 {
+					t.Errorf("at %s: the keys are %+v, %v", now, keys, err)
+				}
+			}
+		})
+	}
+}
+
+func add(w *world, id, name string) error {
+	_, err := w.AddProject(id, name)
+	return err
+}
+
+// The app may take a while to let go of a project's things. Nobody gets
+// anything for it in the meantime, and others go on as always.
+func TestNothingIsGivenForAProjectThatIsBeingRemoved(t *testing.T) {
+	const why = "being removed"
+	var w *world
+	var during func()
+	w = open(t, func(c *Config) { c.Removed = func(string) error { during(); return nil } })
+	mux := http.NewServeMux()
+	w.Handle(mux)
+	owner, ownerKey, err := w.MakeKey(Owner, "", "Mira's Mac", "x")
+	w.must(err)
+	w.must(add(w, "shop", "Shop"))
+	w.must(add(w, "mail", "Mail"))
+	projects, err := w.Projects()
+	w.must(err)
+	here := projects[1]
+	old, _, err := w.MakeKey(Write, "shop", "Claude", "x")
+	w.must(err)
+	waiting, seen := w.ask(shop)
+	allowed, yes := w.ask(shop)
+	_, err = w.Answer(yes.ID, true, "", "Owner")
+	w.must(err)
+
+	held := 0
+	during = func() {
+		if held++; held > 1 {
+			return // "removing it once more" got through
+		}
+		for what, give := range map[string]func() error{
+			"making a key":          func() error { _, _, err := w.MakeKey(Read, "shop", "x", "x"); return err },
+			"asking":                func() error { _, _, err := w.Ask(shop); return err },
+			"adding":                func() error { return add(w, "shop", "Another shop") },
+			"adopting it":           func() error { return w.Adopt(here) },
+			"adopting another":      func() error { return w.Adopt(Project{"shop", "Another shop", w.now.Add(1)}) },
+			"a key that reports":    func() error { _, err := w.AllowReport(old, "backup", "Backup"); return err },
+			"removing it once more": func() error { return w.RemoveProject("shop") },
+		} {
+			if err := give(); err == nil || !strings.Contains(err.Error(), why) {
+				t.Errorf("%s: %v", what, err)
+			}
+		}
+		_, err := w.Answer(seen.ID, true, "", "Owner")
+		w.is(err, ErrNotFound)
+		_, err = w.AllowPhrase(seen.Phrase, "here")
+		w.is(err, ErrNotFound)
+		_, _, err = w.ReplaceKey(old.ID, "Owner")
+		w.is(err, ErrNotFound)
+		for _, secret := range []string{waiting, allowed} {
+			_, _, err := w.Collect(secret)
+			w.is(err, ErrExpired)
+		}
+		for path, body := range map[string]string{"/v1/connect": good, "/v1/keys": `{"access":"read","project":"shop","holder":"x"}`, "/v1/projects": `{"id":"shop","name":"Another shop"}`} {
+			if code, said := w.post(mux, path, body, "Authorization", "Bearer "+ownerKey); code != 409 || !strings.Contains(said, why) {
+				t.Errorf("POST %s: %d %s", path, code, said)
+			}
+		}
+		if keys, err := w.Keys(); err != nil || len(keys) != 1 || keys[0].ID != owner.ID {
+			t.Errorf("the keys are %+v, %v", keys, err)
+		}
+		// An honest agent that keeps asking is not one that guesses.
+		for range triesAllowed {
+			w.post(mux, "/v1/connect", good)
+		}
+		if code, said := w.post(mux, "/v1/connect", `{"project":"mail","access":"read","holder":"x"}`); code != 200 {
+			t.Errorf("asking for another project: %d %s", code, said)
+		}
+		_, _, err = w.MakeKey(Read, "mail", "x", "x")
+		w.must(err)
+	}
+	w.must(w.RemoveProject("shop"))
+	if held != 1 {
+		t.Fatalf("the app was told %d times", held)
+	}
+	projects, err = w.Projects()
+	w.must(err)
+	if len(projects) != 1 || projects[0].ID != "mail" {
+		t.Errorf("projects %+v", projects)
+	}
+	// Then the id is free.
+	if _, r := w.ask(shop); !r.NewProject {
+		t.Errorf("asked again, and the owner sees %+v", r)
+	}
+	w.must(add(w, "shop", "Another shop"))
+	_, _, err = w.MakeKey(Read, "shop", "x", "x")
+	w.must(err)
+}
+
+// A call can be under way when the owner removes the key it came in with.
+func TestAnOwnerKeyThatWasStoppedGivesNothingOut(t *testing.T) {
+	for what, call := range map[string]func(reader Key, r Request) (path, body string){
+		"making a key":       func(Key, Request) (string, string) { return "/v1/keys", `{"access":"owner","holder":"x"}` },
+		"replacing a key":    func(k Key, _ Request) (string, string) { return "/v1/keys/" + k.ID + "/replace", "" },
+		"allowing a request": func(_ Key, r Request) (string, string) { return "/v1/requests/" + r.ID, `{"allow":true}` },
+	} {
+		for _, stopped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, stopped=%t", what, stopped), func(t *testing.T) {
+				var w *world
+				var lookedUp func() // the clock is read right after a key is looked up
+				w = open(t, func(c *Config) {
+					c.Now = func() time.Time {
+						if do := lookedUp; do != nil {
+							lookedUp = nil
+							do()
+						}
+						return w.now
+					}
+				})
+				mux := http.NewServeMux()
+				w.Handle(mux)
+				w.must(add(w, "shop", "Shop"))
+				_, _, err := w.MakeKey(Owner, "", "Mira's Mac", "x")
+				w.must(err)
+				lost, raw, err := w.MakeKey(Owner, "", "Lost phone", "x")
+				w.must(err)
+				reader, _, err := w.MakeKey(Read, "shop", "Claude", "x")
+				w.must(err)
+				_, asked := w.ask(shop)
+				path, body := call(reader, asked)
+				if stopped {
+					lookedUp = func() { w.must(w.RemoveKey(lost.ID)) }
+				}
+				code, said := w.post(mux, path, body, "Authorization", "Bearer "+raw)
+				if !stopped {
+					if code != 200 && code != 201 {
+						t.Errorf("a key that works: %d %s", code, said)
+					}
+					return
+				}
+				if code != 401 {
+					t.Errorf("got %d, want 401", code)
+				}
+				if keys, err := w.Keys(); err != nil || len(keys) != 2 || keys[0].ID != reader.ID && keys[1].ID != reader.ID {
+					t.Errorf("the keys are %+v, %v", keys, err)
+				}
+				if waiting, err := w.Waiting(); err != nil || len(waiting) != 1 {
+					t.Errorf("waiting are %+v, %v", waiting, err)
+				}
+			})
+		}
+	}
+}
+
+// The same goes for a key from before the kit, which only the app can look up.
+func TestAnOlderKeyThatWasStoppedGivesNothingOut(t *testing.T) {
+	for what, call := range map[string]func(w *world, by, reader Key, r Request) error{
+		"make a key": func(w *world, by, _ Key, _ Request) error {
+			_, _, err := w.makeKey(by, Owner, "", "x")
+			return err
+		},
+		"replace a key": func(w *world, by, reader Key, _ Request) error {
+			_, _, err := w.replaceKey(by, reader.ID)
+			return err
+		},
+		"allow a request": func(w *world, by, _ Key, r Request) error {
+			_, err := w.answer(by, withID(r.ID), true, "")
+			return err
+		},
+		"ask for a report key": func(w *world, by, _ Key, _ Request) error {
+			_, err := w.AllowReport(by, "backup", "Backup")
+			return err
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			o := &older{owners: 1}
+			w := open(t, func(c *Config) { c.Older = o })
+			w.must(add(w, "shop", "Shop"))
+			reader, _, err := w.MakeKey(Read, "shop", "Claude", "x")
+			w.must(err)
+			_, asked := w.ask(shop)
+			by, err := w.Who("old")
+			w.must(err)
+
+			o.owners = 0 // stopped by another call, after this one was let in
+			w.is(call(w, by, reader, asked), ErrNoKey)
+			if keys, err := w.Keys(); err != nil || !slices.ContainsFunc(keys, func(k Key) bool { return k.ID == reader.ID }) {
+				t.Errorf("the keys are %+v, %v", keys, err)
+			}
+			if waiting, err := w.Waiting(); err != nil || len(waiting) != 1 {
+				t.Errorf("waiting are %+v, %v", waiting, err)
+			}
+
+			o.owners = 1
+			w.must(call(w, by, reader, asked))
+		})
+	}
+}
+
+// The app may fail to let go, or break off. The project is then as it was, but
+// for its keys, and the owner can try again.
+func TestAProjectThatCouldNotBeRemovedCanBeRemovedAgain(t *testing.T) {
+	full := errors.New("the disk is full")
+	for what, fail := range map[string]func() error{"an error": func() error { return full }, "a panic": func() error { panic(full) }} {
+		t.Run(what, func(t *testing.T) {
+			try := fail
+			w := open(t, func(c *Config) { c.Removed = func(string) error { return try() } })
+			w.must(add(w, "shop", "Shop"))
+			_, before, err := w.MakeKey(Write, "shop", "Claude", "x")
+			w.must(err)
+			allowed, r := w.ask(shop)
+			_, err = w.Answer(r.ID, true, "", "Owner")
+			w.must(err)
+			func() {
+				defer func() { _ = recover() }()
+				w.is(w.RemoveProject("shop"), full)
+			}()
+			if projects, err := w.Projects(); err != nil || len(projects) != 1 {
+				t.Errorf("projects %+v, %v", projects, err)
+			}
+			if keys, err := w.Keys(); err != nil || len(keys) != 0 {
+				t.Errorf("keys %+v, %v", keys, err)
+			}
+			_, _, err = w.Collect(allowed)
+			w.is(err, ErrExpired)
+
+			// The owner may keep it after all, and remove it later.
+			_, r = w.ask(shop)
+			if r.NewProject {
+				t.Error("it is there, and the owner is asked about a new one")
+			}
+			_, after, err := w.MakeKey(Write, "shop", "Claude", "x")
+			w.must(err)
+			try = func() error { return nil }
+			w.must(w.RemoveProject("shop"))
+			for _, raw := range []string{before, after} {
+				_, err := w.Key(raw)
+				w.is(err, ErrNoKey)
+			}
+			w.is(w.RemoveProject("shop"), ErrNotFound)
+		})
+	}
+}
+
+// What is on the disk while the app lets go is what a server that dies there
+// finds when it starts again.
+func TestAServerThatDiesWhileItRemovesAProject(t *testing.T) {
+	left := filepath.Join(t.TempDir(), "left.db")
+	var w *world
+	w = open(t, func(c *Config) {
+		c.Removed = func(string) error { _, err := w.db.Exec(`VACUUM INTO ?`, left); return err }
+	})
+	w.must(add(w, "shop", "Shop"))
+	_, raw, err := w.MakeKey(Write, "shop", "Claude", "x")
+	w.must(err)
+	allowed, r := w.ask(shop)
+	_, err = w.Answer(r.ID, true, "", "Owner")
+	w.must(err)
+	w.must(w.RemoveProject("shop"))
+
+	w = openAt(t, left, 1, nil)
+	if projects, err := w.Projects(); err != nil || len(projects) != 1 || projects[0].ID != "shop" {
+		t.Errorf("projects %+v, %v", projects, err)
+	}
+	if keys, err := w.Keys(); err != nil || len(keys) != 0 {
+		t.Errorf("keys %+v, %v", keys, err)
+	}
+	_, err = w.Key(raw)
+	w.is(err, ErrNoKey)
+	_, _, err = w.Collect(allowed)
+	w.is(err, ErrExpired)
+	w.must(w.RemoveProject("shop"))
+	if projects, err := w.Projects(); err != nil || len(projects) != 0 {
+		t.Errorf("projects %+v, %v", projects, err)
+	}
+}
+
+// How an app may have set up its database: what a transaction locks, and when,
+// differs in each.
+var databases = map[string]struct {
+	options     string
+	connections int
+}{
+	"one connection":                  {"", 1},
+	"one that logs ahead":             {"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)", 8},
+	"one that locks at the start too": {"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate", 8},
+	"one with a rollback journal":     {"?_pragma=busy_timeout(5000)&_pragma=journal_mode(DELETE)", 8},
+}
+
+// A key may be half made when the project's removal begins. Either it is
+// stopped with the others, or it is not made.
+func TestAKeyThatIsHalfMadeDoesNotSlipThrough(t *testing.T) {
+	for what, d := range databases {
+		t.Run(what, func(t *testing.T) {
+			at := time.Date(2026, 3, 4, 9, 41, 0, 0, time.UTC)
+			var pause atomic.Pointer[func()] // the next time somebody asks what time it is
+			letting, finish := make(chan struct{}), make(chan struct{})
+			w := openAt(t, "file:"+filepath.Join(t.TempDir(), "app.db")+d.options, d.connections, func(c *Config) {
+				c.Now = func() time.Time {
+					if wait := pause.Swap(nil); wait != nil {
+						(*wait)()
+					}
+					return at
+				}
+				c.Removed = func(string) error { close(letting); <-finish; return nil }
+			})
+			w.must(add(w, "shop", "Shop"))
+
+			half, goOn := make(chan struct{}), make(chan struct{})
+			wait := func() { close(half); <-goOn }
+			pause.Store(&wait)
+			type result struct {
+				raw string
+				err error
+			}
+			made := make(chan result, 1)
+			go func() {
+				_, raw, err := w.MakeKey(Write, "shop", "Claude", "x")
+				made <- result{raw, err}
+			}()
+			<-half // it has seen that the project is there, and written nothing
+			removed := make(chan error, 1)
+			go func() { removed <- w.RemoveProject("shop") }()
+			select {
+			case <-letting:
+			case <-time.After(300 * time.Millisecond): // it waits for the key, as it should
+			}
+			close(goOn)
+			key := <-made
+			select {
+			case <-letting:
+			case err := <-removed:
+				t.Fatalf("the project was not removed: %v", err)
+			}
+			if key.err == nil {
+				_, err := w.Key(key.raw)
+				w.is(err, ErrNoKey)
+			}
+			if keys, err := w.Keys(); err != nil || len(keys) != 0 {
+				t.Errorf("while the app lets go: keys %+v, %v", keys, err)
+			}
+			close(finish)
+			w.must(<-removed)
+			t.Logf("the key that was half made: %v", key.err)
+		})
+	}
+}
+
+// Many ask for keys all the while a project is removed.
+func TestNoKeyIsMadeBetweenTheCheckAndTheSweep(t *testing.T) {
+	for what, d := range databases {
+		t.Run(what, func(t *testing.T) {
+			var once sync.Once
+			letting, finish := make(chan struct{}), make(chan struct{})
+			w := openAt(t, "file:"+filepath.Join(t.TempDir(), "app.db")+d.options, d.connections, func(c *Config) {
+				c.Removed = func(string) error { once.Do(func() { close(letting) }); <-finish; return nil }
+			})
+			w.must(add(w, "shop", "Shop"))
+			var (
+				wg    sync.WaitGroup
+				stop  atomic.Bool
+				tries atomic.Int64
+				mu    sync.Mutex
+				made  []string
+			)
+			for range 4 {
+				wg.Go(func() {
+					for !stop.Load() {
+						_, raw, err := w.MakeKey(Write, "shop", "Claude", "x")
+						tries.Add(1)
+						if err == nil {
+							mu.Lock()
+							made = append(made, raw)
+							mu.Unlock()
+						}
+					}
+				})
+			}
+			some := func(n int64) {
+				for to := tries.Load() + n; tries.Load() < to; {
+					time.Sleep(time.Millisecond)
+				}
+			}
+			some(20)
+			removed := make(chan error, 1)
+			go func() {
+				for {
+					// Among so many it may wait too long for its turn.
+					err := w.RemoveProject("shop")
+					if err == nil || !strings.Contains(err.Error(), "database is locked") {
+						removed <- err
+						return
+					}
+				}
+			}()
+			select {
+			case <-letting:
+			case err := <-removed:
+				t.Fatalf("the project was not removed: %v", err)
+			}
+			some(20)
+			if keys, err := w.Keys(); err != nil || len(keys) != 0 {
+				t.Errorf("while the app lets go there are %d keys, %v", len(keys), err)
+			}
+			close(finish)
+			w.must(<-removed)
+			stop.Store(true)
+			wg.Wait()
+			if len(made) == 0 {
+				t.Error("no key was made at all, so this proves nothing")
+			}
+			for _, raw := range made {
+				_, err := w.Key(raw)
+				w.is(err, ErrNoKey)
+			}
+		})
+	}
+}
+
+// An earlier version could leave a key behind when it removed a project.
+func TestAKeyThatWasLeftBehindIsNotTheNextProjects(t *testing.T) {
+	w := open(t, nil)
+	w.must(add(w, "shop", "Shop"))
+	_, left, err := w.MakeKey(Write, "shop", "Claude", "Owner")
+	w.must(err)
+	_, err = w.db.Exec(`DELETE FROM access_projects`)
+	w.must(err)
+	w.must(add(w, "shop", "Another shop"))
+	_, err = w.Key(left)
+	w.is(err, ErrNoKey)
 }
 
 func (w *world) post(h http.Handler, path, body string, headers ...string) (int, string) {

@@ -12,14 +12,19 @@ import (
 )
 
 const (
-	requestLife = 10 * time.Minute // to be allowed, and then again to be collected
+	requestLife = 24 * time.Hour   // to be allowed, and then again to be collected. The owner may be away
+	reportLife  = 10 * time.Minute // to be collected by the machine it was made for, which is waiting for it
 	pollEvery   = 3 * time.Second
 	// maxWaiting is how many the owner is shown at a time. One more takes the
 	// place of another: see makeRoom.
 	maxWaiting = 32
 	// maxAsks is how many requests one address may have waiting or refused at
-	// a time. Those the owner allowed don't count.
-	maxAsks = 5
+	// a time. Those the owner allowed don't count. One machine may have agents
+	// in many projects, and they all wait until the owner is back.
+	maxAsks = 10
+	// refusedLife is how long a refused one counts. An honest agent has to be
+	// able to ask again, once its owner has told it what was wrong.
+	refusedLife = 10 * time.Minute
 
 	triesWindow  = 5 * time.Minute
 	triesAllowed = 10
@@ -34,7 +39,7 @@ var (
 	ErrRefused  = errors.New("access_denied")
 	ErrExpired  = errors.New("expired_token")
 
-	ErrTooMany = errors.New("too many requests are waiting. Try again in a few minutes")
+	ErrTooMany = errors.New("too many requests from this address are waiting. Go on with one you have, or have the owner answer them and ask again ten minutes later")
 )
 
 // Request is somebody waiting for the owner to allow them a key. Everything in
@@ -46,6 +51,7 @@ type Request struct {
 	Project     string    `json:"project,omitempty"`
 	ProjectName string    `json:"project_name,omitempty"`
 	NewProject  bool      `json:"new_project,omitempty"` // allowing it adds the project
+	SameName    bool      `json:"same_name,omitempty"`   // another project has the name too, so the owner needs the id
 	Holder      string    `json:"holder"`
 	AskedAt     time.Time `json:"asked_at"`
 	ExpiresAt   time.Time `json:"expires_at"`
@@ -127,12 +133,15 @@ func (s *Store) Ask(a Ask) (secret string, r Request, err error) {
 		if a.From.Asker != "" && asked >= maxAsks {
 			return ErrTooMany
 		}
-		isNew := false
+		isNew, sameName := false, false
 		if a.Access != Owner {
-			p, err := FindProject(tx, a.Project)
+			p, err := s.openProject(tx, a.Project)
 			switch {
 			case err == nil:
 				a.Name = p.Name // what the owner called it, not what the asker says
+				if _, sameName, err = lookalike(tx, p.ID, p.Name); err != nil {
+					return err
+				}
 			case !errors.Is(err, ErrNotFound):
 				return err
 			default:
@@ -147,7 +156,7 @@ func (s *Store) Ask(a Ask) (secret string, r Request, err error) {
 			phrase = newPhrase()
 		}
 		r = Request{ID: "req_" + random(12), Phrase: phrase, Access: a.Access, Project: a.Project, ProjectName: a.Name,
-			NewProject: isNew, Holder: a.Holder, AskedAt: now, ExpiresAt: now.Add(requestLife)}
+			NewProject: isNew, SameName: sameName, Holder: a.Holder, AskedAt: now, ExpiresAt: now.Add(requestLife)}
 		if full = len(waiting) >= maxWaiting; full {
 			if err := makeRoom(tx, a.From, now); err != nil {
 				return err
@@ -182,7 +191,8 @@ func makeRoom(tx *sql.Tx, from Origin, now time.Time) error {
 }
 
 // AllowReport makes a request that is allowed already, for a key that can only
-// report on subject. by is the key that may change the subject. What collects
+// report on subject. by is the key that may change the subject, as Who gave it:
+// by its id it is looked up again, and it has to work still. What collects
 // the key never passes it to anybody else. The key goes with its subject, and
 // not with whoever had it made.
 func (s *Store) AllowReport(by Key, subject, holder string) (secret string, err error) {
@@ -194,8 +204,14 @@ func (s *Store) AllowReport(by Key, subject, holder string) (secret string, err 
 	}
 	now := s.cfg.Now().UTC()
 	secret = random(32)
-	r := Request{ID: "req_" + random(12), Access: Report, Holder: holder, AskedAt: now, ExpiresAt: now.Add(requestLife)}
-	if err := s.tx(func(tx *sql.Tx) error { return insertRequest(tx, secret, r, subject, Origin{}, "allowed", by.Holder) }); err != nil {
+	r := Request{ID: "req_" + random(12), Access: Report, Holder: holder, AskedAt: now, ExpiresAt: now.Add(reportLife)}
+	err = s.tx(func(tx *sql.Tx) error {
+		if err := s.stillWorks(tx, by); err != nil {
+			return err
+		}
+		return insertRequest(tx, secret, r, subject, Origin{}, "allowed", by.Holder)
+	})
+	if err != nil {
 		return "", err
 	}
 	return secret, nil
@@ -221,8 +237,17 @@ func taken(waiting []Request, phrase string) bool {
 // Waiting lists the requests the owner has not answered.
 func (s *Store) Waiting() (out []Request, err error) {
 	err = s.tx(func(tx *sql.Tx) error {
-		out, err = s.waiting(tx, s.cfg.Now())
-		return err
+		if out, err = s.waiting(tx, s.cfg.Now()); err != nil {
+			return err
+		}
+		for i, r := range out {
+			if r.Project != "" && !r.NewProject {
+				if _, out[i].SameName, err = lookalike(tx, r.Project, r.ProjectName); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	})
 	return out, err
 }
@@ -260,19 +285,24 @@ func (s *Store) waiting(tx *sql.Tx, now time.Time) ([]Request, error) {
 // for: a write request may be allowed as read. Empty means as asked. by is the
 // owner answering.
 func (s *Store) Answer(id string, allow bool, access, by string) (Request, error) {
-	return s.answer(func(r Request) bool { return r.ID == id }, allow, access, by)
+	return s.answer(Key{Holder: by}, withID(id), allow, access)
 }
+
+func withID(id string) func(Request) bool { return func(r Request) bool { return r.ID == id } }
 
 // AllowPhrase allows the request with a phrase, for somebody who is on the
 // server's own machine.
 func (s *Store) AllowPhrase(phrase, by string) (Request, error) {
 	phrase = strings.ToLower(strings.TrimSpace(phrase))
-	return s.answer(func(r Request) bool { return r.Phrase == phrase }, true, "", by)
+	return s.answer(Key{Holder: by}, func(r Request) bool { return r.Phrase == phrase }, true, "")
 }
 
-func (s *Store) answer(is func(Request) bool, allow bool, access, by string) (r Request, err error) {
+func (s *Store) answer(by Key, is func(Request) bool, allow bool, access string) (r Request, err error) {
 	now := s.cfg.Now().UTC()
 	err = s.tx(func(tx *sql.Tx) error {
+		if err := s.stillWorks(tx, by); err != nil {
+			return err
+		}
 		waiting, err := s.waiting(tx, now)
 		if err != nil {
 			return err
@@ -286,7 +316,7 @@ func (s *Store) answer(is func(Request) bool, allow bool, access, by string) (r 
 			return fmt.Errorf("that request has been answered or has run out: %w", ErrNotFound)
 		}
 		if !allow {
-			_, err := tx.Exec(`UPDATE access_requests SET state = 'refused' WHERE id = ?`, r.ID)
+			_, err := tx.Exec(`UPDATE access_requests SET state = 'refused', expires_at = MIN(expires_at, ?) WHERE id = ?`, stamp(now.Add(refusedLife)), r.ID)
 			return err
 		}
 		if access != "" && access != r.Access {
@@ -296,13 +326,14 @@ func (s *Store) answer(is func(Request) bool, allow bool, access, by string) (r 
 			r.Access = Read
 		}
 		if r.NewProject {
+			// This ends every request for the id. What follows brings this one back.
 			if _, err := s.addProject(tx, r.Project, r.ProjectName); err != nil {
 				return err
 			}
 		}
 		r.ExpiresAt = now.Add(requestLife)
 		_, err = tx.Exec(`UPDATE access_requests SET state = 'allowed', access = ?, allowed_by = ?, expires_at = ? WHERE id = ?`,
-			r.Access, by, stamp(r.ExpiresAt), r.ID)
+			r.Access, by.Holder, stamp(r.ExpiresAt), r.ID)
 		return err
 	})
 	if err != nil {
@@ -332,7 +363,7 @@ func (s *Store) Collect(secret string) (k Key, raw string, err error) {
 		switch {
 		case state == "refused":
 			return ErrRefused
-		case state == "collected" || expires <= stamp(now):
+		case state == "collected" || expires <= stamp(now): // collected, or over before it was: see endProject
 			return ErrExpired
 		case state == "waiting":
 			return ErrPending

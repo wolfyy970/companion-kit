@@ -88,9 +88,10 @@ export interface NotificationPayload {
  */
 export function accessRequestNotification(
   app: string,
-  r: { id: string; access: string; project?: string; project_name?: string; holder: string },
+  r: { id: string; access: string; project?: string; project_name?: string; same_name?: boolean; holder: string },
 ): NotificationPayload {
-  const name = r.project_name || r.project || r.holder;
+  const called = r.project_name || r.project || r.holder;
+  const name = r.same_name ? `${called} (${r.project})` : called;
   const wants = r.access === "owner" ? "sign in to" : r.access === "write" ? "set up" : "look at";
   return { id: r.id, title: `${r.access === "owner" ? r.holder : name} wants to ${wants} ${app}`, body: `Open ${app} to allow or refuse it.` };
 }

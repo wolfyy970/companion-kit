@@ -3,8 +3,9 @@
 //
 //	access-check [-quick] profile.json
 //
-// It takes as long as a request takes to run out, about ten minutes. -quick
-// leaves that part out.
+// It takes about ten minutes, to see a report key run out that nobody collects.
+// -quick leaves that part out. A request for any other key waits a day for the
+// owner, so that one is always left out.
 package main
 
 import (
@@ -27,7 +28,7 @@ import (
 )
 
 func main() {
-	quick := flag.Bool("quick", false, "don't wait to see a request run out")
+	quick := flag.Bool("quick", false, "don't wait to see a report key run out")
 	flag.Usage = func() { fmt.Fprintln(os.Stderr, "usage: access-check [-quick] profile.json") }
 	flag.Parse()
 	if flag.NArg() != 1 {
@@ -120,7 +121,7 @@ func check(path string, quick bool) (bool, error) {
 		return false, fmt.Errorf("get the first owner key: %w", err)
 	}
 
-	target := accesscheck.Target{Base: base, OwnerKey: owner, DataDir: data, Log: log.String, Wait: time.Sleep}
+	target := accesscheck.Target{Base: base, OwnerKey: owner, DataDir: data, Log: log.String, Wait: time.Sleep, Patience: time.Hour}
 	if quick {
 		target.Wait = nil
 	}

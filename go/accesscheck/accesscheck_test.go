@@ -29,6 +29,7 @@ import (
 // notes is a small app that keeps to the contract, unless it is given a fault.
 type notes struct {
 	access *access.Store
+	db     *sql.DB
 	fault  string
 	log    bytes.Buffer
 	dir    string
@@ -155,10 +156,11 @@ func (n *notes) who(r *http.Request) (access.Key, error) {
 // manyOwners makes the server think an owner is always left.
 type manyOwners struct{}
 
-func (manyOwners) Who(string) (access.Key, error)     { return access.Key{}, access.ErrNoKey }
-func (manyOwners) List() ([]access.Key, error)        { return nil, nil }
-func (manyOwners) Stop(string) error                  { return access.ErrNotFound }
-func (manyOwners) Owners(access.Querier) (int, error) { return 9, nil }
+func (manyOwners) Who(string) (access.Key, error)         { return access.Key{}, access.ErrNoKey }
+func (manyOwners) List() ([]access.Key, error)            { return nil, nil }
+func (manyOwners) Stop(string) error                      { return access.ErrNotFound }
+func (manyOwners) Owners(access.Querier) (int, error)     { return 9, nil }
+func (manyOwners) Works(access.Querier, access.Key) error { return access.ErrNoKey }
 
 func start(t *testing.T, fault string) accesscheck.Target {
 	t.Helper()
@@ -169,7 +171,7 @@ func start(t *testing.T, fault string) accesscheck.Target {
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
-	n := &notes{fault: fault, dir: dir, notes: map[string]note{}, seen: map[string]access.Key{}, given: map[string][]byte{}}
+	n := &notes{db: db, fault: fault, dir: dir, notes: map[string]note{}, seen: map[string]access.Key{}, given: map[string][]byte{}}
 	cfg := access.Config{App: "Notes", Prefix: "nt", ThroughProxy: n.is("keys are given out through a proxy"),
 		Now: func() time.Time { return time.Now().Add(time.Duration(n.later.Load())) },
 		Whose: func(id string) (string, error) {
@@ -234,7 +236,7 @@ func start(t *testing.T, fault string) accesscheck.Target {
 		defer n.mu.Unlock()
 		return n.log.String()
 	}, Wait: func(d time.Duration) {
-		if !n.is("requests never run out") {
+		if !n.is("requests never run out") && !n.is("a report key waits for ever") {
 			n.later.Add(int64(d))
 		}
 	}}
@@ -278,6 +280,9 @@ func (n *notes) wrap(next http.Handler, owner string) http.Handler {
 				}
 			})
 			return
+		case n.is("the owner is shown the wrong end") && requests:
+			shows(w, r, next, func(x map[string]any) { x["expires_at"] = x["asked_at"] })
+			return
 		case n.is("the owner is shown another access than was asked for") && requests:
 			shows(w, r, next, func(x map[string]any) { x["access"] = "read" })
 			return
@@ -292,6 +297,10 @@ func (n *notes) wrap(next http.Handler, owner string) http.Handler {
 			a["name"] = fmt.Sprint(a["project"], " ", a["name"])
 			raw, _ := json.Marshal(a)
 			r.Body = io.NopCloser(bytes.NewReader(raw))
+		case n.is("a request is allowed for another project than the owner saw") && r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/v1/requests/"):
+			next.ServeHTTP(w, r)
+			_, _ = n.db.Exec(`UPDATE access_requests SET state = 'waiting' WHERE state = 'collected' AND allowed_by = ''`) // a fault that fails to happen fails the test
+			return
 		case n.is("a key in the address works") && r.URL.Query().Get("key") != "":
 			r.Header.Set("Authorization", "Bearer "+r.URL.Query().Get("key"))
 		case n.is("anybody answers requests") && r.Method == "POST" && strings.HasPrefix(r.URL.Path, "/v1/requests/"):
@@ -352,36 +361,50 @@ func TestARightServerPasses(t *testing.T) {
 	}
 }
 
+// A real server can't be seen to let a day pass. The rest is still checked.
+func TestWhatTakesTooLongIsSkipped(t *testing.T) {
+	target := start(t, "")
+	target.Patience = time.Hour
+	for _, r := range accesscheck.Run(profile, target) {
+		if want := r.Part == "a request runs out, allowed or not"; r.Skipped != want || len(r.Failed) > 0 {
+			t.Errorf("%q: skipped is %v, failed %v", r.Part, r.Skipped, r.Failed)
+		}
+	}
+}
+
 // Every fault is one a real server could have, and each is caught where it is.
 func TestWrongServersFail(t *testing.T) {
 	for fault, part := range map[string]string{
-		"a read key writes":                                    "a read key sees everything and changes nothing",
-		"a tool that writes says it only reads":                "a read key sees everything and changes nothing",
-		"a project changes another's things":                   "a write key changes what is its own project's, and nothing else",
-		"a write key makes keys":                               "only the owner makes and removes keys and projects",
-		"a report key reports on anything":                     "a report key reports on its one thing, and nothing else",
-		"a stopped key still works":                            "a replaced or removed key stops at the next call",
-		"a key in the address works":                           "no key, or a wrong one, is refused",
-		"a key is given out twice":                             "a key is collected once, by whoever asked, after the owner allows it",
-		"anybody answers requests":                             "only an owner can allow another owner",
-		"the last owner can be removed":                        "the last owner key can't be removed",
-		"other web pages get in":                               "another web page is refused",
-		"callers need an Accept header":                        "a caller that sends no Accept header and no handshake is answered",
-		"keys are printed":                                     "no key is shown, logged or stored",
-		"keys are stored":                                      "no key is shown, logged or stored",
-		"a tool nobody mentioned removes another's things":     "a write key changes what is its own project's, and nothing else",
-		"a removed thing's key still reports":                  "a report key reports on its one thing, and nothing else",
-		"the owner is shown the wrong access":                  "the owner is shown every key, whose it is and what it may do",
-		"the owner is shown the wrong project":                 "the owner is shown every key, whose it is and what it may do",
-		"the owner is shown the wrong holder":                  "the owner is shown every key, whose it is and what it may do",
-		"the owner is shown only a phrase":                     "the owner is shown who asks, and for what",
-		"the owner is shown another access than was asked for": "the owner is shown who asks, and for what",
-		"a lookalike name is accepted":                         "one project can't pass for another",
-		"a web page can ask":                                   "a web page can't ask for a key",
-		"keys are given out through a proxy":                   "keys are not given out through a proxy unless the server is told to",
-		"one address takes every place":                        "one address can't take every waiting place",
-		"requests never run out":                               "a request runs out, allowed or not",
-		"guessing is free":                                     "guessing is slowed down",
+		"a read key writes":                                           "a read key sees everything and changes nothing",
+		"a tool that writes says it only reads":                       "a read key sees everything and changes nothing",
+		"a project changes another's things":                          "a write key changes what is its own project's, and nothing else",
+		"a write key makes keys":                                      "only the owner makes and removes keys and projects",
+		"a report key reports on anything":                            "a report key reports on its one thing, and nothing else",
+		"a stopped key still works":                                   "a replaced or removed key stops at the next call",
+		"a key in the address works":                                  "no key, or a wrong one, is refused",
+		"a key is given out twice":                                    "a key is collected once, by whoever asked, after the owner allows it",
+		"anybody answers requests":                                    "only an owner can allow another owner",
+		"the last owner can be removed":                               "the last owner key can't be removed",
+		"other web pages get in":                                      "another web page is refused",
+		"callers need an Accept header":                               "a caller that sends no Accept header and no handshake is answered",
+		"keys are printed":                                            "no key is shown, logged or stored",
+		"keys are stored":                                             "no key is shown, logged or stored",
+		"a tool nobody mentioned removes another's things":            "a write key changes what is its own project's, and nothing else",
+		"a removed thing's key still reports":                         "a report key reports on its one thing, and nothing else",
+		"the owner is shown the wrong access":                         "the owner is shown every key, whose it is and what it may do",
+		"the owner is shown the wrong project":                        "the owner is shown every key, whose it is and what it may do",
+		"the owner is shown the wrong holder":                         "the owner is shown every key, whose it is and what it may do",
+		"the owner is shown only a phrase":                            "the owner is shown who asks, and for what",
+		"the owner is shown another access than was asked for":        "the owner is shown who asks, and for what",
+		"a lookalike name is accepted":                                "one project can't pass for another",
+		"a request is allowed for another project than the owner saw": "one project can't pass for another",
+		"a web page can ask":                                          "a web page can't ask for a key",
+		"keys are given out through a proxy":                          "keys are not given out through a proxy unless the server is told to",
+		"one address takes every place":                               "one address can't take every waiting place",
+		"requests never run out":                                      "a request runs out, allowed or not",
+		"a report key waits for ever":                                 "a report key that nobody collects in ten minutes is not given out",
+		"the owner is shown the wrong end":                            "the owner is shown who asks, and for what",
+		"guessing is free":                                            "guessing is slowed down",
 	} {
 		t.Run(fault, func(t *testing.T) {
 			t.Parallel() // most of it is waiting between tries to collect a key

@@ -25,6 +25,29 @@ describe("who may use the server", () => {
     expect(owner).not.toContain("Read access");
   });
 
+  it("shows the id of a project only when another has the same name", () => {
+    const same = requests({ project: "shop-2", same_name: true });
+    expect(same).toContain("Shop (shop-2) wants to set up Notes");
+    expect(same).toContain("change what belongs to Shop (shop-2).");
+    expect(requests({ project: "shop-2" })).not.toContain("shop-2");
+
+    const projects = [{ id: "shop", name: "Shop" }, { id: "shop-2", name: "Shop" }, { id: "post", name: "Mail" }];
+    const html = renderToStaticMarkup(
+      <ProjectKeys
+        projects={projects}
+        keys={[{ id: "1", access: "write", project: "shop-2", holder: "Claude" }]}
+        holds={() => ""}
+        removing={() => ""}
+        onRemoveKey={noop}
+        onRemoveProject={noop}
+      />,
+    );
+    expect(html).toContain('aria-label="Shop (shop)"');
+    expect(words(html)).toContain("Shop (shop-2) Remove project Claude Write access to Shop (shop-2)");
+    expect(words(html)).toContain("Mail Remove project");
+    expect(html).not.toContain("post");
+  });
+
   it("shows nothing when nobody is waiting", () => {
     expect(renderToStaticMarkup(<AccessRequests app="Notes" requests={[]} onAnswer={noop} />)).toBe("");
   });

@@ -20,6 +20,8 @@ export interface AccessRequest {
   project?: string;
   project_name?: string;
   new_project?: boolean;
+  /** Another project has this name too, so the id is shown with it. */
+  same_name?: boolean;
   holder: string;
 }
 
@@ -52,7 +54,8 @@ export interface AccessRequestsProps {
 }
 
 function requestWords(app: string, r: AccessRequest): { title: string; about: string } {
-  const name = r.project_name || r.project || r.holder;
+  const called = r.project_name || r.project || r.holder;
+  const name = r.same_name ? `${called} (${r.project})` : called;
   switch (r.access) {
     case "owner":
       return { title: `${r.holder} wants to sign in to ${app}`, about: "It can do everything you can. Allow it only if this is your own device." };
@@ -145,6 +148,7 @@ export function ProjectKeys(props: ProjectKeysProps) {
   const [removing, setRemoving] = useState<Removing | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const called = (p: AccessProject) => (projects.some((o) => o.id !== p.id && o.name === p.name) ? `${p.name} (${p.id})` : p.name);
   const keysOf = (project: string) => keys.filter((k) => k.project === project);
   const rest = keys.filter((k) => !projects.some((p) => p.id === k.project));
   const row = (k: AccessKey, project = "") => (
@@ -188,16 +192,17 @@ export function ProjectKeys(props: ProjectKeysProps) {
       {projects.length === 0 ? <p className="ck-keys__empty">No projects yet. An agent adds its own when you connect it.</p> : null}
       {projects.map((p) => {
         const own = keysOf(p.id);
+        const name = called(p);
         return (
-          <section key={p.id} className="ck-keys" aria-label={p.name}>
+          <section key={p.id} className="ck-keys" aria-label={name}>
             <div className="ck-keys__head">
-              <h3 className="ck-keys__title">{p.name}</h3>
+              <h3 className="ck-keys__title">{name}</h3>
               <span className="ck-keys__holds">{holds(p.id)}</span>
               <Button size="sm" variant="quiet" disabled={disabled} onClick={() => setRemoving({ kind: "project", project: p, keys: own.filter((k) => k.access !== "report").length })}>
                 Remove project
               </Button>
             </div>
-            {own.length === 0 ? <p className="ck-keys__empty">No keys. Its agent can ask again.</p> : <ul className="ck-keys__list">{own.map((k) => row(k, p.name))}</ul>}
+            {own.length === 0 ? <p className="ck-keys__empty">No keys. Its agent can ask again.</p> : <ul className="ck-keys__list">{own.map((k) => row(k, name))}</ul>}
           </section>
         );
       })}
@@ -211,7 +216,7 @@ export function ProjectKeys(props: ProjectKeysProps) {
         actionId="remove-access"
         tone="danger"
         pending={busy}
-        title={removing?.kind === "project" ? `Remove ${removing.project.name}?` : `Remove ${removing?.key.holder ?? "this key"}?`}
+        title={removing?.kind === "project" ? `Remove ${called(removing.project)}?` : `Remove ${removing?.key.holder ?? "this key"}?`}
         description={
           removing?.kind === "project"
             ? `${removing.keys === 0 ? "" : removing.keys === 1 ? "Its key stops working now. " : `Its ${removing.keys} keys stop working now. `}${props.removing(removing.project.id)}`

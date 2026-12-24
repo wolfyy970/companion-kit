@@ -78,6 +78,9 @@ type Target struct {
 	// Wait lets time pass, to see a request run out. Without it that is
 	// skipped, and the result says so.
 	Wait func(time.Duration)
+	// Patience is the longest that Wait may take. What takes longer is skipped
+	// too. There is no limit when it is zero.
+	Patience time.Duration
 }
 
 // Result is how one part of the contract went.
@@ -85,7 +88,7 @@ type Result struct {
 	Part    string
 	Failed  []string // what was wrong. Empty when it passed
 	Absent  bool     // the profile says the server does not have it yet
-	Skipped bool     // there was no way to wait
+	Skipped bool     // there was no way to wait that long
 }
 
 type checker struct {
@@ -129,6 +132,7 @@ func Run(p Profile, t Target) []Result {
 		{"a caller that sends no Accept header and no handshake is answered", "", c.plainCaller},
 		{"one address can't take every waiting place", "connect", c.flood},
 		{runsOut, "connect", c.expired},
+		{reportRunsOut, "report", c.reportExpired},
 		{"guessing is slowed down", "connect", c.guesses},         // it shuts this address out for a while
 		{"no key is shown, logged or stored", "", c.nothingLeaks}, // last, to cover the rest
 	}
@@ -137,12 +141,12 @@ func Run(p Profile, t Target) []Result {
 	}
 	var out []Result
 	for _, part := range parts {
-		if part.name == runsOut && t.Wait == nil && c.has("connect") {
-			out = append(out, Result{Part: part.name, Skipped: true})
-			continue
-		}
 		if part.needs != "" && slices.Contains(p.Without, part.needs) {
 			out = append(out, Result{Part: part.name, Absent: true})
+			continue
+		}
+		if c.tooLong(part.name) {
+			out = append(out, Result{Part: part.name, Skipped: true})
 			continue
 		}
 		c.fails = nil
@@ -166,7 +170,19 @@ func Run(p Profile, t Target) []Result {
 // giveUp ends one part, when what follows would make no sense.
 type giveUp string
 
-const runsOut = "a request runs out, allowed or not"
+const (
+	runsOut       = "a request runs out, allowed or not"
+	reportRunsOut = "a report key that nobody collects in ten minutes is not given out"
+
+	requestLife = 24 * time.Hour
+	reportLife  = 10 * time.Minute
+)
+
+// tooLong reports whether a part is one that waits, and there is no way to.
+func (c *checker) tooLong(part string) bool {
+	wait := map[string]time.Duration{runsOut: requestLife, reportRunsOut: reportLife}[part]
+	return wait > 0 && (c.Wait == nil || c.Patience > 0 && wait > c.Patience)
+}
 
 func (c *checker) stop(format string, args ...any) { panic(giveUp(fmt.Sprintf(format, args...))) }
 
@@ -611,6 +627,14 @@ func (c *checker) ownerCalls() {
 
 // reportKeyFor has a thing's own key made and collects it.
 func (c *checker) reportKeyFor(p project, mine thing) string {
+	key, a := c.collect(c.reportRequestFor(p, mine))
+	if key == "" {
+		c.stop("the report key could not be collected: %s", a)
+	}
+	return key
+}
+
+func (c *checker) reportRequestFor(p project, mine thing) string {
 	ok, a := c.use(p.write, c.Make, mine)
 	if !ok {
 		c.stop("%s again: expected success, got %s", c.Make.Tool, a)
@@ -625,11 +649,14 @@ func (c *checker) reportKeyFor(p project, mine thing) string {
 	if json.Unmarshal(a.body, &msg) != nil || msg.Result.Structured.Request == "" {
 		c.stop("%s gives no report_key_request", c.Make.Tool)
 	}
-	key, a := c.collect(msg.Result.Structured.Request)
-	if key == "" {
-		c.stop("the report key could not be collected: %s", a)
-	}
-	return key
+	return msg.Result.Structured.Request
+}
+
+func (c *checker) reportExpired() {
+	p := c.newProject()
+	request := c.reportRequestFor(p, c.make(p))
+	c.Wait(reportLife + time.Second)
+	c.refusal("collecting a report key after ten minutes", request, "expired_token")
 }
 
 func (c *checker) reportKey() {
@@ -860,6 +887,18 @@ func (c *checker) isTime(what string, e entry, field string) {
 	}
 }
 
+// waitsADay goes by what the server says, since few can wait to see it.
+func (c *checker) waitsADay(what string, shown entry, r asked) {
+	if r.ExpiresIn != int(requestLife.Seconds()) {
+		c.fail("%s: expires_in is %d, expected a day", what, r.ExpiresIn)
+	}
+	from, _ := time.Parse(time.RFC3339, shown.text("asked_at")) // isTime says when it is none
+	until, _ := time.Parse(time.RFC3339, shown.text("expires_at"))
+	if off := until.Sub(from) - requestLife; off.Abs() > time.Second {
+		c.fail("%s: the owner is shown that it waits %s, expected a day", what, until.Sub(from))
+	}
+}
+
 func (c *checker) shownRequests() {
 	there := c.newProject()
 	fresh := c.next("fresh")
@@ -880,6 +919,7 @@ func (c *checker) shownRequests() {
 		c.shown(what, got, want)
 		c.isTime(what, got, "asked_at")
 		c.isTime(what, got, "expires_at")
+		c.waitsADay(what, got, r)
 		if a := c.reply(c.OwnerKey, id, map[string]any{"allow": true}); a.status/100 != 2 {
 			c.stop("allowing it: expected success, got %s", a)
 		}
@@ -947,6 +987,23 @@ func (c *checker) lookalikes() {
 	// A name in another alphabet is as good as any.
 	r := c.ask(map[string]any{"project": c.next("other"), "name": "\u041c\u0430\u0433\u0430\u0437\u0438\u043d", "access": "read", "holder": "\u7530\u4e2d\u306eMac"})
 	c.reply(c.OwnerKey, c.waiting(r.Phrase), map[string]any{"allow": false})
+
+	// Two ask for one id, as different projects. The owner allows the first, and
+	// still has the other on the screen.
+	id = c.next("contested")
+	first := c.ask(map[string]any{"project": id, "name": "Orchard", "access": "write", "holder": "x"})
+	second := c.ask(map[string]any{"project": id, "name": "Tannery", "access": "write", "holder": "y"})
+	late := c.waiting(second.Phrase)
+	if a := c.reply(c.OwnerKey, c.waiting(first.Phrase), map[string]any{"allow": true}); a.status/100 != 2 {
+		c.stop("allowing the first of two requests for a new project: expected success, got %s", a)
+	}
+	if a := c.reply(c.OwnerKey, late, map[string]any{"allow": true}); a.status/100 == 2 {
+		c.fail("the owner allowed a new project called Tannery, and that gave access to one called Orchard")
+	}
+	c.refusal("collecting a request for a new project after another got its id", second.Request, "expired_token")
+	if key, a := c.collect(first.Request); key == "" {
+		c.fail("collecting the request that added the project: expected a key, got %s", a)
+	}
 }
 
 var connects = []string{"/v1/connect", "/v1/connect/key"}
