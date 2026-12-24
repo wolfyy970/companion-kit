@@ -40,7 +40,7 @@ type Code = "kit-class" | "kit-token" | "own-settings" | "kit-version";
 
 /** True when the line, or the comment that ends just above it, allows this and says why. */
 function allowed(lines: readonly string[], line: number, code: Code): boolean {
-  const says = new RegExp(`companion-lint-allow ${code}:\\s*[^\\s*/]{2,}`);
+  const says = new RegExp(`companion-lint-allow ${code}:[ \\t]*[^\\s*/].*[^\\s*/]`);
   if (says.test(lines[line - 1] ?? "")) return true;
   for (let i = line - 2; i >= 0 && /^\s*(?:\/\/|\/\*|\*)|\*\/\s*$/.test(lines[i]!); i -= 1) if (says.test(lines[i]!)) return true;
   return false;
@@ -128,7 +128,7 @@ export function lintKitVersions(root: string, version = ownVersion()): LintViola
   if (!existsSync(root)) return [];
   return manifests(root).flatMap((path) => {
     const content = readFileSync(join(root, path), "utf8");
-    if (/companion-lint-allow kit-version:\s*[^\s"]{2,}/.test(content)) return [];
+    if (/companion-lint-allow kit-version:[ \t]*[^\s"][^"\n]*[^\s"]/.test(content)) return [];
     const map = new LineMap(content);
     return [...content.matchAll(/"(@companion\/(?:ui|desktop|lint))"\s*:\s*"([^"]+)"/g)].flatMap((m) => {
       const asked = RELEASE.exec(m[2]!)?.[1];

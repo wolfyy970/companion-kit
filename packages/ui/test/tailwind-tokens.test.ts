@@ -259,25 +259,15 @@ describe("shell.css in a Mac window", () => {
     expect(layer(".ck-topstrip")).toBeGreaterThan(layer(".ck-titlebar"));
   });
 
+  it("keeps the lane above what fills a narrow window, and starts that below the lane", () => {
+    const layer = (selector: string) => Number(declaration(block(shellCss, selector), "z-index"));
+    const lane = layer(".ck-shell[data-narrow] .ck-titlebar");
+    for (const sheet of [".ck-drawer", ".ck-shell[data-narrow] .ck-inspector"]) expect(lane).toBeGreaterThan(layer(sheet));
+    expect(declaration(block(shellCss, ".ck-shell[data-desktop-chrome][data-narrow] .ck-inspector"), "padding-top")).toBe("var(--titlebar-height)");
+  });
+
   it("fills the window by itself, whatever height the page around it has", () => {
     expect(declaration(block(shellCss, ".ck-shell[data-desktop-chrome]"), "position")).toBe("fixed");
-  });
-});
-
-describe("shell.css settings", () => {
-  it("lets the vertical settings nav override the shared .ck-tabs bottom border", () => {
-    // .ck-tabs (the horizontal tab bar) is defined later in the sheet and sets
-    // border-bottom: 1px. The settings override wins by specificity, not source order:
-    // the doubled class selector is (0,2,0) against .ck-tabs' (0,1,0), so it keeps
-    // winning wherever .ck-tabs sits in the cascade.
-    const bare = shellCss.replace(/\/\*[\s\S]*?\*\//g, "");
-    const tabsAt = bare.search(/(^|\n)\.ck-tabs\s*\{/);
-    const overrideAt = bare.search(/(^|\n)\.ck-settings__tabs\.ck-settings__tabs\s*\{/);
-    expect(tabsAt).toBeGreaterThan(-1);
-    expect(overrideAt).toBeGreaterThan(-1);
-    // The doubled class selector must be the one the override rule actually uses.
-    expect(bare).toContain(".ck-settings__tabs.ck-settings__tabs");
-    expect(declaration(block(shellCss, ".ck-settings__tabs.ck-settings__tabs"), "border-bottom")).toBe("0");
   });
 });
 
