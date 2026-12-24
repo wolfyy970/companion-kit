@@ -110,7 +110,7 @@ describe("choosing a server", () => {
   it("shows the address that was used until now and why it isn't opened, to be corrected", async () => {
     const s = await show({ search: "done", found: [attic], problem: "plain-http", unused: "http://notes.example.com:4400" });
     expect(s.field("Enter an address").value).toBe("http://notes.example.com:4400");
-    expect(s.holder.querySelector("form")!.textContent).toContain("Notes used this address until now. Outside your network it has to start with https://.");
+    expect(s.holder.querySelector("form")!.textContent).toContain("Notes used this address until now. It has to start with https:// outside your network.");
     await s.type("Enter an address", "https://notes.example.com");
     await s.submit("Enter an address");
     expect(s.actions).toEqual([{ do: "address", address: "https://notes.example.com" }]);
