@@ -49,6 +49,14 @@ type Profile struct {
 	// Others is what one project tries on another's thing. Make and Remove
 	// when empty.
 	Others []Call `json:"others"`
+	// Untried says why a tool that changes something is not in Others, by its
+	// name. Every such tool has to be in one or the other. It is tried on
+	// another project's thing all the same, with that thing's id for every
+	// piece of text it takes.
+	Untried map[string]string `json:"untried"`
+	// ThroughProxy says that this server is started to give keys out through a
+	// proxy. Without it, it must not.
+	ThroughProxy bool `json:"through_proxy"`
 	// Report sends a reading about a thing with the key that Make's answer
 	// gives out as report_key_request.
 	Report *struct {
@@ -67,13 +75,17 @@ type Target struct {
 	OwnerKey string
 	DataDir  string        // searched for keys that should not be there
 	Log      func() string // what the server has printed so far
+	// Wait lets time pass, to see a request run out. Without it that is
+	// skipped, and the result says so.
+	Wait func(time.Duration)
 }
 
 // Result is how one part of the contract went.
 type Result struct {
-	Part   string
-	Failed []string // what was wrong. Empty when it passed
-	Absent bool     // the profile says the server does not have it yet
+	Part    string
+	Failed  []string // what was wrong. Empty when it passed
+	Absent  bool     // the profile says the server does not have it yet
+	Skipped bool     // there was no way to wait
 }
 
 type checker struct {
@@ -87,6 +99,7 @@ type checker struct {
 	seen    []string // every answer that has no business showing a key
 	fails   []string
 	id      int
+	early   []asked // asked first, to see them run out at the end
 }
 
 // Run checks everything, on a server with nothing in it that matters. It adds
@@ -105,14 +118,29 @@ func Run(p Profile, t Target) []Result {
 		{"a replaced or removed key stops at the next call", "", c.stoppedKeys},
 		{"no key, or a wrong one, is refused", "", c.wrongKeys},
 		{"a key is collected once, by whoever asked, after the owner allows it", "connect", c.requests},
+		{"the owner is shown who asks, and for what", "connect", c.shownRequests},
+		{"the owner is shown every key, whose it is and what it may do", "keys", c.shownKeys},
+		{"one project can't pass for another", "connect", c.lookalikes},
 		{"only an owner can allow another owner", "connect", c.ownerRequest},
+		{"a web page can't ask for a key", "connect", c.webPage},
+		{"keys are not given out through a proxy unless the server is told to", "connect", c.proxy},
 		{"the last owner key can't be removed", "keys", c.lastOwner},
 		{"another web page is refused", "", c.otherOrigin},
 		{"a caller that sends no Accept header and no handshake is answered", "", c.plainCaller},
+		{"one address can't take every waiting place", "connect", c.flood},
+		{runsOut, "connect", c.expired},
+		{"guessing is slowed down", "connect", c.guesses},         // it shuts this address out for a while
 		{"no key is shown, logged or stored", "", c.nothingLeaks}, // last, to cover the rest
+	}
+	if c.has("connect") && t.Wait != nil {
+		c.askEarly()
 	}
 	var out []Result
 	for _, part := range parts {
+		if part.name == runsOut && t.Wait == nil && c.has("connect") {
+			out = append(out, Result{Part: part.name, Skipped: true})
+			continue
+		}
 		if part.needs != "" && slices.Contains(p.Without, part.needs) {
 			out = append(out, Result{Part: part.name, Absent: true})
 			continue
@@ -137,6 +165,8 @@ func Run(p Profile, t Target) []Result {
 
 // giveUp ends one part, when what follows would make no sense.
 type giveUp string
+
+const runsOut = "a request runs out, allowed or not"
 
 func (c *checker) stop(format string, args ...any) { panic(giveUp(fmt.Sprintf(format, args...))) }
 
@@ -184,7 +214,11 @@ func (c *checker) send(method, path, auth string, body any, headers ...string) a
 		req.Header.Set("Content-Type", "application/json")
 	}
 	for i := 0; i+1 < len(headers); i += 2 {
-		req.Header.Set(headers[i], headers[i+1])
+		if headers[i] == "Host" {
+			req.Host = headers[i+1]
+		} else {
+			req.Header.Set(headers[i], headers[i+1])
+		}
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -253,6 +287,7 @@ func (c *checker) handshake(key string) (answer, []string) {
 type tool struct {
 	name     string
 	readOnly bool
+	input    map[string]any
 }
 
 func (c *checker) tools(key string) []tool {
@@ -272,7 +307,8 @@ func (c *checker) tools(key string) []tool {
 		name, _ := m["name"].(string)
 		notes, _ := m["annotations"].(map[string]any)
 		readOnly, _ := notes["readOnlyHint"].(bool)
-		out = append(out, tool{name, readOnly})
+		input, _ := m["inputSchema"].(map[string]any)
+		out = append(out, tool{name, readOnly, input})
 	}
 	return out
 }
@@ -481,6 +517,20 @@ func (c *checker) writeKey() {
 		}
 	}
 
+	for _, t := range c.tools(a.write) {
+		tried := slices.ContainsFunc(append(others, c.Make, c.Remove), func(x Call) bool { return x.Tool == t.name })
+		if t.readOnly || tried {
+			continue
+		}
+		if c.Untried[t.name] == "" {
+			c.fail("%s changes something, and the profile does not say how one project would try it on another's thing. Add it to others, or say why not in untried", t.name)
+		}
+		_, got := c.use(a.write, Call{Tool: t.name, Args: guess(t.input, theirs.id)}, theirs)
+		if !c.shows(b.read, theirs) {
+			c.fail("%s changed another project's thing: %s", t.name, got)
+		}
+	}
+
 	if ok, got := c.use(a.write, c.Remove, renamed); !ok {
 		c.fail("a write key could not remove its own project's thing: %s", got)
 	}
@@ -490,6 +540,32 @@ func (c *checker) writeKey() {
 	if !c.shows(b.read, theirs) {
 		c.fail("removing one project's thing took another's with it")
 	}
+}
+
+// guess fills in a tool's arguments with somebody's id wherever it takes text.
+func guess(schema map[string]any, id string) map[string]any {
+	args := map[string]any{}
+	properties, _ := schema["properties"].(map[string]any)
+	for name, p := range properties {
+		p, _ := p.(map[string]any)
+		if allowed, _ := p["enum"].([]any); len(allowed) > 0 {
+			args[name] = allowed[0]
+			continue
+		}
+		switch p["type"] {
+		case "integer", "number":
+			args[name] = 1
+		case "boolean":
+			args[name] = true
+		case "array":
+			args[name] = []any{id}
+		case "object":
+			args[name] = map[string]any{"id": id}
+		default:
+			args[name] = id
+		}
+	}
+	return args
 }
 
 func (c *checker) ownerCalls() {
@@ -533,9 +609,8 @@ func (c *checker) ownerCalls() {
 	}
 }
 
-func (c *checker) reportKey() {
-	p := c.newProject()
-	mine, other := c.make(p), c.make(p)
+// reportKeyFor has a thing's own key made and collects it.
+func (c *checker) reportKeyFor(p project, mine thing) string {
 	ok, a := c.use(p.write, c.Make, mine)
 	if !ok {
 		c.stop("%s again: expected success, got %s", c.Make.Tool, a)
@@ -554,6 +629,13 @@ func (c *checker) reportKey() {
 	if key == "" {
 		c.stop("the report key could not be collected: %s", a)
 	}
+	return key
+}
+
+func (c *checker) reportKey() {
+	p := c.newProject()
+	mine, other := c.make(p), c.make(p)
+	key := c.reportKeyFor(p, mine)
 	report := func(th thing) answer { return c.call("POST", c.Report.Path, key, fill(c.Report.Body, th)) }
 	if got := report(mine); got.status/100 != 2 {
 		c.fail("a report key could not report on its own thing: %s", got)
@@ -571,6 +653,21 @@ func (c *checker) reportKey() {
 	}
 	if ok, got := c.use(key, c.Make, thing{c.next("sneak"), "SNEAKED-IN", p.id}); ok {
 		c.fail("a report key ran %s: %s", c.Make.Tool, got)
+	}
+
+	// It goes with its thing, whether the thing goes alone or with its project.
+	if ok, got := c.use(p.write, c.Remove, mine); !ok {
+		c.stop("%s: expected success, got %s", c.Remove.Tool, got)
+	}
+	if got := report(mine); got.status != 401 {
+		c.fail("the report key of a thing that was removed: expected 401, got %s", got)
+	}
+	key = c.reportKeyFor(p, other)
+	if got := c.call("DELETE", "/v1/projects/"+p.id, c.OwnerKey, nil); got.status/100 != 2 {
+		c.stop("the owner removing a project: expected success, got %s", got)
+	}
+	if got := report(other); got.status != 401 {
+		c.fail("the report key of a removed project's thing: expected 401, got %s", got)
 	}
 }
 
@@ -712,20 +809,230 @@ func (c *checker) refusal(what, request, want string) {
 	}
 }
 
-// waiting finds a request in the owner's list by its phrase.
-func (c *checker) waiting(phrase string) string {
-	a := c.call("GET", "/v1/requests", c.OwnerKey, nil)
-	var list []struct{ ID, Phrase string }
+type entry map[string]any
+
+func (e entry) text(field string) string { s, _ := e[field].(string); return s }
+
+func (c *checker) list(path string) []entry {
+	a := c.call("GET", path, c.OwnerKey, nil)
+	var list []entry
 	if !a.into(&list) {
-		c.stop("GET /v1/requests: expected a list, got %s", a)
+		c.stop("GET %s: expected a list, got %s", path, a)
 	}
-	for _, r := range list {
-		if r.Phrase == phrase {
-			return r.ID
+	return list
+}
+
+func find(list []entry, field, value string) entry {
+	for _, e := range list {
+		if e.text(field) == value {
+			return e
 		}
 	}
-	c.stop("the owner is not shown the request with the phrase the asker was given")
-	return ""
+	return nil
+}
+
+// waiting finds a request in the owner's list by its phrase.
+func (c *checker) waiting(phrase string) string {
+	r := find(c.list("/v1/requests"), "phrase", phrase)
+	if r.text("id") == "" {
+		c.stop("the owner is not shown the request with the phrase the asker was given")
+	}
+	return r.text("id")
+}
+
+// shown compares what the owner is shown with what is true. A field that is
+// empty may be left out.
+func (c *checker) shown(what string, got entry, want map[string]any) {
+	for field, w := range want {
+		g := got[field]
+		if g == nil && (w == "" || w == false) {
+			continue
+		}
+		if g != w {
+			c.fail("%s: %s is %v, and the owner is shown %v", what, field, w, g)
+		}
+	}
+}
+
+func (c *checker) isTime(what string, e entry, field string) {
+	if _, err := time.Parse(time.RFC3339, e.text(field)); err != nil {
+		c.fail("%s: %s has to be a time such as 2026-03-04T09:30:00Z, got %v", what, field, e[field])
+	}
+}
+
+func (c *checker) shownRequests() {
+	there := c.newProject()
+	fresh := c.next("fresh")
+	for _, want := range []map[string]any{
+		{"access": "write", "project": fresh, "project_name": "Fresh one", "new_project": true, "holder": "Agent on a laptop"},
+		{"access": "read", "project": there.id, "project_name": strings.ToUpper(there.id), "new_project": false, "holder": "Agent on a server"},
+		{"access": "owner", "project": "", "project_name": "", "new_project": false, "holder": "A second Mac"},
+	} {
+		body := map[string]any{"access": want["access"], "holder": want["holder"]}
+		if want["project"] != "" {
+			// The name of a project that is there is the owner's, whatever the asker says.
+			body["project"], body["name"] = want["project"], "Fresh one"
+		}
+		r := c.ask(body)
+		id := c.waiting(r.Phrase)
+		got := find(c.list("/v1/requests"), "id", id)
+		what := fmt.Sprintf("a request for %s access in GET /v1/requests", want["access"])
+		c.shown(what, got, want)
+		c.isTime(what, got, "asked_at")
+		c.isTime(what, got, "expires_at")
+		if a := c.reply(c.OwnerKey, id, map[string]any{"allow": true}); a.status/100 != 2 {
+			c.stop("allowing it: expected success, got %s", a)
+		}
+		key, a := c.collect(r.Request)
+		if key == "" {
+			c.stop("collecting it: expected a key, got %s", a)
+		}
+		if c.has("keys") {
+			if find(c.list("/v1/requests"), "id", id) != nil {
+				c.fail("a request that was allowed is still shown as waiting")
+			}
+			c.shown("the key it gave in GET /v1/keys", find(c.list("/v1/keys"), "holder", want["holder"].(string)),
+				map[string]any{"access": want["access"], "project": want["project"], "holder": want["holder"], "older": false})
+		}
+	}
+}
+
+func (c *checker) shownKeys() {
+	p := c.newProject()
+	th := c.make(p)
+	c.call("GET", "/v1/me", p.read, nil)
+	for _, want := range []struct{ id, access, holder string }{{p.readID, "read", "Reader"}, {p.writeID, "write", "Writer"}} {
+		got := find(c.list("/v1/keys"), "id", want.id)
+		what := "a " + want.access + " key in GET /v1/keys"
+		if got == nil {
+			c.fail("%s: the owner is not shown it", what)
+			continue
+		}
+		c.shown(what, got, map[string]any{"access": want.access, "project": p.id, "holder": want.holder, "older": false})
+		c.isTime(what, got, "made_at")
+		c.isTime(what, got, "last_used_at")
+	}
+	if !c.has("report") {
+		return
+	}
+	key := c.reportKeyFor(p, th)
+	me := c.call("GET", "/v1/me", key, nil)
+	var mine struct{ ID string }
+	if !me.into(&mine) || mine.ID == "" {
+		c.stop("GET /v1/me with a report key: expected its id, got %s", me)
+	}
+	got := find(c.list("/v1/keys"), "id", mine.ID)
+	if got == nil {
+		c.stop("the owner is not shown a report key that works")
+	}
+	c.shown("a report key in GET /v1/keys", got, map[string]any{"access": "report", "project": p.id, "subject": th.id, "older": false})
+}
+
+// lookalikes asks under names that a person would take for one that is there.
+func (c *checker) lookalikes() {
+	const there = "Coop shop"
+	id := c.next("lookalike")
+	if a := c.call("POST", "/v1/projects", c.OwnerKey, map[string]any{"id": id, "name": there}); a.status/100 != 2 {
+		c.stop("the owner adding a project: expected success, got %s", a)
+	}
+	for what, name := range map[string]string{
+		"in capitals":                  "COOP SHOP",
+		"with a character nobody sees": "Coop shop\u034f",
+		"with a Cyrillic letter":       "Coop sh\u043ep",
+	} {
+		if a := c.send("POST", "/v1/connect", "", map[string]any{"project": c.next("other"), "name": name, "access": "read", "holder": "x"}); a.status != 400 {
+			c.fail("asking under the name of a project that is there, %s: expected 400, got status %d", what, a.status)
+		}
+	}
+	// A name in another alphabet is as good as any.
+	r := c.ask(map[string]any{"project": c.next("other"), "name": "\u041c\u0430\u0433\u0430\u0437\u0438\u043d", "access": "read", "holder": "\u7530\u4e2d\u306eMac"})
+	c.reply(c.OwnerKey, c.waiting(r.Phrase), map[string]any{"allow": false})
+}
+
+var connects = []string{"/v1/connect", "/v1/connect/key"}
+
+func (c *checker) refusesToAsk(what string, headers ...string) {
+	for _, path := range connects {
+		body := map[string]any{"project": c.next("sneak"), "access": "read", "holder": "x", "request": strings.Repeat("0", 64)}
+		if a := c.send("POST", path, "", body, headers...); a.status != 403 {
+			c.fail("POST %s %s: expected 403, got status %d", path, what, a.status)
+		}
+	}
+}
+
+func (c *checker) webPage() {
+	// A site can point its own name at this server. The browser then takes the
+	// site's page for the server's own.
+	const name = "elsewhere.example"
+	c.refusesToAsk("from a page under a name pointed at the server", "Host", name, "Origin", "http://"+name, "Sec-Fetch-Site", "same-origin")
+	c.refusesToAsk("from a page, in an older browser", "Host", name, "Origin", "http://"+name)
+	c.refusesToAsk("from a page of the server's own", "Origin", c.Base, "Sec-Fetch-Site", "same-origin")
+}
+
+func (c *checker) proxy() {
+	if c.ThroughProxy {
+		return
+	}
+	for _, h := range [][2]string{{"X-Forwarded-For", "203.0.113.9"}, {"Forwarded", "for=203.0.113.9"}, {"X-Real-Ip", "203.0.113.9"}, {"Cf-Connecting-Ip", "203.0.113.9"}} {
+		c.refusesToAsk("through a proxy that sends "+h[0], h[0], h[1])
+	}
+}
+
+func (c *checker) flood() {
+	const tooMany = 11 // the contract lets one address have ten
+	for i := range tooMany {
+		a := c.send("POST", "/v1/connect", "", map[string]any{"project": c.next("flood"), "access": "read", "holder": "x"})
+		if a.status == 429 {
+			if i == 0 {
+				c.fail("one address could not ask at all")
+			}
+			return
+		}
+		var r asked
+		if !a.into(&r) {
+			c.stop("asking: expected success or 429, got %s", a)
+		}
+		c.secrets = append(c.secrets, r.Request)
+	}
+	c.fail("one address has more than ten requests waiting")
+}
+
+// askEarly asks twice before anything else, so that both have run out by the
+// end: one the owner answers, and one they don't.
+func (c *checker) askEarly() {
+	defer func() { _ = recover() }() // the parts that ask say what is wrong
+	waiting := c.ask(map[string]any{"project": c.next("early"), "access": "read", "holder": "Too late"})
+	allowed := c.ask(map[string]any{"project": c.next("early"), "access": "read", "holder": "Never came back"})
+	c.reply(c.OwnerKey, c.waiting(allowed.Phrase), map[string]any{"allow": true})
+	c.early = []asked{waiting, allowed}
+}
+
+func (c *checker) expired() {
+	if len(c.early) != 2 {
+		c.stop("nothing could be asked for")
+	}
+	waiting, allowed := c.early[0], c.early[1]
+	id := c.waiting(waiting.Phrase)
+	c.Wait(time.Duration(max(waiting.ExpiresIn, allowed.ExpiresIn)+1) * time.Second)
+	c.refusal("collecting a request nobody answered in time", waiting.Request, "expired_token")
+	c.refusal("collecting an allowed request too late", allowed.Request, "expired_token")
+	if find(c.list("/v1/requests"), "id", id) != nil {
+		c.fail("the owner is still shown a request that ran out")
+	}
+	if got := c.reply(c.OwnerKey, id, map[string]any{"allow": true}); got.status/100 == 2 {
+		c.fail("the owner could allow a request that ran out")
+	}
+}
+
+func (c *checker) guesses() {
+	const tooMany = 21 // the contract gives an address twenty
+	for i := range tooMany {
+		a := c.send("POST", "/v1/connect/key", "", map[string]any{"request": fmt.Sprintf("%064d", i+1)})
+		if a.status == 429 {
+			return
+		}
+	}
+	c.fail("one address guessed %d requests in a row, and was not slowed down", tooMany)
 }
 
 func (c *checker) reply(key, id string, body map[string]any) answer {

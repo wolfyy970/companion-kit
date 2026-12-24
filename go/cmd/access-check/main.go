@@ -1,13 +1,17 @@
 // Command access-check starts a server from its profile and says whether it
 // keeps to the access contract.
 //
-//	access-check profile.json
+//	access-check [-quick] profile.json
+//
+// It takes as long as a request takes to run out, about ten minutes. -quick
+// leaves that part out.
 package main
 
 import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"net/http"
@@ -23,11 +27,14 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: access-check profile.json")
+	quick := flag.Bool("quick", false, "don't wait to see a request run out")
+	flag.Usage = func() { fmt.Fprintln(os.Stderr, "usage: access-check [-quick] profile.json") }
+	flag.Parse()
+	if flag.NArg() != 1 {
+		flag.Usage()
 		os.Exit(2)
 	}
-	passed, err := check(os.Args[1])
+	passed, err := check(flag.Arg(0), *quick)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "access-check:", err)
 		os.Exit(2)
@@ -54,7 +61,7 @@ func (o *output) String() string {
 	return o.buf.String()
 }
 
-func check(path string) (bool, error) {
+func check(path string, quick bool) (bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return false, err
@@ -113,9 +120,15 @@ func check(path string) (bool, error) {
 		return false, fmt.Errorf("get the first owner key: %w", err)
 	}
 
+	target := accesscheck.Target{Base: base, OwnerKey: owner, DataDir: data, Log: log.String, Wait: time.Sleep}
+	if quick {
+		target.Wait = nil
+	}
 	passed := true
-	for _, r := range accesscheck.Run(p, accesscheck.Target{Base: base, OwnerKey: owner, DataDir: data, Log: log.String}) {
+	for _, r := range accesscheck.Run(p, target) {
 		switch {
+		case r.Skipped:
+			fmt.Printf("SKIPPED %s\n", r.Part)
 		case r.Absent:
 			fmt.Printf("absent  %s\n", r.Part)
 		case len(r.Failed) == 0:

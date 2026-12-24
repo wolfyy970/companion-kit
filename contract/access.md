@@ -13,17 +13,30 @@ Who may use an app's server, and how an agent gets in. Every app that keeps to t
 
 After the prefix come 48 random hex digits. A server keeps only a key's SHA-256, never shows a key again, and never prints one. A key is sent as `Authorization: Bearer <key>` and nowhere else. It stops at the next call after it is replaced or removed.
 
-Every key but an owner's belongs to a project. A project's id is a lower-case letter or digit, then up to 63 lower-case letters, digits, dots, hyphens or underscores. Things belong to a project or to the owner. A refusal to change another's thing says whose it is.
+## Whose it is
 
-Keys an app gave out before this keep working with the powers they had. They are listed as `older`, with what they `can` do in words.
+Things belong to a project or to the owner. A refusal to change another's thing says whose it is. A read or write key belongs to its project and stops when the project is removed. A report key has no project of its own: it goes with the thing it reports on, wherever that is moved, and stops when the thing is removed.
+
+What a project added for itself goes with it. What the owner gave it is the owner's again.
+
+A project's id is a lower-case letter or digit, then up to 63 lower-case letters, digits, dots, hyphens or underscores. Its name is 1 to 80 characters in any alphabet, on one line, with nothing in it that can't be seen or that reorders the words around it. The owner goes by the name, so a name that a person could take for another project's is refused: compare what is left after Unicode's list of lookalikes (UTS #39), without regard to capitals.
+
+Keys an app gave out before this keep exactly the powers they had. They are listed as `older`, with what they `can` do in words. One that is none of the four has an empty `access` and opens none of the calls here but `GET /v1/me`.
 
 ## Asking for a key
 
-No key is needed for these two calls. A server gives keys out only to callers who reach it directly, unless its owner says otherwise, and slows down an address that keeps guessing.
+No key is needed for these two calls, so they are guarded in other ways:
+
+- They are for programs. A request with an `Origin` or `Sec-Fetch-Site` header comes from a web page and is 403, even from a page that seems to be the server's own: any site can point its name at the server. Programs may use whatever name or address leads to the server.
+- Unless the owner has said otherwise, a request that came through a proxy is 403. It has one of the headers `Forwarded`, `X-Forwarded-For`, `X-Real-Ip` or `CF-Connecting-IP`.
+- One address may have a few requests waiting, at least five and at most ten, and then gets 429. So nobody fills the owner's list, or tells them of something every second.
+- An address that guesses gets 429, after twenty wrong requests at most.
 
 `POST /v1/connect` with `{"project", "name", "access", "holder"}`. `access` is `read`, `write` or `owner`; an owner has no project. `holder` says who is asking and where. The answer is `{"request", "phrase", "expires_in", "interval"}`. `request` is a secret that collects the key. The asker tells the owner the `phrase`, and the owner compares it with the one their app shows.
 
 `POST /v1/connect/key` with `{"request"}`, every `interval` seconds. The answer is `{"key", "access", "project"}`, once, or the key alone for `Accept: text/plain`. Until then it is 400 with one of the words from RFC 8628: `authorization_pending`, `slow_down`, `access_denied`, `expired_token`.
+
+A request runs out after `expires_in` seconds. Allowing it gives as long again to collect the key. After that it is `expired_token`, the owner is not shown it, and it can't be allowed.
 
 Allowing a request for a new project adds the project. An owner may allow `write` as `read`, never the other way. Only an owner can allow another owner. The first owner is allowed on the server's own machine.
 
@@ -47,6 +60,32 @@ Errors are `{"error": text}`: 401 for no key or one that doesn't work, 403 for a
 | `POST /v1/keys/{id}/replace` | owner | A new key for the same holder. The old one stops |
 | `DELETE /v1/keys/{id}` | owner | Stops it. The last owner key can't be removed |
 
+What the owner sees comes from these two lists, so every field counts. Leave out one that is empty or false. Times are RFC 3339.
+
+| `GET /v1/requests` | |
+|---|---|
+| `id` | What to answer it by |
+| `phrase` | The one the asker was given |
+| `access` | What was asked for: `read`, `write` or `owner` |
+| `project` | The project's id. Empty for an owner |
+| `project_name` | Its name: the owner's for a project that is there, whatever the asker says |
+| `new_project` | `true` when allowing it adds the project |
+| `holder` | Who says they are asking |
+| `asked_at`, `expires_at` | |
+
+| `GET /v1/keys` | |
+|---|---|
+| `id` | What to replace or remove it by. Never any part of the key |
+| `access` | `read`, `write`, `owner` or `report`. Empty for an older key that is none of them |
+| `project` | Whose it is now. For a report key, whose the thing is now. Empty for the owner |
+| `holder` | Who has it |
+| `subject` | The id of the one thing a report key reports on |
+| `made_at`, `made_by` | |
+| `last_used_at` | Left out until it has been used |
+| `older`, `can` | For a key from before: `true`, and what it can do in words |
+
+Every key that works is in the list.
+
 A request from another web page is refused with 403.
 
 ## Tools
@@ -59,7 +98,9 @@ A request from another web page is refused with 403.
 
     go run github.com/wolfyy970/companion-kit/go/cmd/access-check@latest profile.json
 
-The profile says how to start the server and which tools read, make and remove one of its things: see `Profile` in `go/accesscheck`. Whatever the server doesn't have yet has to be named in `without`; anything else that is missing fails.
+The profile says how to start the server and which tools read, make and remove one of its things: see `Profile` in `go/accesscheck`. Whatever the server doesn't have yet has to be named in `without`; anything else that is missing fails. Every tool that changes something has to be in the profile, or it fails too. The whole check takes about ten minutes, to see a request run out. `-quick` leaves that out, and says so.
+
+It can't see everything. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there.
 
 ## Not here yet
 
