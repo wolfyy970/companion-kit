@@ -203,6 +203,7 @@ func TestOneAddressCantTakeEveryPlace(t *testing.T) {
 	ask := func(from string) int {
 		r := httptest.NewRequest("POST", "/v1/connect", strings.NewReader(`{"project":"shop","access":"read","holder":"x"}`))
 		r.RemoteAddr = from
+		w.now = w.now.Add(time.Second) // so that they are listed in order
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, r)
 		return rec.Code
