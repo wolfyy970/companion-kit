@@ -79,8 +79,9 @@ export interface Found {
   /** What it calls itself there, or "". Only a label. */
   name: string;
   /**
-   * The numbers, with the port, that the network gives this address. Only good for leaving out a bare number whose
-   * server is there under a name (`isUnderAName`): two addresses with the same number may be two servers.
+   * The numbers, with the port, that the network gives this address; "here" for any of this computer's own. Only good
+   * for leaving out a bare number whose server is there under a name (`isUnderAName`): two addresses with the same
+   * number may be two servers.
    */
   leadsTo: string[];
 }

@@ -225,9 +225,9 @@ for (let seed = 1; seed <= attacks; seed++) {
       last = wanted = from === null || bad ? null : new URL(from).origin;
       connection = make();
       connection.watch(look);
-      const starting = connection.start();
+      void connection.start();
       if (!bad) return;
-      await starting;
+      await settle();
       const { at: place, unused, problem, open } = connection.view();
       count.unused++;
       must(place === "choosing" && unused !== undefined && !!problem && !open, `${from} is not said to be unused`);
