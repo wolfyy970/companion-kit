@@ -99,6 +99,31 @@ func TestARequestRunsOutBeforeAndAfterItIsAllowed(t *testing.T) {
 	w.is(err, ErrExpired)
 }
 
+// The owner may be away. What a machine collects by itself needs no day.
+func TestTheOwnerHasADay(t *testing.T) {
+	c := newCrowd(t, nil)
+	if _, body := c.post(c.mux, "/v1/connect", good); !strings.Contains(body, `"expires_in":86400`) {
+		t.Errorf("the asker is told %s", body)
+	}
+	secret, r := c.ask(Ask{Access: Owner, Holder: "Mira's Mac"})
+	c.now = c.now.Add(23 * time.Hour)
+	_, err := c.Answer(r.ID, true, "", "Owner")
+	c.must(err)
+	c.now = c.now.Add(23 * time.Hour)
+	_, _, err = c.Collect(secret)
+	c.must(err)
+
+	report := func(after time.Duration) error {
+		secret, err := c.AllowReport(Key{Access: Write, Holder: "Claude"}, "backup", "Backup")
+		c.must(err)
+		c.now = c.now.Add(after)
+		_, _, err = c.Collect(secret)
+		return err
+	}
+	c.must(report(10*time.Minute - time.Second))
+	c.is(report(10*time.Minute), ErrExpired)
+}
+
 func TestARefusedProjectIsNotAdded(t *testing.T) {
 	w := open(t, nil)
 	secret, r := w.ask(shop)
@@ -106,6 +131,10 @@ func TestARefusedProjectIsNotAdded(t *testing.T) {
 	w.must(err)
 	_, _, err = w.Collect(secret)
 	w.is(err, ErrRefused)
+	w.now = w.now.Add(23 * time.Hour)
+	w.ask(shop) // this tidies up
+	_, _, err = w.Collect(secret)
+	w.is(err, ErrRefused) // whoever comes back the next day hears it too
 	if p, err := w.Projects(); err != nil || len(p) != 0 {
 		t.Errorf("projects %v, %v", p, err)
 	}
@@ -286,6 +315,12 @@ func TestOneAddressCantTakeEveryPlace(t *testing.T) {
 	_, err = c.Answer(waiting[1].ID, true, "", "Owner")
 	c.must(err)
 	c.may(true, "192.0.2.7", "", "after one was allowed")
+	c.may(false, "192.0.2.7", "", "and one more")
+	// The owner said no for a reason, and an honest agent has to be able to ask
+	// again the same day.
+	c.now = c.now.Add(refusedLife)
+	c.may(true, "192.0.2.7", "", "ten minutes after it was refused")
+	c.may(false, "192.0.2.7", "", "while the others are still waiting")
 }
 
 // Machines at home share a network, and every link-local address does.

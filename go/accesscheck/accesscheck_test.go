@@ -235,7 +235,7 @@ func start(t *testing.T, fault string) accesscheck.Target {
 		defer n.mu.Unlock()
 		return n.log.String()
 	}, Wait: func(d time.Duration) {
-		if !n.is("requests never run out") {
+		if !n.is("requests never run out") && !n.is("a report key waits for ever") {
 			n.later.Add(int64(d))
 		}
 	}}
@@ -278,6 +278,9 @@ func (n *notes) wrap(next http.Handler, owner string) http.Handler {
 					}
 				}
 			})
+			return
+		case n.is("the owner is shown the wrong end") && requests:
+			shows(w, r, next, func(x map[string]any) { x["expires_at"] = x["asked_at"] })
 			return
 		case n.is("the owner is shown another access than was asked for") && requests:
 			shows(w, r, next, func(x map[string]any) { x["access"] = "read" })
@@ -357,6 +360,17 @@ func TestARightServerPasses(t *testing.T) {
 	}
 }
 
+// A real server can't be seen to let a day pass. The rest is still checked.
+func TestWhatTakesTooLongIsSkipped(t *testing.T) {
+	target := start(t, "")
+	target.Patience = time.Hour
+	for _, r := range accesscheck.Run(profile, target) {
+		if want := r.Part == "a request runs out, allowed or not"; r.Skipped != want || len(r.Failed) > 0 {
+			t.Errorf("%q: skipped is %v, failed %v", r.Part, r.Skipped, r.Failed)
+		}
+	}
+}
+
 // Every fault is one a real server could have, and each is caught where it is.
 func TestWrongServersFail(t *testing.T) {
 	for fault, part := range map[string]string{
@@ -387,6 +401,8 @@ func TestWrongServersFail(t *testing.T) {
 		"keys are given out through a proxy":                          "keys are not given out through a proxy unless the server is told to",
 		"one address takes every place":                               "one address can't take every waiting place",
 		"requests never run out":                                      "a request runs out, allowed or not",
+		"a report key waits for ever":                                 "a report key that nobody collects in ten minutes is not given out",
+		"the owner is shown the wrong end":                            "the owner is shown who asks, and for what",
 		"guessing is free":                                            "guessing is slowed down",
 	} {
 		t.Run(fault, func(t *testing.T) {

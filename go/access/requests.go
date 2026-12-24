@@ -12,14 +12,19 @@ import (
 )
 
 const (
-	requestLife = 10 * time.Minute // to be allowed, and then again to be collected
+	requestLife = 24 * time.Hour   // to be allowed, and then again to be collected. The owner may be away
+	reportLife  = 10 * time.Minute // to be collected by the machine it was made for, which is waiting for it
 	pollEvery   = 3 * time.Second
 	// maxWaiting is how many the owner is shown at a time. One more takes the
 	// place of another: see makeRoom.
 	maxWaiting = 32
 	// maxAsks is how many requests one address may have waiting or refused at
-	// a time. Those the owner allowed don't count.
-	maxAsks = 5
+	// a time. Those the owner allowed don't count. One machine may have agents
+	// in many projects, and they all wait until the owner is back.
+	maxAsks = 10
+	// refusedLife is how long a refused one counts. An honest agent has to be
+	// able to ask again, once its owner has told it what was wrong.
+	refusedLife = 10 * time.Minute
 
 	triesWindow  = 5 * time.Minute
 	triesAllowed = 10
@@ -34,7 +39,7 @@ var (
 	ErrRefused  = errors.New("access_denied")
 	ErrExpired  = errors.New("expired_token")
 
-	ErrTooMany = errors.New("too many requests are waiting. Try again in a few minutes")
+	ErrTooMany = errors.New("too many requests from this address are waiting. Go on with one you have, or have the owner answer them and ask again ten minutes later")
 )
 
 // Request is somebody waiting for the owner to allow them a key. Everything in
@@ -198,7 +203,7 @@ func (s *Store) AllowReport(by Key, subject, holder string) (secret string, err 
 	}
 	now := s.cfg.Now().UTC()
 	secret = random(32)
-	r := Request{ID: "req_" + random(12), Access: Report, Holder: holder, AskedAt: now, ExpiresAt: now.Add(requestLife)}
+	r := Request{ID: "req_" + random(12), Access: Report, Holder: holder, AskedAt: now, ExpiresAt: now.Add(reportLife)}
 	if err := s.tx(func(tx *sql.Tx) error { return insertRequest(tx, secret, r, subject, Origin{}, "allowed", by.Holder) }); err != nil {
 		return "", err
 	}
@@ -299,7 +304,7 @@ func (s *Store) answer(is func(Request) bool, allow bool, access, by string) (r 
 			return fmt.Errorf("that request has been answered or has run out: %w", ErrNotFound)
 		}
 		if !allow {
-			_, err := tx.Exec(`UPDATE access_requests SET state = 'refused' WHERE id = ?`, r.ID)
+			_, err := tx.Exec(`UPDATE access_requests SET state = 'refused', expires_at = MIN(expires_at, ?) WHERE id = ?`, stamp(now.Add(refusedLife)), r.ID)
 			return err
 		}
 		if access != "" && access != r.Access {
