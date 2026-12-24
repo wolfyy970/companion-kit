@@ -61,7 +61,8 @@ export async function curlFetch(url: string, init: RequestInit = {}): Promise<Re
     config.push(`data-binary = ${quoted(`@${path.join(folder, "body")}`)}`);
   }
 
-  const child = spawn(CURL, ["-sS", "-N", "-i", "-K", "-"], { stdio: ["pipe", "pipe", "pipe"] });
+  // "-q" only counts as the very first: nothing in the person's ~/.curlrc, such as "location", may lead the key elsewhere.
+  const child = spawn(CURL, ["-q", "-sS", "-N", "-i", "-K", "-"], { stdio: ["pipe", "pipe", "pipe"] });
   const stop = () => void child.kill();
   init.signal?.addEventListener("abort", stop);
   let complaint = "";

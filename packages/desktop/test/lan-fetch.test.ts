@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { curlFetch } from "../src/discovery/lan-fetch.js";
 
 /** The way around macOS's local network rules, against a made-up server. It needs curl, not macOS. */
@@ -60,6 +62,25 @@ it("brings back bytes, headers and statuses, and follows nothing", async () => {
   expect((await curlFetch(`${at}/empty`)).status).toBe(204);
   expect((await curlFetch(`${at}/x`, { method: "HEAD" })).status).toBe(200);
   expect(seen.at(-1)!.method).toBe("HEAD");
+});
+
+it("takes nothing from the person's own curl settings, so a key never follows a redirect", async () => {
+  const home = mkdtempSync(join(tmpdir(), "home-"));
+  writeFileSync(join(home, ".curlrc"), "location\nlocation-trusted\n");
+  const reached: Array<string | null> = [];
+  const elsewhere = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => (reached.push(req.headers.get("authorization")), new Response("here")) });
+  const first = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${elsewhere.port}/` } }) });
+  const before = { HOME: process.env.HOME, CURL_HOME: process.env.CURL_HOME };
+  Object.assign(process.env, { HOME: home, CURL_HOME: home });
+  try {
+    const res = await curlFetch(`http://127.0.0.1:${first.port}/`, { headers: { authorization: "Bearer key-a" } });
+    expect([res.status, reached]).toEqual([302, []]);
+  } finally {
+    for (const [name, value] of Object.entries(before)) value === undefined ? delete process.env[name] : (process.env[name] = value);
+    rmSync(home, { recursive: true });
+    void first.stop(true);
+    void elsewhere.stop(true);
+  }
 });
 
 it("hands on an endless answer as it comes, and hangs up when it is left", async () => {
