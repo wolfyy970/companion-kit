@@ -1,18 +1,15 @@
 import { expect, test } from "bun:test";
 import {
-  buildWellKnownManifest,
   createLanDiscovery,
-  dedupeServers,
-  evaluateLanHttp,
-  formatDiscoveryBanner,
   formatLocation,
   isLanHttpOrigin,
   isLoopbackHost,
+  isNear,
   isRfc1918Host,
-  lanHttpIndicator,
   normalizeServerInput,
   switchOffer,
   type DiscoveredServer,
+  type DiscoveryConfig,
 } from "../src/discovery/index.js";
 
 const SERVICE = "mykb";
@@ -46,47 +43,6 @@ test("normalizeServerInput accepts deep-links, bare hostnames, and full origins"
   expect(normalizeServerInput("javascript:alert(1)", PORT, "myapp")).toBeNull();
 });
 
-test("probe resolves hostname + IPv4, prefers hostname URL, and preserves IP reminder", async () => {
-  const manifest = buildWellKnownManifest({
-    service: SERVICE,
-    name: "MyKB (Example)",
-    host: "example.local",
-    machine: "Example",
-    port: PORT,
-    stats: { docs: 420 },
-  });
-
-  const fakeFetch = async (url: string) => {
-    if (
-      url === `http://192.168.1.42:${PORT}/.well-known/${SERVICE}.json` ||
-      url === `http://example.local:${PORT}/.well-known/${SERVICE}.json`
-    ) {
-      return new Response(JSON.stringify(manifest), { status: 200 });
-    }
-    return new Response("not found", { status: 404 });
-  };
-
-  const client = createLanDiscovery({
-    service: SERVICE,
-    defaultPort: PORT,
-    fetchImpl: fakeFetch,
-    resolveIpImpl: async () => "192.168.1.42",
-  });
-
-  const found = await client.probe("http://192.168.1.42:9100", "hint");
-  expect(found).not.toBeNull();
-  expect(found!.url).toBe("http://example.local:9100");
-  expect(found!.host).toBe("example.local");
-  expect(found!.ip).toBe("192.168.1.42");
-  expect(found!.mcpUrl).toBe("http://example.local:9100/mcp");
-  expect(found!.llmsUrl).toBe("http://example.local:9100/llms.txt");
-  expect(found!.displayLocation).toBe("example.local (192.168.1.42:9100)");
-  expect(found!.usesLanHttp).toBe(true);
-  expect(formatDiscoveryBanner(found!)).toBe(
-    "Found MyKB (Example) [Example] at example.local (192.168.1.42:9100) via saved config - MCP: http://example.local:9100/mcp",
-  );
-});
-
 test("probe falls back to /healthz when well-known is missing", async () => {
   const client = createLanDiscovery({
     service: SERVICE,
@@ -115,27 +71,6 @@ test("probe ignores manifests with the wrong service slug", async () => {
   expect(await client.probe("http://192.168.1.9:9100", "mdns")).toBeNull();
 });
 
-test("dedupeServers merges host:port preferring bonjour over mdns/hint and preserves resolved IP", () => {
-  const list: DiscoveredServer[] = [
-    makeServer({ source: "hint", ip: "192.168.1.42" }),
-    makeServer({ source: "bonjour", ip: null, displayLocation: formatLocation("example.local", null, PORT) }),
-  ];
-  const deduped = dedupeServers(list);
-  expect(deduped).toHaveLength(1);
-  expect(deduped[0]!.source).toBe("bonjour");
-  expect(deduped[0]!.ip).toBe("192.168.1.42");
-  expect(deduped[0]!.displayLocation).toBe("example.local (192.168.1.42:9100)");
-});
-
-test("dedupeServers sorts by source rank then name", () => {
-  const local = makeServer({ host: "localhost", ip: "127.0.0.1", source: "local" });
-  const mdns = makeServer({ host: "example.local", source: "mdns" });
-  const bonjour = makeServer({ host: "box.local", source: "bonjour" });
-  const hint = makeServer({ host: "saved.local", source: "hint" });
-  const sorted = dedupeServers([hint, local, mdns, bonjour]);
-  expect(sorted.map((s) => s.source)).toEqual(["bonjour", "mdns", "local", "hint"]);
-});
-
 test("switchOffer never auto-switches and only offers when a better server is available", () => {
   const current = makeServer({ host: "example.local", source: "hint" });
   const bonjour = makeServer({ host: "example.local", source: "bonjour" });
@@ -162,118 +97,113 @@ test("switchOffer never auto-switches and only offers when a better server is av
   expect(switchOffer(null, [better])).toBeNull();
 });
 
-test("ETag caching sends If-None-Match and a 304 does not produce a server", async () => {
-  const calls: string[] = [];
-  const manifest = buildWellKnownManifest({ service: SERVICE, name: "MyKB", host: "example.local", port: PORT });
-  let sentIfNoneMatch = false;
-  const client = createLanDiscovery({
+/** Made-up servers: where each can be reached, the number the network gives that name, and what it says. */
+function network(servers: Record<string, { ip?: string; says?: object }>, more: Partial<DiscoveryConfig> = {}) {
+  return createLanDiscovery({
     service: SERVICE,
     defaultPort: PORT,
-    resolveIpImpl: async () => "192.168.1.42",
-    fetchImpl: async (url, init) => {
-      calls.push(url);
-      const headers = new Headers(init?.headers);
-      if (headers.get("if-none-match") === '"etag-1"') {
-        sentIfNoneMatch = true;
-        return new Response(null, { status: 304 });
-      }
-      if (url.includes("example.local")) {
-        return new Response(JSON.stringify(manifest), { status: 200, headers: { etag: '"etag-1"' } });
-      }
-      return new Response("nope", { status: 404 });
-    },
-  });
-
-  const first = await client.probe("http://example.local:9100", "mdns");
-  expect(first).not.toBeNull();
-  expect(first!.etag).toBe('"etag-1"');
-
-  const second = await client.probe("http://example.local:9100", "mdns");
-  expect(sentIfNoneMatch).toBe(true);
-  expect(second).toBeNull();
-});
-
-test("stale response generation guard drops an older discover() batch", async () => {
-  const manifest = buildWellKnownManifest({ service: SERVICE, name: "MyKB", host: "example.local", port: PORT });
-  let releaseFirst: () => void = () => {};
-  const firstGate = new Promise<void>((resolve) => {
-    releaseFirst = resolve;
-  });
-  let call = 0;
-
-  const client = createLanDiscovery({
-    service: SERVICE,
-    defaultPort: PORT,
-    resolveIpImpl: async () => "192.168.1.42",
     fetchImpl: async (url) => {
-      const thisCall = ++call;
-      if (thisCall <= 2) {
-        // First discover() batch: slow.
-        await firstGate;
-      }
-      if (url.includes("example.local")) {
-        return new Response(JSON.stringify(manifest), { status: 200 });
-      }
-      return new Response("nope", { status: 404 });
+      const says = servers[new URL(url).origin]?.says;
+      if (!says) throw new Error("Unable to connect");
+      return Response.json({ service: SERVICE, version: 1, name: "MyKB", ...says });
     },
+    resolveIpImpl: async (host) => Object.entries(servers).find(([at]) => new URL(at).hostname === host)?.[1].ip ?? null,
+    ownAddressesImpl: () => ["192.168.1.7"],
+    bonjourImpl: async () => ({ urls: [], failed: false }),
+    ...more,
   });
+}
 
-  const firstPromise = client.discover();
-  // Start a second generation before the first resolves.
-  const secondPromise = client.discover();
-  releaseFirst();
-  const [firstBatch, secondBatch] = await Promise.all([firstPromise, secondPromise]);
-  // The stale first batch must be dropped (empty) because a newer generation started.
-  expect(firstBatch).toEqual([]);
-  expect(secondBatch.length).toBeGreaterThanOrEqual(0);
+test("one server under several names and numbers is found once, by its best address", async () => {
+  const same = { ip: "192.168.1.42", says: { machine: "studio" } };
+  const found = await network(
+    { "http://studio.local:9100": same, "http://studio.lan:9100": same, "http://192.168.1.42:9100": same },
+    { bonjourImpl: async () => ({ urls: ["http://studio.local:9100"], failed: false }) },
+  ).search(["http://192.168.1.42:9100", "http://studio.lan:9100"]);
+  expect(found.failed).toBe(false);
+  expect(found.servers).toHaveLength(1);
+  expect(found.servers[0]).toMatchObject({ id: "http://studio.local:9100", name: "studio" });
+  expect([...found.servers[0]!.origins].sort()).toEqual(["http://192.168.1.42:9100", "http://studio.lan:9100", "http://studio.local:9100"]);
 });
 
-test("LAN HTTP policy: loopback always allowed, LAN http requires confirmation, public http refused", () => {
-  expect(isLoopbackHost("localhost")).toBe(true);
-  expect(isLoopbackHost("127.0.0.1")).toBe(true);
+test("this Mac's own server is found once, whichever of its names answers", async () => {
+  const { servers } = await network({
+    "http://localhost:9100": { ip: "127.0.0.1", says: {} },
+    "http://desk.local:9100": { ip: "192.168.1.7", says: {} },
+  }).search(["http://desk.local:9100"]);
+  expect(servers.map((s) => s.id)).toEqual(["http://desk.local:9100"]);
+});
+
+test("two servers with the same name stay two, whatever they say about where they are", async () => {
+  const { servers } = await network({
+    "http://studio.local:9100": { ip: "192.168.1.42", says: { machine: "studio" } },
+    // It says it is the other one, and shows up as what it is.
+    "http://192.168.1.66:9100": { ip: "192.168.1.66", says: { machine: "studio", host: "studio.local", port: 9100 } },
+  }).search(["http://192.168.1.66:9100"]);
+  expect(servers.map((s) => [s.id, s.name]).sort()).toEqual([
+    ["http://192.168.1.66:9100", "studio"],
+    ["http://studio.local:9100", "studio"],
+  ]);
+  const lonely = await network({ "http://192.168.1.66:9100": { ip: "192.168.1.66", says: { host: "studio.local" } } }).probe("http://192.168.1.66:9100");
+  expect(lonely).toMatchObject({ url: "http://192.168.1.66:9100", host: "192.168.1.66", ip: "192.168.1.66", displayLocation: "192.168.1.66:9100" });
+});
+
+test("a server that is found by its number is also looked for by the name it gives", async () => {
+  const same = { ip: "192.168.1.42", says: { host: "studio.local" } };
+  const { servers } = await network({ "http://192.168.1.42:9100": same, "http://studio.local:9100": same }).search(["http://192.168.1.42:9100"]);
+  expect(servers).toEqual([{ id: "http://studio.local:9100", name: "MyKB", origins: ["http://studio.local:9100", "http://192.168.1.42:9100"] }]);
+});
+
+test("a search that couldn't be made is not one that found nothing", async () => {
+  expect(await network({}).search()).toEqual({ servers: [], failed: false });
+  expect(await network({}, { ownAddressesImpl: () => [] }).search()).toEqual({ servers: [], failed: true });
+  const deaf = network({ "http://localhost:9100": { says: {} } }, { bonjourImpl: async () => ({ urls: [], failed: true }) });
+  expect(await deaf.search()).toMatchObject({ servers: [{ id: "http://localhost:9100" }], failed: true });
+});
+
+test("a server that is found is heard of before the search is over", async () => {
+  const heard: string[][] = [];
+  let over = () => {};
+  const slow = new Promise<void>((r) => (over = r));
+  const searching = network(
+    { "http://localhost:9100": { says: {} } },
+    { bonjourImpl: () => slow.then(() => ({ urls: [], failed: false })) },
+  ).search([], (servers) => heard.push(servers.map((s) => s.id)));
+  await new Promise((r) => setTimeout(r, 10));
+  expect(heard).toEqual([["http://localhost:9100"]]);
+  over();
+  await searching;
+});
+
+test("a server that answers with an ETag is found every time", async () => {
+  const client = createLanDiscovery({
+    service: SERVICE,
+    defaultPort: PORT,
+    resolveIpImpl: async () => "192.168.1.42",
+    fetchImpl: async (_, init) =>
+      new Headers(init?.headers).has("if-none-match")
+        ? new Response(null, { status: 304 })
+        : Response.json({ service: SERVICE, name: "MyKB" }, { headers: { etag: '"1"' } }),
+  });
+  expect(await client.probe("http://example.local:9100")).not.toBeNull();
+  expect(await client.probe("http://example.local:9100")).not.toBeNull();
+});
+
+test("two searches at once both find what is there", async () => {
+  const client = network({ "http://localhost:9100": { says: {} } });
+  const both = await Promise.all([client.discover(), client.discover()]);
+  expect(both.map((list) => list.length)).toEqual([1, 1]);
+});
+
+test("plain http is for this computer and the networks around it", () => {
+  for (const host of ["localhost", "127.0.0.1", "[::1]", "studio", "studio.local", "basil.lan", "192.168.1.5", "10.0.0.1", "172.16.5.5", "100.64.0.1", "169.254.1.1", "me.tail1.ts.net", "[fd12::1]", "[fe80::1]"]) {
+    expect([host, isNear(host)]).toEqual([host, true]);
+  }
+  for (const host of ["example.com", "8.8.8.8", "100.128.0.1", "172.32.0.1", "[2606:4700::1]", "local.example.com", "notlocal.net"]) {
+    expect([host, isNear(host)]).toEqual([host, false]);
+  }
   expect(isLoopbackHost("192.168.1.5")).toBe(false);
-  expect(isRfc1918Host("10.0.0.1")).toBe(true);
-  expect(isRfc1918Host("172.16.5.5")).toBe(true);
-  expect(isRfc1918Host("192.168.1.5")).toBe(true);
   expect(isRfc1918Host("8.8.8.8")).toBe(false);
-
-  expect(evaluateLanHttp("http://127.0.0.1:9100").allowed).toBe(true);
-  expect(evaluateLanHttp("http://localhost:9100").allowed).toBe(true);
-
-  const lanUnconfirmed = evaluateLanHttp("http://192.168.1.42:9100");
-  expect(lanUnconfirmed.allowed).toBe(false);
-
-  const lanConfirmed = evaluateLanHttp("http://192.168.1.42:9100", ["192.168.1.42"]);
-  expect(lanConfirmed.allowed).toBe(true);
-  if (lanConfirmed.allowed) expect(lanConfirmed.kind).toBe("lan-http");
-
-  const mdnsConfirmed = evaluateLanHttp("http://example.local:9100", ["example.local"]);
-  expect(mdnsConfirmed.allowed).toBe(true);
-
-  // Public plaintext http is never allowed even if confirmed.
-  const pub = evaluateLanHttp("http://example.com:9100", ["example.com"]);
-  expect(pub.allowed).toBe(false);
-
-  expect(evaluateLanHttp("https://anything.example")).toMatchObject({ allowed: true });
-
   expect(isLanHttpOrigin("http://192.168.1.42:9100")).toBe(true);
   expect(isLanHttpOrigin("http://127.0.0.1:9100")).toBe(false);
-  expect(lanHttpIndicator("http://192.168.1.42:9100")).toBe("Local LAN (unencrypted)");
-});
-
-test("discover() respects confirmed LAN hosts when allowLanHttp is set", async () => {
-  const manifest = buildWellKnownManifest({ service: SERVICE, name: "MyKB", host: "example.local", port: PORT });
-  const client = createLanDiscovery({
-    service: SERVICE,
-    defaultPort: PORT,
-    mdnsHosts: ["example.local"],
-    allowLanHttp: true,
-    confirmedLanHosts: [],
-    resolveIpImpl: async () => "192.168.1.42",
-    fetchImpl: async (url) =>
-      url.includes("example.local")
-        ? new Response(JSON.stringify(manifest), { status: 200 })
-        : new Response("nope", { status: 404 }),
-  });
-  expect(await client.discover()).toEqual([]);
 });

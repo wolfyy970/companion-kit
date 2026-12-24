@@ -1,17 +1,5 @@
-import { isLoopbackHost, isRfc1918Host } from "../discovery/lan-http.js";
+import { isLoopbackHost, isNear } from "../discovery/lan-http.js";
 import type { Problem, ServerView } from "./types.js";
-
-const NEAR_NAME = /^[^.]+$|\.(local|lan|home|internal|home\.arpa|ts\.net)$/;
-const NEAR_NUMBER = /^169\.254\.|^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
-const NEAR_V6 = /^\[(f[cd]|fe[89ab])/;
-
-/** On this computer, this network or the person's own private one: the only places for plain http. */
-export function isNear(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, "");
-  if (isLoopbackHost(host) || isRfc1918Host(host)) return true;
-  if (/^\d+(\.\d+){3}$/.test(host)) return NEAR_NUMBER.test(host);
-  return host.startsWith("[") ? NEAR_V6.test(host) : NEAR_NAME.test(host);
-}
 
 /** What a person types, as the address requests go to: the scheme and the port may be left off. */
 export function readAddress(typed: string, defaultPort: number): { id: string } | { problem: Problem } {

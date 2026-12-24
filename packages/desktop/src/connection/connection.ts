@@ -1,4 +1,4 @@
-import { fetchWithCurlFallback } from "../discovery/discovery.js";
+import { fetchWithCurlFallback } from "../discovery/lan-fetch.js";
 import { readAddress, serverAt } from "./address.js";
 import { askServer, NotOpened, onServer, until, type Ask, type Send } from "./ask.js";
 import type { OpenAction, OpenView, Problem, ServerView } from "./types.js";
