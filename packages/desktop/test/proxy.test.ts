@@ -1,29 +1,23 @@
 import { expect, test } from "bun:test";
-import type { KeychainStore } from "../src/host/keychain.js";
 import {
   DESKTOP_SESSION_COOKIE,
   DesktopProxy,
   HARDENED_PROXY_HEADERS,
   STATIC_CSP,
   isLoopbackOrigin,
+  type DesktopProxyOptions,
 } from "../src/host/proxy.js";
 
-function makeKeychain(token: string | null): { keychain: KeychainStore; deleted: string[] } {
-  const deleted: string[] = [];
-  const store: KeychainStore = {
-    get: async () => token,
-    set: async () => true,
-    delete: async () => true,
-    getToken: async () => token,
-    setToken: async () => {},
-    deleteToken: async (acct) => {
-      deleted.push(acct);
-    },
+/** A server that is open, or none. */
+function openOn(fetch: ((path: string, init?: RequestInit) => Promise<Response>) | null): DesktopProxyOptions["connection"] {
+  const server = { id: "http://server.internal:9100", name: "server", address: "server.internal" };
+  return {
+    fetch: fetch ?? (() => Promise.reject(new Error("No server is open"))),
+    view: () => ({ open: fetch && { server, turn: 1 } }) as ReturnType<DesktopProxyOptions["connection"]["view"]>,
   };
-  return { keychain: store, deleted };
 }
 
-const OWNER = "owner-token";
+const ok = async () => Response.json({ ok: true });
 
 function parseSetCookie(res: Response): string | null {
   return res.headers.get("set-cookie");
@@ -36,11 +30,8 @@ function cookieValue(setCookie: string | null): string {
 }
 
 test("unlock sets a single-use HttpOnly SameSite=Strict cookie and rejects replay", async () => {
-  const { keychain } = makeKeychain("long-lived-token");
   const proxy = new DesktopProxy({
-    keychain,
-    ownerTokenAccount: OWNER,
-    getUpstreamBase: () => "http://127.0.0.1:9999",
+    connection: openOn(ok),
     now: () => 1000,
   });
   // Bind a loopback port so host/origin checks have a concrete port to compare.
@@ -87,9 +78,8 @@ test("unlock sets a single-use HttpOnly SameSite=Strict cookie and rejects repla
 });
 
 test("expired unlock code is rejected", async () => {
-  const { keychain } = makeKeychain("t");
   let now = 1000;
-  const proxy = new DesktopProxy({ keychain, ownerTokenAccount: OWNER, getUpstreamBase: () => null, now: () => now, unlockTtlMs: 100 });
+  const proxy = new DesktopProxy({ connection: openOn(null), now: () => now, unlockTtlMs: 100 });
   const origin = proxy.start();
   try {
     const code = new URL(proxy.issueUnlockUrl("/")).searchParams.get("code")!;
@@ -104,8 +94,7 @@ test("expired unlock code is rejected", async () => {
 });
 
 test("non-loopback Host and cross-origin requests are blocked", async () => {
-  const { keychain } = makeKeychain("t");
-  const proxy = new DesktopProxy({ keychain, ownerTokenAccount: OWNER, getUpstreamBase: () => null });
+  const proxy = new DesktopProxy({ connection: openOn(null) });
   const badHost = await proxy.handle(new Request("http://evil.example/", { headers: { host: "evil.example" } }));
   expect(badHost.status).toBe(403);
 
@@ -117,40 +106,18 @@ test("non-loopback Host and cross-origin requests are blocked", async () => {
   expect(crossOrigin.status).toBe(403);
 });
 
-test("upstream proxying injects the bearer token and never leaks it to the WebView", async () => {
-  const { keychain } = makeKeychain("SUPER_SECRET_OWNER_TOKEN");
-  let seenAuth: string | null | undefined;
-  const proxy = new DesktopProxy({
-    keychain,
-    ownerTokenAccount: OWNER,
-    getUpstreamBase: () => "http://upstream.internal:9100",
-    now: () => 0,
-    unlockTtlMs: 1e9,
-    fetchImpl: async (_input, init) => {
-      const headers = new Headers(init?.headers);
-      seenAuth = headers.get("authorization");
-      return new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { "set-cookie": "upstream=leak", authorization: "Bearer SUPER_SECRET_OWNER_TOKEN" },
-      });
-    },
+test("a request goes to the open server without the window's cookie or key, and nothing secret comes back", async () => {
+  let sent: { path: string; headers: Headers; body: string } | null = null;
+  const { proxy, get } = await unlockedProxy(async (path, init) => {
+    sent = { path, headers: new Headers(init?.headers), body: await new Response(init?.body).text() };
+    return Response.json({ ok: true }, { headers: { "set-cookie": "upstream=leak", authorization: "Bearer theirs" } });
   });
-  const origin = proxy.start();
   try {
-    const code = new URL(proxy.issueUnlockUrl("/")).searchParams.get("code")!;
-    const unlock = await proxy.handle(
-      new Request(`${origin}/_desktop/unlock?code=${code}`, { headers: { host: `127.0.0.1:${proxy.port}` } }),
-    );
-    const ck = cookieValue(parseSetCookie(unlock));
-
-    const res = await proxy.handle(
-      new Request(`${origin}/v1/things`, {
-        headers: { host: `127.0.0.1:${proxy.port}`, cookie: `${DESKTOP_SESSION_COOKIE}=${ck}` },
-      }),
-    );
+    const res = await get("/v1/things?all=1", { method: "POST", body: "hello", headers: { authorization: "Bearer from-the-page" } });
     expect(res.status).toBe(200);
-    expect(seenAuth).toBe("Bearer SUPER_SECRET_OWNER_TOKEN");
-    // Upstream Set-Cookie and Authorization must be stripped before returning to the WebView.
+    expect(sent!.path).toBe("/v1/things?all=1");
+    expect(sent!.body).toBe("hello");
+    for (const name of ["authorization", "cookie", "host", "origin"]) expect(sent!.headers.has(name)).toBe(false);
     expect(res.headers.get("set-cookie")).toBeNull();
     expect(res.headers.get("authorization")).toBeNull();
   } finally {
@@ -158,41 +125,38 @@ test("upstream proxying injects the bearer token and never leaks it to the WebVi
   }
 });
 
+test("without an open server, or an answer from it, the page is told so", async () => {
+  const none = await unlockedProxy(null);
+  expect((await none.get()).status).toBe(503);
+  none.proxy.stop();
+  const silent = await unlockedProxy(() => Promise.reject(new Error("gone")));
+  expect((await silent.get()).status).toBe(502);
+  silent.proxy.stop();
+});
+
 /** Create a proxy already unlocked, returning a helper that makes authenticated requests. */
 async function unlockedProxy(
-  upstreamHeaders: Record<string, string>,
-  opts: { status?: number; body?: string; contentType?: string } = {},
-): Promise<{ proxy: DesktopProxy; get: (path?: string) => Promise<Response> }> {
-  const { keychain } = makeKeychain("owner-token");
-  const proxy = new DesktopProxy({
-    keychain,
-    ownerTokenAccount: OWNER,
-    getUpstreamBase: () => "http://upstream.internal:9100",
-    now: () => 0,
-    unlockTtlMs: 1e9,
-    fetchImpl: async () =>
-      new Response(opts.body ?? JSON.stringify({ ok: true }), {
-        status: opts.status ?? 200,
-        headers: { "content-type": opts.contentType ?? "application/json", ...upstreamHeaders },
-      }),
-  });
+  fetch: Parameters<typeof openOn>[0],
+): Promise<{ proxy: DesktopProxy; get: (path?: string, init?: RequestInit) => Promise<Response> }> {
+  const proxy = new DesktopProxy({ connection: openOn(fetch), now: () => 0, unlockTtlMs: 1e9 });
   const origin = proxy.start();
   const code = new URL(proxy.issueUnlockUrl("/")).searchParams.get("code")!;
   const unlock = await proxy.handle(
     new Request(`${origin}/_desktop/unlock?code=${code}`, { headers: { host: `127.0.0.1:${proxy.port}` } }),
   );
   const ck = cookieValue(parseSetCookie(unlock));
-  const get = (path = "/v1/things") =>
+  const get = (path = "/v1/things", init: RequestInit = {}) =>
     proxy.handle(
       new Request(`${origin}${path}`, {
-        headers: { host: `127.0.0.1:${proxy.port}`, cookie: `${DESKTOP_SESSION_COOKIE}=${ck}` },
+        ...init,
+        headers: { ...init.headers, host: `127.0.0.1:${proxy.port}`, cookie: `${DESKTOP_SESSION_COOKIE}=${ck}` },
       }),
     );
   return { proxy, get };
 }
 
 test("proxied responses always carry the hardened baseline security headers", async () => {
-  const { proxy, get } = await unlockedProxy({});
+  const { proxy, get } = await unlockedProxy(ok);
   try {
     const res = await get();
     expect(res.status).toBe(200);
@@ -206,14 +170,14 @@ test("proxied responses always carry the hardened baseline security headers", as
 });
 
 test("upstream cannot weaken, replace or omit the proxy CSP or its other security headers", async () => {
-  const { proxy, get } = await unlockedProxy({
+  const { proxy, get } = await unlockedProxy(async () => Response.json({}, { headers: {
     // A permissive upstream CSP plus an attempted spoof of the other baseline headers.
     "content-security-policy": "default-src * 'unsafe-inline' 'unsafe-eval' data: blob:",
     "content-security-policy-report-only": "default-src *",
     "x-frame-options": "ALLOWALL",
     "x-content-type-options": "",
     "referrer-policy": "unsafe-url",
-  });
+  } }));
   try {
     const res = await get();
     expect(res.status).toBe(200);
@@ -233,8 +197,7 @@ test("upstream cannot weaken, replace or omit the proxy CSP or its other securit
 });
 
 test("error paths (unauthorized, forbidden host, cross-origin) also carry the hardened CSP", async () => {
-  const { keychain } = makeKeychain("t");
-  const proxy = new DesktopProxy({ keychain, ownerTokenAccount: OWNER, getUpstreamBase: () => null });
+  const proxy = new DesktopProxy({ connection: openOn(null) });
   const unauth = await proxy.handle(new Request("http://127.0.0.1/_desktop/session", { headers: { host: "127.0.0.1" } }));
   expect(unauth.status).toBe(401);
   expect(unauth.headers.get("content-security-policy")).toBe(STATIC_CSP);
@@ -270,14 +233,10 @@ test("isLoopbackOrigin identifies loopback origins only", () => {
 // ---------- customRoutes / onAppRoute ----------
 
 test("custom routes are mounted behind the loopback session cookie gate", async () => {
-  const { keychain } = makeKeychain("owner-token");
   const proxy = new DesktopProxy({
-    keychain,
-    ownerTokenAccount: OWNER,
-    getUpstreamBase: () => "http://upstream.internal:9100",
+    connection: openOn(ok),
     now: () => 0,
     unlockTtlMs: 1e9,
-    fetchImpl: async () => new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }),
     customRoutes: {
       routes: {
         "/_desktop/diagnostics": () => new Response(JSON.stringify({ bundle: "diag" }), { status: 200, headers: { "content-type": "application/json" } }),
@@ -313,9 +272,7 @@ test("custom routes are mounted behind the loopback session cookie gate", async 
 
     // A custom response cannot downgrade the hardened headers.
     const sneaky = new DesktopProxy({
-      keychain,
-      ownerTokenAccount: OWNER,
-      getUpstreamBase: () => null,
+      connection: openOn(null),
       onAppRoute: () => new Response("x", { status: 200, headers: { "content-security-policy": "default-src *", "x-frame-options": "ALLOWALL" } }),
     });
     const sneakyOrigin = sneaky.start();
@@ -335,15 +292,11 @@ test("custom routes are mounted behind the loopback session cookie gate", async 
 });
 
 test("custom routes fall through when a handler returns null; onAppRoute runs after named routes", async () => {
-  const { keychain } = makeKeychain("owner-token");
   const seen: string[] = [];
   const proxy = new DesktopProxy({
-    keychain,
-    ownerTokenAccount: OWNER,
-    getUpstreamBase: () => "http://upstream.internal:9100",
+    connection: openOn(async () => Response.json({ from: "upstream" })),
     now: () => 0,
     unlockTtlMs: 1e9,
-    fetchImpl: async () => new Response(JSON.stringify({ from: "upstream" }), { status: 200, headers: { "content-type": "application/json" } }),
     customRoutes: { routes: { "/api/local": () => null } },
     onAppRoute: (req, ctx) => {
       seen.push(ctx.pathname);
@@ -375,11 +328,8 @@ test("custom routes fall through when a handler returns null; onAppRoute runs af
 });
 
 test("longest matching custom route key wins", async () => {
-  const { keychain } = makeKeychain(null);
   const proxy = new DesktopProxy({
-    keychain,
-    ownerTokenAccount: OWNER,
-    getUpstreamBase: () => null,
+    connection: openOn(null),
     now: () => 0,
     unlockTtlMs: 1e9,
     customRoutes: {
