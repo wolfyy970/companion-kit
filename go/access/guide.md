@@ -10,7 +10,7 @@ Use the one you were told to get. If nobody said, take read, and write only when
 **1. Get the key.** Never ask for it in the chat, because a chat keeps what is written in it. Ask through your environment's own form for secrets, the one that gives you a value without showing it in the chat. Name it `{key_env}`, and say in the form where the key is and which access it is for. In Flow, for example, that is a `room_post` with
 
 ```
-secrets=[{"env":"{key_env}","label":"{app} read key","description":"In {app}: Settings, Agents, choose Read, then Copy the key. Paste it here."}]
+secrets=[{"env":"{key_env}","label":"{app} read key","description":"In {app}: Settings, Agents, choose Read, then copy the read key. Paste it here."}]
 ```
 
 The key is then in the environment variable `{key_env}`. If your environment has no such form, ask the owner to save the key as `{folder}/agent.key` on the machine you run on, in a file that only they and you can read, and to tell you when it is there. Then write `$(cat {folder}/agent.key)` in place of `${key_env}` below. Don't print the key, and don't put it in a log or a repository.
@@ -34,8 +34,8 @@ The answer has your id as `agent`. It goes with every call, as the header `Agent
 **4. Connect.** Add an MCP server to your settings: Streamable HTTP, at `{base}/mcp`, with two headers, `Authorization: Bearer <key>` and `Agent-Id: <your id>`. In the settings they are there after a restart too. Have the command or file read the key from where it is.
 
 - Claude Code: `claude mcp add --transport http NAME {base}/mcp --header "Authorization: Bearer ${key_env}" --header "Agent-Id: YOUR_ID"`
-- Codex, in `config.toml`: `bearer_token_env_var = "{key_env}"` and `http_headers = { "Agent-Id" = "YOUR_ID" }`, beside `url`
-- Antigravity, Flow and others with a JSON file: `"headers": { "Authorization": "Bearer ...", "Agent-Id": "YOUR_ID" }`
+- Codex, under `[mcp_servers.NAME]` in `~/.codex/config.toml`: `url = "{base}/mcp"`, `bearer_token_env_var = "{key_env}"` and `http_headers = { "Agent-Id" = "YOUR_ID" }`. The variable has to be there each time Codex starts
+- Antigravity: `agy mcp add --header "Authorization: Bearer ${key_env}" --header "Agent-Id: YOUR_ID" NAME {base}/mcp`, or in `~/.gemini/config/mcp_config.json`, under `mcpServers`: `"NAME": { "serverUrl": "{base}/mcp", "headers": { "Authorization": "Bearer ...", "Agent-Id": "YOUR_ID" } }`
 
 If you can set no header but the key's, call the tool `register` first each time you connect, with the same as in step 3.
 
