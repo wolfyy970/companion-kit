@@ -79,8 +79,8 @@ test("settings that make no sense are not opened", () =>
       updateSettings(dir, { connection });
       expect(store.load()).toBeNull();
     }
-    updateSettings(dir, { connection: { server: { id: "http://studio.local:4400/path?x=1", name: 7 } } });
-    expect(store.load()).toEqual({ server: { id: "http://studio.local:4400", name: "7" } });
+    updateSettings(dir, { connection: { server: { id: "http://attic.local:4400/path?x=1", name: 7 } } });
+    expect(store.load()).toEqual({ server: { id: "http://attic.local:4400", name: "7" } });
   }));
 
 async function behindProxy(connection: ReturnType<typeof createConnection>) {

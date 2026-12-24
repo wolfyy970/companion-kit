@@ -3,9 +3,9 @@ import { createConnection, type ConnectionOptions, type LastServer, type Questio
 import type { Found } from "../src/discovery/index.js";
 import { gate, json, madeUpTime, memoryKeys, memoryStore, network, server, settle } from "./made-up-network.js";
 
-const A = "http://studio.local:4400";
+const A = "http://attic.local:4400";
 const B = "http://basil.lan:4400";
-const last = (id = A): LastServer => ({ server: { id, name: "Studio" }, at: "2026-12-24T09:41:00.000Z" });
+const last = (id = A): LastServer => ({ server: { id, name: "Attic" }, at: "2026-12-24T09:41:00.000Z" });
 
 function setUp(o: { last?: LastServer | null; keys?: Record<string, string> } & Partial<Omit<ConnectionOptions, "keys">> = {}) {
   const net = network();
@@ -32,11 +32,11 @@ test("the server used last opens at once, with its key, and without a search", a
   const t = setUp({ last: last(), keys: { [A]: "key-a" }, search: async () => (searches++, { servers: [], failed: false }) });
   t.net.at.set(A, server(["key-a"]));
   t.connection.start();
-  expect(t.see()).toMatchObject({ at: "opening", trying: true, server: { id: A, name: "Studio", address: "studio.local" } });
+  expect(t.see()).toMatchObject({ at: "opening", trying: true, server: { id: A, name: "Attic", address: "attic.local" } });
   await settle();
   expect(t.see()).toMatchObject({ at: "in", trying: false, open: { server: { id: A } } });
   expect(searches).toBe(0);
-  expect(await (await t.connection.fetch("/v1/notes")).json()).toEqual({ notes: ["from studio.local:4400"] });
+  expect(await (await t.connection.fetch("/v1/notes")).json()).toEqual({ notes: ["from attic.local:4400"] });
 });
 
 test("a server that wants no key is not sent one", async () => {
@@ -52,7 +52,7 @@ test("when the last server is away it is said, and it opens by itself when it is
   const t = setUp({ last: last(), keys: { [A]: "key-a" } });
   t.connection.start();
   await settle();
-  expect(t.see()).toMatchObject({ at: "away", problem: "no-answer", server: { name: "Studio" }, answeredAt: "2026-12-24T09:41:00.000Z", open: null });
+  expect(t.see()).toMatchObject({ at: "away", problem: "no-answer", server: { name: "Attic" }, answeredAt: "2026-12-24T09:41:00.000Z", open: null });
   t.net.at.set(A, server(["key-a"]));
   await t.time.pass(20_000);
   expect(t.see().at).toBe("in");
@@ -327,7 +327,7 @@ function searchable() {
 test("the list keeps its order while servers come and go", async () => {
   const s = searchable();
   const t = setUp({ search: s.search });
-  s.servers = [found(A, "studio"), found(B, "basil")];
+  s.servers = [found(A, "attic"), found(B, "basil")];
   t.connection.start();
   await settle();
   const ids = () => t.see().found.map((f) => f.id);
@@ -337,13 +337,13 @@ test("the list keeps its order while servers come and go", async () => {
   s.servers = [found(C, "percy"), found(B, "basil 2")];
   for (let i = 0; i < 3; i++) await t.time.pass(10_000);
   expect(t.see().found).toEqual([
-    { id: A, name: "studio", address: "studio.local", quiet: true },
+    { id: A, name: "attic", address: "attic.local", quiet: true },
     { id: B, name: "basil 2", address: "basil.lan" },
     { id: C, name: "percy", address: "percy.lan" },
   ]);
-  s.servers = [found(A, "studio")];
+  s.servers = [found(A, "attic")];
   await t.time.pass(10_000);
-  expect(t.see().found[0]).toEqual({ id: A, name: "studio", address: "studio.local" });
+  expect(t.see().found[0]).toEqual({ id: A, name: "attic", address: "attic.local" });
   // Seen anew, the list holds only what is there.
   s.servers = [found(B, "basil")];
   for (let i = 0; i < 3; i++) await t.time.pass(10_000);
@@ -421,8 +421,8 @@ test("another server that offers itself under the same name gets nothing of the 
   const s = searchable();
   const t = await openedOnA({ search: s.search });
   t.net.at.delete(A);
-  t.net.at.set(B, server(["key-b"], { name: "Studio" }));
-  s.servers = [found(B, "Studio")];
+  t.net.at.set(B, server(["key-b"], { name: "Attic" }));
+  s.servers = [found(B, "Attic")];
   await expect(t.connection.fetch("/v1/notes")).rejects.toThrow();
   await t.time.pass(600_000);
   expect(t.see()).toMatchObject({ at: "away", server: { id: A }, open: { server: { id: A } } });
@@ -431,7 +431,7 @@ test("another server that offers itself under the same name gets nothing of the 
   expect(t.see().at).toBe("choosing");
   await t.connection.act({ do: "connect", server: B });
   // It is asked about as a server nobody has a key for, and A is still the one that is open.
-  expect(t.see()).toMatchObject({ at: "key", server: { id: B, name: "Studio", address: "basil.lan" }, open: { server: { id: A } } });
+  expect(t.see()).toMatchObject({ at: "key", server: { id: B, name: "Attic", address: "basil.lan" }, open: { server: { id: A } } });
   expect(t.see().answeredAt).toBeUndefined();
   expect(t.net.sentTo("key-a")).toEqual([A]);
   await t.connection.act({ do: "key", server: B, key: "key-b" });
@@ -442,7 +442,7 @@ test("another server that offers itself under the same name gets nothing of the 
 test("a server known by two addresses is opened by the one there is a key for", async () => {
   const s = searchable();
   const number = "http://192.168.1.42:4400";
-  s.servers = [found(A, "studio", number)];
+  s.servers = [found(A, "attic", number)];
   const t = setUp({ search: s.search, keys: { [number]: "key-a" } });
   t.net.at.set(A, server(["key-a"]));
   t.net.at.set(number, server(["key-a"]));
@@ -450,7 +450,7 @@ test("a server known by two addresses is opened by the one there is a key for", 
   await settle();
   expect(t.see().found).toHaveLength(1);
   await t.connection.act({ do: "connect", server: A });
-  expect(t.see()).toMatchObject({ at: "in", open: { server: { id: number, name: "studio" } } });
+  expect(t.see()).toMatchObject({ at: "in", open: { server: { id: number, name: "attic" } } });
   expect(t.net.sentTo("key-a")).toEqual([number]);
 });
 
@@ -633,7 +633,7 @@ test("someone who is signed in today stays signed in, once and for that server o
   t.net.at.set(A, server(["key-a"]));
   t.net.at.set(B, server(["key-b"]));
   await t.connection.start();
-  expect(t.see()).toMatchObject({ at: "in", open: { server: { id: A, name: "studio" } } });
+  expect(t.see()).toMatchObject({ at: "in", open: { server: { id: A, name: "attic" } } });
   expect(t.keys.get(A)).toBe("key-a");
   await t.connection.act({ do: "address", address: B });
   await t.connection.act({ do: "key", server: B, key: "key-b" });
@@ -683,5 +683,36 @@ test("a disk that refuses doesn't keep a server from opening", async () => {
   t.net.at.set(A, server());
   await t.connection.start();
   await t.connection.act({ do: "address", address: A });
+  expect(t.see().at).toBe("in");
+});
+
+test("a request that takes long has the server looked at, and goes on when that answers", async () => {
+  const t = await openedOnA();
+  const slow = gate();
+  const good = server(["key-a"]);
+  t.net.at.set(A, async (req, key) => (new URL(req.url).pathname === "/v1/slow" ? (await slow.shut, json("done")) : good(req, key)));
+  const asked = t.connection.fetch("/v1/slow");
+  await t.time.pass(20_000);
+  expect(t.see()).toMatchObject({ at: "in", trying: false });
+  slow.open();
+  expect(await (await asked).json()).toBe("done");
+  // A server that takes a request and never says anything.
+  t.net.at.set(A, () => new Promise(() => {}));
+  void t.connection.fetch("/v1/notes").catch(() => {});
+  await t.time.pass(20_000);
+  expect(t.see()).toMatchObject({ at: "away", problem: "no-answer", open: { server: { id: A } } });
+});
+
+test("a request the app itself gave up on says nothing about the server", async () => {
+  const t = await openedOnA();
+  const over = new AbortController();
+  const good = server(["key-a"]);
+  t.net.at.set(A, (req, key) => (new URL(req.url).pathname === "/v1/slow" ? new Promise(() => {}) : good(req, key)));
+  const asked = t.connection.fetch("/v1/slow", { signal: over.signal }).catch(() => "left");
+  const count = t.net.asked.length;
+  over.abort();
+  expect(await asked).toBe("left");
+  await settle();
+  expect(t.net.asked.length).toBe(count);
   expect(t.see().at).toBe("in");
 });

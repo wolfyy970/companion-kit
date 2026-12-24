@@ -115,15 +115,15 @@ function network(servers: Record<string, { ip?: string; says?: object }>, more: 
 }
 
 test("one server under several names and numbers is found once, by its best address", async () => {
-  const same = { ip: "192.168.1.42", says: { machine: "studio" } };
+  const same = { ip: "192.168.1.42", says: { machine: "attic" } };
   const found = await network(
-    { "http://studio.local:9100": same, "http://studio.lan:9100": same, "http://192.168.1.42:9100": same },
-    { bonjourImpl: async () => ({ urls: ["http://studio.local:9100"], failed: false }) },
-  ).search(["http://192.168.1.42:9100", "http://studio.lan:9100"]);
+    { "http://attic.local:9100": same, "http://attic.lan:9100": same, "http://192.168.1.42:9100": same },
+    { bonjourImpl: async () => ({ urls: ["http://attic.local:9100"], failed: false }) },
+  ).search(["http://192.168.1.42:9100", "http://attic.lan:9100"]);
   expect(found.failed).toBe(false);
   expect(found.servers).toHaveLength(1);
-  expect(found.servers[0]).toMatchObject({ id: "http://studio.local:9100", name: "studio" });
-  expect([...found.servers[0]!.origins].sort()).toEqual(["http://192.168.1.42:9100", "http://studio.lan:9100", "http://studio.local:9100"]);
+  expect(found.servers[0]).toMatchObject({ id: "http://attic.local:9100", name: "attic" });
+  expect([...found.servers[0]!.origins].sort()).toEqual(["http://192.168.1.42:9100", "http://attic.lan:9100", "http://attic.local:9100"]);
 });
 
 test("this Mac's own server is found once, whichever of its names answers", async () => {
@@ -136,22 +136,22 @@ test("this Mac's own server is found once, whichever of its names answers", asyn
 
 test("two servers with the same name stay two, whatever they say about where they are", async () => {
   const { servers } = await network({
-    "http://studio.local:9100": { ip: "192.168.1.42", says: { machine: "studio" } },
+    "http://attic.local:9100": { ip: "192.168.1.42", says: { machine: "attic" } },
     // It says it is the other one, and shows up as what it is.
-    "http://192.168.1.66:9100": { ip: "192.168.1.66", says: { machine: "studio", host: "studio.local", port: 9100 } },
+    "http://192.168.1.66:9100": { ip: "192.168.1.66", says: { machine: "attic", host: "attic.local", port: 9100 } },
   }).search(["http://192.168.1.66:9100"]);
   expect(servers.map((s) => [s.id, s.name]).sort()).toEqual([
-    ["http://192.168.1.66:9100", "studio"],
-    ["http://studio.local:9100", "studio"],
+    ["http://192.168.1.66:9100", "attic"],
+    ["http://attic.local:9100", "attic"],
   ]);
-  const lonely = await network({ "http://192.168.1.66:9100": { ip: "192.168.1.66", says: { host: "studio.local" } } }).probe("http://192.168.1.66:9100");
+  const lonely = await network({ "http://192.168.1.66:9100": { ip: "192.168.1.66", says: { host: "attic.local" } } }).probe("http://192.168.1.66:9100");
   expect(lonely).toMatchObject({ url: "http://192.168.1.66:9100", host: "192.168.1.66", ip: "192.168.1.66", displayLocation: "192.168.1.66:9100" });
 });
 
 test("a server that is found by its number is also looked for by the name it gives", async () => {
-  const same = { ip: "192.168.1.42", says: { host: "studio.local" } };
-  const { servers } = await network({ "http://192.168.1.42:9100": same, "http://studio.local:9100": same }).search(["http://192.168.1.42:9100"]);
-  expect(servers).toEqual([{ id: "http://studio.local:9100", name: "MyKB", origins: ["http://studio.local:9100", "http://192.168.1.42:9100"] }]);
+  const same = { ip: "192.168.1.42", says: { host: "attic.local" } };
+  const { servers } = await network({ "http://192.168.1.42:9100": same, "http://attic.local:9100": same }).search(["http://192.168.1.42:9100"]);
+  expect(servers).toEqual([{ id: "http://attic.local:9100", name: "MyKB", origins: ["http://attic.local:9100", "http://192.168.1.42:9100"] }]);
 });
 
 test("a search that couldn't be made is not one that found nothing", async () => {
@@ -196,7 +196,7 @@ test("two searches at once both find what is there", async () => {
 });
 
 test("plain http is for this computer and the networks around it", () => {
-  for (const host of ["localhost", "127.0.0.1", "[::1]", "studio", "studio.local", "basil.lan", "192.168.1.5", "10.0.0.1", "172.16.5.5", "100.64.0.1", "169.254.1.1", "me.tail1.ts.net", "[fd12::1]", "[fe80::1]"]) {
+  for (const host of ["localhost", "127.0.0.1", "[::1]", "attic", "attic.local", "basil.lan", "192.168.1.5", "10.0.0.1", "172.16.5.5", "100.64.0.1", "169.254.1.1", "me.tail1.ts.net", "[fd12::1]", "[fe80::1]"]) {
     expect([host, isNear(host)]).toEqual([host, true]);
   }
   for (const host of ["example.com", "8.8.8.8", "100.128.0.1", "172.32.0.1", "[2606:4700::1]", "local.example.com", "notlocal.net"]) {

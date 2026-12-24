@@ -114,6 +114,8 @@ interface Now {
 }
 
 const ASK_FOR_MS = 5000;
+/** How long a request may take before the server is looked at. */
+const SLOW_AFTER_MS = 8000;
 const SEARCH_FOR_MS = 12_000;
 /** The pause after a search: short while there is nothing to choose from. */
 const SEARCH_AGAIN_MS = { empty: 3000, found: 8000 };
@@ -192,6 +194,8 @@ export function createConnection(o: ConnectionOptions) {
 
   function view(): OpenView {
     const { said, question, ...rest } = now;
+    // In the list, a server is the row that was pressed, whichever of its addresses is being tried.
+    if (now.at === "choosing" && now.server) rest.server = rows.find((r) => r.origins.includes(now.server!.id))?.view ?? now.server;
     const isLast = now.server && now.server.id === lastTarget()?.server.id;
     return {
       ...rest,
@@ -416,7 +420,7 @@ export function createConnection(o: ConnectionOptions) {
 
   /**
    * It didn't open for a reason that may pass. The server used last is tried again by itself. Another isn't, and
-   * neither is a way in: it was the app that couldn't do it.
+   * neither is what only a person can put right: a way in that the app couldn't open, or a locked Keychain.
    */
   function notNow(target: Target, from: OpenView["at"], why: Problem, said?: string): void {
     if (from === "choosing" || from === "key") return become({ at: from, trying: false, problem: why, said, question: undefined });
@@ -424,7 +428,7 @@ export function createConnection(o: ConnectionOptions) {
     failures = from === "away" ? failures + 1 : 0;
     become({ at: "away", trying: false, problem: why, said, question: undefined });
     const wait = AGAIN_AFTER_MS[Math.min(failures, AGAIN_AFTER_MS.length - 1)]!;
-    if (!target.way) offTimer = time.after(wait, () => void open(target, null, "away"));
+    if (!target.way && why !== "keychain") offTimer = time.after(wait, () => void open(target, null, "away"));
   }
 
   function forget(): void {
@@ -534,12 +538,19 @@ export function createConnection(o: ConnectionOptions) {
       const { signal } = to.over;
       let response: Response;
       const url = onServer(to.address, path);
+      // Whether it is the server or only this request is for a look at the server to say.
+      const look = () => {
+        if (opened === to && now.at === "in" && !now.trying) void open(to, null, "in");
+      };
+      const off = time.after(SLOW_AFTER_MS, look);
       try {
         response = await send(url, { ...init, headers, redirect: "manual", signal: init.signal ? AbortSignal.any([init.signal, signal]) : signal });
       } catch (error) {
-        // Whether it is the server or only this request is for a look at the server to say.
-        if (opened === to && now.at === "in" && !now.trying) void open(to, null, "in");
+        const left = init.signal?.aborted && (init.signal.reason as Error | undefined)?.name !== "TimeoutError";
+        if (!left) look();
         throw error;
+      } finally {
+        off();
       }
       signal.throwIfAborted();
       last!.at = stamp();

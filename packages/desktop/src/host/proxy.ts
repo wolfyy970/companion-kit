@@ -312,7 +312,7 @@ export class DesktopProxy {
     headers.delete("origin");
 
     // Handed on as it came: unpacked, it would no longer be what its headers say.
-    const init: RequestInit & { decompress: boolean } = { method: req.method, headers, decompress: false };
+    const init: RequestInit & { decompress: boolean } = { method: req.method, headers, signal: req.signal, decompress: false };
     if (req.method !== "GET" && req.method !== "HEAD") init.body = req.body;
 
     let upstream: Response;
