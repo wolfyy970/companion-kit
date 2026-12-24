@@ -1465,6 +1465,7 @@
 
 /* ---------- confirm dialog / bottom sheet ---------- */
 .ck-confirm {
+  box-sizing: border-box;
   position: fixed;
   top: 50%;
   left: 50%;
@@ -1985,6 +1986,7 @@
 }
 
 .ck-segmented[data-full-width] {
+  box-sizing: border-box;
   display: flex;
   width: 100%;
 }
@@ -1992,6 +1994,9 @@
 .ck-segmented[data-full-width] .ck-segmented__item {
   flex: 1;
   justify-content: center;
+  min-width: 0;
+  height: auto;
+  min-height: 26px;
 }
 
 /* ---------- kbd group, separator ---------- */

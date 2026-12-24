@@ -65,7 +65,7 @@ func (s *Server[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusMethodNotAllowed, nil, -32600, "only POST is supported here")
 		return
 	}
-	k, err := s.Access.Caller(r)
+	r, k, err := s.Access.Called(r)
 	if err != nil && !errors.Is(err, access.ErrNoKey) { // Who may know the key
 		log.Printf("mcp: read key: %v", err)
 		refuse(w, http.StatusInternalServerError, nil, -32603, "the key could not be checked")

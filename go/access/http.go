@@ -217,6 +217,7 @@ func (s *Store) connectKey(w http.ResponseWriter, r *http.Request) {
 		answer(w, 0, nil, err)
 	case strings.Contains(r.Header.Get("Accept"), "text/plain"):
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte(raw)) // the caller has gone if this fails, and asks again
 	default:
 		reply(w, http.StatusOK, map[string]string{"key": raw, "access": k.Access, "project": k.Project})
@@ -287,6 +288,7 @@ func read(w http.ResponseWriter, r *http.Request, into any) bool {
 
 func reply(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store") // an answer can have a key in it
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body) // the caller has gone if this fails
 }

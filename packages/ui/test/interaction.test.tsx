@@ -744,8 +744,8 @@ describe("the page Agents in the DOM", () => {
       standsStill: (id) => (id === "agent_1" ? "2 runs waiting" : undefined),
     });
     await press("New read key");
-    expect(text()).toContain("This agent has used it in the last 30 days, and will ask you for the new one:shop-builder, for Shop. used 3 min ago. 2 runs waiting");
-    expect(text()).not.toContain("writer, for Shop. used");
+    expect(text()).toContain("This agent has used it in the last 30 days, and will ask you for the new one:shop-builder, for Shop: used 3 min ago, 2 runs waiting");
+    expect(text()).not.toContain("writer, for Shop:");
     expect(text()).toContain("The old key works for up to 24 hours more.");
     await press("Make the new key");
     expect(calls).toEqual([["new", "key_ro", true]]);

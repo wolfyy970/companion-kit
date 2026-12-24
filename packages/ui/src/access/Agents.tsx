@@ -270,7 +270,7 @@ export function Agents(props: AgentsProps) {
                 <ul>
                   {hit.map((a) => (
                     <li key={a.id}>
-                      {[`${a.name}, for ${a.apps.map(called).join(", ") || "no app"}`, used(a.last_used_at).toLowerCase(), standsStill?.(a.id)].filter(Boolean).join(". ")}
+                      {a.name}, for {a.apps.map(called).join(", ") || "no app"}: {[used(a.last_used_at).toLowerCase(), standsStill?.(a.id)].filter(Boolean).join(", ")}
                     </li>
                   ))}
                 </ul>

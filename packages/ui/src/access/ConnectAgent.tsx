@@ -80,7 +80,7 @@ export function ConnectAgent({ app, base, can, access, onAccess, onFetchKey, onC
         aria-describedby={id}
         {...host}
       >
-        <span aria-hidden="true">{"•".repeat(32)}</span>
+        <span aria-hidden="true">{"•".repeat(24)}</span>
       </CopyBox>
       <p id={id} className="ck-agents__note">
         Paste it into the form for secrets where your agent runs, never into a chat. All agents with {access} access have the same key, and you can copy it again at any time.

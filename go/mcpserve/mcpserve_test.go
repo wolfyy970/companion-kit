@@ -274,6 +274,17 @@ func TestAnAgentRegistersAndPutsItsIDInItsSettings(t *testing.T) {
 	if status, out := at(t, srv.URL, raw, look, two); status != 403 {
 		t.Errorf("in another: %d %s", status, out)
 	}
+
+	// The owner makes a new key. One call with the old one is one try.
+	if _, _, err := st.NewAgentKey(access.Read, true, "Owner"); err != nil {
+		t.Fatal(err)
+	}
+	if status, out := at(t, srv.URL, raw, look, one); status != 401 || !strings.Contains(out, "The owner replaced this key on") {
+		t.Errorf("with the old key: %d %s", status, out)
+	}
+	if all, err := st.Agents(); err != nil || len(all) != 1 || all[0].Tried != 1 {
+		t.Errorf("the owner is shown %+v, %v", all, err)
+	}
 }
 
 func at(t *testing.T, url, key, body string, session ...string) (int, string) {

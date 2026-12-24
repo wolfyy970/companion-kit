@@ -2,6 +2,7 @@ package access
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -133,6 +134,27 @@ func (k Key) projects() []string {
 // Caller says what whoever sent a request may do, or ErrNoKey. With the key of
 // all agents it is the agent that has registered, as the request says.
 func (s *Store) Caller(r *http.Request) (Key, error) {
+	if c, ok := r.Context().Value(callerKey{}).(caller); ok {
+		return c.key, c.err
+	}
+	return s.caller(r)
+}
+
+// Called is Caller, and the request with the answer in it, so that whoever is
+// handed that and asks again doesn't make it two calls.
+func (s *Store) Called(r *http.Request) (*http.Request, Key, error) {
+	k, err := s.Caller(r)
+	return r.WithContext(context.WithValue(r.Context(), callerKey{}, caller{k, err})), k, err
+}
+
+type callerKey struct{}
+
+type caller struct {
+	key Key
+	err error
+}
+
+func (s *Store) caller(r *http.Request) (Key, error) {
 	raw, ok := Bearer(r)
 	if !ok {
 		return Key{}, ErrNoKey
