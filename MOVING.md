@@ -1,6 +1,6 @@
 # Moving to the one frame
 
-What changes in each app when it moves to the release with the new `AppShell`. Checked against each app's `main` on December 24, 2026: Atlas `342ae25`, Clearway `ebab072`, Watchtower `fb45e1f`, MailKit `d700afa`. Delete an app's part once it has moved.
+What changes in each app when it moves to the release with the new `AppShell`. Checked against each app's `main` on December 24, 2026: Atlas `342ae25`, Clearway `01d5d49`, Watchtower `fb45e1f`, MailKit `d700afa`. Delete an app's part once it has moved.
 
 ## In every app
 
@@ -16,6 +16,8 @@ What changes in each app when it moves to the release with the new `AppShell`. C
 | `banner={<ConnectionBanner/>}` | Gone, and the component is the kit's own now. The shell shows it from `connection`, with `onReconnect` and `offer` in it |
 | `onOpenCommandPalette`, `<CommandPalette>` and its open state | Gone in the same way: `commands` and `searchPlaceholder`. Places, Settings, Refresh and the sidebar are in it already, with their keys |
 | `lastReadAt` written out | ISO 8601. The kit writes the time, and `<When iso>` does it on a page |
+| `inspector={<InspectorDrawer …>}`, `inspectorOpen`, `onCloseInspector`, and the component itself | `inspector={picked ? { title, subtitle, actions, content, onClose } : null}`. The shell draws the pane, and closes it on Esc |
+| `sandbox: false` beside `buildMainWindowOptions` | Gone. It is in those options, and why it matters stands beside it in the kit's `window.ts` |
 | `railActions`, `footerExtra`, `collapsibleRail`, `forceMobile` | Gone. Where each present use goes is below |
 | `SettingsShell`: `showDesktop`, `headerActions`, `className`, `railActions`, `footerExtra` | Gone. A section without a pane isn't listed |
 | `SettingsShell` | Also needs `connection` (the same object) and `account` (`null` where nobody signs in). It has the rows for the server, "Change server", signing out and the color scheme |
@@ -31,7 +33,7 @@ A real `href` is now only for a new tab: a plain press calls `onSelect` and noth
 
 `onChangeServer` opens the choice of servers on the new first screen (plan, "Choose another"). Until an app has that, leave it out.
 
-All three kit packages have to be the same release. `companion-lint` checks that, and fails on the app's own styles for `.ck-` classes. `AppShell` may be imported by its name, so what stands in `allowedProPaths` for it can go.
+All three kit packages have to be the same release. `companion-lint` checks that, and fails on the app's own styles for `.ck-` classes and on setting the kit's `--ck-` tokens. `AppShell` may be imported by its name, so what stands in `allowedProPaths` for it can go.
 
 ## Atlas
 
@@ -42,6 +44,8 @@ All three kit packages have to be the same release. `companion-lint` checks that
 - `activeId={view}` and `onSelect={show}`. `NAV_ID` and the `project:` and `place:` ids go.
 - `brand={{ name: "Atlas", mark, open: map?.name }}`. `Mark` draws only the `svg`; the kit has the box, so `.mark` goes.
 - `connection`: `serverLabel` is the host alone (`displayLocation` has the IP and the port too), `lastReadAt: session.readAt`, `unencrypted: server.transport === "LAN"`, `onReconnect`, `offer` from `session.switchOffer` with `switchServer` and `keepServer`. `<Offer>` and `.offer` go.
+- `inspector={open && map ? { title: inspectorTitle, subtitle: inspectorSubtitle, content: thing ? <Details/> : …, onClose: () => store.set({ picked: null }) } : null}`. The panels keep their keys.
+- **The branch `feat/shared-access`** has the requests of agents in `banner`, above the `ConnectionBanner`. They become `accessRequests={access ? { requests: access.requests, disabled: !session.connected, onAnswer: (id, answer) => answerRequest(store, id, answer) } : undefined}`. The shell says "Atlas" itself and shows nothing without requests, so `<AccessRequests>`, `.asking` and its rules go.
 - "Find" on the page goes: it opened the same search as the strip. Its placeholder becomes `searchPlaceholder`. The commands for Views and "Read everything again" go.
 - The page's own `<main className="page">` becomes a `div`: the shell has the `main`.
 - "read 09:41" under the title: `<When iso={session.readAt} />`.
@@ -59,6 +63,7 @@ All three kit packages have to be the same release. `companion-lint` checks that
 - The number beside Queue is a total: "2 running, 3 waiting" under the page's title. "At a glance" (hosts) is on Fleet already.
 - Discussion: `todo: "answer"`, and as `count` the topics in `OPEN_GROUP` without `waitingFor`: those with it wait for somebody else.
 - `connection`: `serverLabel` is `railServerName(server)` without "LAN /", `unencrypted` for LAN over http, `latencyMs`, `address: server.url`, `onReconnect: discoverAndReload`, `offer` from `session.switchOffer`.
+- `inspector={state.inspect ? { title: state.inspect.kind === "host" ? "Host details" : "Job details", content: <Inspector store={store} />, onClose: closeInspector } : null}`. "Details" for nothing picked goes, and so does `data-inspector-open` that a test looks for: look for `ck-inspector`.
 - `boardError` without `session.error` is "reconnecting": no banner then, so a board that can't be read for long has to become "offline".
 - `commands`: hosts, jobs and themes stay. Views and refresh go.
 
@@ -92,7 +97,9 @@ Times in the conversation are "13:03" now, not "1:03 PM". `formatTimeShort` shou
 - `places`: Invitations, Product updates, News (each only if its kind is in use), People, Activity. `activeId` is one of those five, "settings" or null, so `ActiveKey` goes.
 - What stood under a heading becomes tabs on its page. Invitations: Overview, Review, Links, Sponsors, Emails. Product updates and News: Overview, Subscribers, Emails. "Emails" holds templates, sends, sender and rules. Shared links are part of Links.
 - `waiting` on Invitations: `{ count: pending, todo: "review", leadsTo: { href: modeHref(adminBase, "invitations", "review"), onSelect } }`. The numbers beside Links, Sponsors and People are totals and go to the pages.
-- `railActions` (New): each entry is the main button of its page already or becomes it. All stay in `commands` under Create.
+- `railActions` (New): each entry is the main button of its page already or becomes it. All stay in `commands` under Create, and only with `canWrite`: who can only look finds no command there that makes something, as today.
+- Addresses keep working. `?tab=shared` is Links now, so `parseTab` turns it into "links" (`task=new` and `task=edit` of a shared link still open its form), as it already turns "drafts" into "sends". `templates`, `sends` and `sender` open Emails on that part.
+- The older names of `AdminSection` keep working too, because websites pass them: "home", "dashboard", "codes" and "sponsors" are Invitations, "waitlist" is People. "email" lights up nothing: `activeId` null. The redirects in `routes.ts` stay as they are.
 - `footerExtra`, the pinned shared links with their switches: on Links, where each can be paused.
 - `footerExtra`, "Sending ready" and "Can't send email yet": in Settings under Sending, and on the page where somebody tries to send.
 - `footerExtra`, the address, light or dark and signing out: `SettingsShell` with `account={signOut ? { name: me.data?.email, onSignOut: signOut } : null}` and `colorScheme`. `ModeToggle` goes.
@@ -106,7 +113,19 @@ Times in the conversation are "13:03" now, not "1:03 PM". `formatTimeShort` shou
 
 `settings-page.tsx`: `SettingsShell`. The default sender, Brand, and Bounces and spam go in `ownSection={{ label: "Sending", icon: SentIcon, pane }}`, the agent card in `panes.agent`, database and backup in `panes.server`. Appearance and the server's address are the kit's rows.
 
-`tokens-bridge.css`: the rule on `.ck-shell` goes. The bridge also gives the canvas, the sidebar and the wells one color, so nothing in the shell stands out in MailKit: leave it out of the Mac app's `styles.css`, and keep it for websites that bring their own brand.
+The window: nothing to do for dragging. MailKit is the only one that doesn't write `sandbox: false`, and it is Electrobun's default, so its window has always been without that sandbox. The emails it shows are safe with it: both previews are an `<iframe sandbox>` without `allow-scripts`, the page's policy is `script-src 'self'` and holds in them as well, and Electrobun puts its own script only into the page and not into a frame. Never give those frames `allow-scripts`: beside `allow-same-origin` a script in an email could then reach the page, and through it the app.
+
+`tokens-bridge.css`: the rule on `.ck-shell` goes. Its tokens are the one good reason to set the kit's own, so the check wants that said, once, as the first line inside the rule:
+
+```css
+:root,
+:root[data-theme="light"],
+:root.dark {
+  /* companion-lint-allow kit-token: websites bring their own brand, and the kit's parts take its colors */
+  --ck-canvas: var(--mk-surface-muted);
+```
+
+The bridge also gives the canvas, the sidebar and the wells one color, so nothing in the shell stands out in MailKit: leave it out of the Mac app's `styles.css`, and keep it for websites that bring their own brand.
 
 The empty band at the bottom of the window needs no change in `web.ts`: with `desktopChrome` the shell now fills the window by itself. On a website it is as tall as its place on the page, and the sidebar stays in view while the page scrolls.
 
