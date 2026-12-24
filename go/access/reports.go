@@ -29,7 +29,7 @@ var (
 
 // AllowReport makes a request for a key that can only report on subject. by is
 // the key that may change the subject, as Caller gave it: by its id it is looked
-// up again, and it has to work still. What collects the key never passes it to
+// up again, and it has to work still. One without an id gets nothing. What collects the key never passes it to
 // anybody else. The key goes with its subject, and not with whoever had it made.
 func (s *Store) AllowReport(by Key, subject, holder string) (secret string, err error) {
 	if !by.Changes() || subject == "" {

@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref } from "react";
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
+import { OutOfSight } from "../primitives/out-of-sight.js";
 import { When } from "../time.js";
 import type { FoundServer, OpenAction, OpenView, WayView } from "./types.js";
 import { awayWords, problemWords, unusedWords } from "./words.js";
@@ -38,7 +39,7 @@ export function FirstScreen({ app, mark, view, onAction, keyHint, children }: Fi
       {open ? (
         // A server that is opened anew gets a new app: nothing of the one before is left in it.
         <div key={open.turn} hidden={!shown}>
-          {children}
+          <OutOfSight.Provider value={!shown}>{children}</OutOfSight.Provider>
         </div>
       ) : null}
       {!shown && view?.at !== "in" ? <Screen app={app} mark={mark} view={view} onAction={onAction} keyHint={keyHint} /> : null}

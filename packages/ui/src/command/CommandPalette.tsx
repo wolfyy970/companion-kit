@@ -3,6 +3,7 @@ import { Dialog, DialogBackdrop, DialogContent } from "@ui-sdk/react/dialog";
 import { Cancel01Icon, Search01Icon } from "@hugeicons/core-free-icons";
 import { Icon } from "../primitives/Icon.js";
 import { IconButton } from "../primitives/Button.js";
+import { useOutOfSight } from "../primitives/out-of-sight.js";
 import { formatShortcut } from "./shortcuts.js";
 
 export interface CommandItem {
@@ -101,6 +102,7 @@ export function CommandPalette({ open, onOpenChange, placeholder = "Type a comma
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const outOfSight = useOutOfSight();
 
   const ranked = useMemo(() => rankCommands(items, query), [items, query]);
   const groups = useMemo(() => groupCommands(ranked), [ranked]);
@@ -162,7 +164,7 @@ export function CommandPalette({ open, onOpenChange, placeholder = "Type a comma
   let cursor = -1;
 
   return (
-    <Dialog open={open} onOpenChange={(next) => onOpenChange(next)} modal closeOnOutsidePress>
+    <Dialog open={open && !outOfSight} onOpenChange={(next) => onOpenChange(next)} modal closeOnOutsidePress>
       <DialogBackdrop className="ck-palette-backdrop" />
       <DialogContent className="ck-palette" aria-label="Command palette" onKeyDown={onKeyDown}>
         <div className="ck-palette__head">

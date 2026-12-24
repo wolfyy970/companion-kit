@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Cancel01Icon } from "@hugeicons/core-free-icons";
 import { IconButton } from "./Button.js";
+import { useOutOfSight } from "./out-of-sight.js";
 
 export interface DialogProps {
   open: boolean;
@@ -27,7 +28,7 @@ export interface DialogProps {
  * Escape and a backdrop click close the dialog; focus moves inside on open.
  */
 export function Dialog({
-  open,
+  open: wanted,
   onOpenChange,
   title,
   description,
@@ -38,6 +39,7 @@ export function Dialog({
   className,
   children,
 }: DialogProps) {
+  const open = !useOutOfSight() && wanted;
   const titleId = useId();
   const descId = useId();
   const panelRef = useRef<HTMLDivElement>(null);

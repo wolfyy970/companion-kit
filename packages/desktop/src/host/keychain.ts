@@ -217,18 +217,26 @@ export function createSyncKeychainStore(
   }
 
   /** An account or a secret that isn't fit to be written down is refused before anything is started. */
-  function change(line: () => string): boolean {
+  function change(line: () => string): SpawnResult | null {
     let stdin: string;
     try {
       stdin = line();
     } catch {
-      return false;
+      return null;
     }
-    return securitySucceeded(run(stdin));
+    return run(stdin);
   }
 
-  const set = (account: string, secret: string) => change(() => addPasswordLine(service, account, secret));
-  const del = (account: string) => change(() => deletePasswordLine(service, account));
+  function set(account: string, secret: string): boolean {
+    const res = change(() => addPasswordLine(service, account, secret));
+    return res !== null && securitySucceeded(res);
+  }
+
+  /** From every service that `read` looks in, or an older one would give it back. True when none is left. */
+  function del(account: string): boolean {
+    const all = [service, ...legacyServices].map((from) => change(() => deletePasswordLine(from, account)));
+    return all.every((res) => res !== null && (securitySucceeded(res) || isMissing(res)));
+  }
 
   return {
     service,

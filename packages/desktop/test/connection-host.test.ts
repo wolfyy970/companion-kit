@@ -232,3 +232,22 @@ test("quitting while a real server is being asked hangs up on it", async () => {
   expect(saved).toEqual([]);
   void slow.stop(true);
 });
+
+test("the first save takes along what the app kept in its older folder", () =>
+  inFolder(async (base) => {
+    const [dir, older] = [join(base, "new"), join(base, "old")];
+    const windowBounds = { x: 10, y: 20, width: 900, height: 700 };
+    updateSettings(older, { theme: "dark", windowBounds, lastServerUrl: "http://attic.local:4400", hints: ["http://basil.lan:4400"] });
+    const store = settingsStore(dir, [older]);
+    expect(store.load()).toBeUndefined(); // The app is asked what it had before.
+    const last = { server: { id: "http://attic.local:4400", name: "Attic" } };
+    store.save(last);
+    expect(store.load()).toEqual(last);
+    expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"))).toMatchObject({ theme: "dark", windowBounds, lastServerUrl: "http://attic.local:4400", hints: ["http://basil.lan:4400"] });
+    // From then on the older folder is not asked, and it is as it was.
+    updateSettings(older, { theme: "light" });
+    store.save(null);
+    expect(store.load()).toBeNull();
+    expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).theme).toBe("dark");
+    expect(JSON.parse(readFileSync(join(older, "settings.json"), "utf8")).connection).toBeUndefined();
+  }));

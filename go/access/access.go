@@ -78,6 +78,9 @@ type Key struct {
 	StopsAt    *time.Time `json:"stops_at,omitempty"`
 
 	stoppedAt *time.Time
+	// itself marks what the app does by itself, which has no key. Only the calls
+	// here that are for that set it.
+	itself bool
 }
 
 // Sees reports whether a key may be shown anything at all.
@@ -106,7 +109,9 @@ type Querier interface {
 // Older is an app's keys from before this model. They keep working, with the
 // powers they had, until the app has none left and drops this.
 type Older interface {
-	Who(raw string) (Key, error) // ErrNoKey when it is not one of them
+	// Who finds one, and says that it is Older: without that it opens nothing.
+	// ErrNoKey when it is not one of them.
+	Who(raw string) (Key, error)
 	List() ([]Key, error)
 	Stop(id string) error // ErrNotFound when it is not one of them
 	Owners(q Querier) (int, error)
@@ -389,8 +394,11 @@ func (s *Store) Key(raw string) (Key, error) {
 // has it too, for the key of all agents.
 func (s *Store) Who(raw string) (Key, error) {
 	k, err := s.Key(raw)
-	if err == ErrNoKey && s.cfg.Older != nil { // and not one that was stopped here
-		return s.cfg.Older.Who(raw)
+	if err != ErrNoKey || s.cfg.Older == nil { // one that was stopped here is known here
+		return k, err
+	}
+	if k, err = s.cfg.Older.Who(raw); err == nil && !k.Older {
+		return Key{}, ErrNoKey // or it would pass for one from here
 	}
 	return k, err
 }
@@ -410,7 +418,7 @@ func (s *Store) insertKey(tx *sql.Tx, k Key) (Key, string, error) {
 // MakeOwnerKey makes a key for an owner's own device. This is the only time it is
 // seen. by is who is making it. Agents have AgentKey.
 func (s *Store) MakeOwnerKey(holder, by string) (k Key, raw string, err error) {
-	return s.makeOwnerKey(Key{Holder: by}, holder)
+	return s.makeOwnerKey(Key{Holder: by, itself: true}, holder)
 }
 
 func (s *Store) makeOwnerKey(by Key, holder string) (k Key, raw string, err error) {
@@ -433,7 +441,7 @@ func (s *Store) makeOwnerKey(by Key, holder string) (k Key, raw string, err erro
 // ReplaceKey gives a holder a new key and stops the old one. For the key of all
 // agents there is NewAgentKey.
 func (s *Store) ReplaceKey(id, by string) (k Key, raw string, err error) {
-	return s.replaceKey(Key{Holder: by}, id)
+	return s.replaceKey(Key{Holder: by, itself: true}, id)
 }
 
 func (s *Store) replaceKey(by Key, id string) (k Key, raw string, err error) {
@@ -465,10 +473,13 @@ func (s *Store) replaceKey(by Key, id string) (k Key, raw string, err error) {
 // transaction that gives something out on its word: it may have been stopped
 // since it was looked up. A key made here is known by its id, whatever else by
 // says, and its row stays when it is stopped, so it never passes for one that is
-// not from here. Those are the app's older keys, which the app looks up, and
-// what the app does by itself, which has no id. An id that nobody knows opens
-// nothing: that is also a key whose Older.Who forgot to say that it is older.
+// not from here. Those are the app's older keys, which the app looks up. One
+// that nobody knows opens nothing, whatever else it says, and neither does one
+// without an id. What the app does by itself has no key, and is marked.
 func (s *Store) stillWorks(tx *sql.Tx, by Key) error {
+	if by.itself {
+		return nil
+	}
 	// This comes first: the keys of a project that is being removed are stopped
 	// already, and the caller is told to try again. An app can have projects that
 	// are not here, and they can't be removed here.
@@ -479,11 +490,8 @@ func (s *Store) stillWorks(tx *sql.Tx, by Key) error {
 	}
 	now, err := s.keyBy(tx, "id", by.ID)
 	if errors.Is(err, ErrNotFound) {
-		switch {
-		case by.Older && s.cfg.Older != nil:
+		if by.Older && s.cfg.Older != nil {
 			return s.cfg.Older.Works(tx, by)
-		case by.ID == "":
-			return nil
 		}
 		return ErrNoKey
 	}

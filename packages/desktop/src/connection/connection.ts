@@ -96,8 +96,12 @@ interface Opened extends Target {
   key: string | null;
   turn: number;
   over: AbortController;
-  /** When a 401 last had the key checked. */
+  /** When an answer last had the server looked at: see `doubt`. */
   checkedAt: number;
+  /** `takenAt` when it was opened: a refusal is about the key as it was then, and not one that was typed since. */
+  taken: number;
+  /** What was wrong when it last didn't answer. Null once it has answered since. */
+  away: { problem: Problem; said?: string | undefined } | null;
 }
 
 /** One address on the list, with what it said itself. Once it is there it keeps its place. */
@@ -121,8 +125,10 @@ interface Now {
 const ASK_FOR_MS = 5000;
 /** How long a request may take before the server is looked at. */
 const SLOW_AFTER_MS = 8000;
-/** A server may answer one route with 401 for ever: between two checks of a key there is at least this long. */
+/** A server may answer one route with 401 or 503 for ever: between two looks at it there is at least this long. */
 const CHECK_AGAIN_MS = 30_000;
+/** What stands in front of a server says when that is gone. */
+const GONE = [502, 503, 504];
 /** An app that reads all the time shows that it does: this often at most, the windows hear when the server last answered. */
 const SAY_ANSWERED_MS = 20_000;
 const SEARCH_FOR_MS = 12_000;
@@ -343,10 +349,10 @@ export function createConnection(o: ConnectionOptions) {
     return way.open({
       existing: again || ((await way.has?.()) ?? false),
       signal,
-      say: (said) => show({ said }),
+      say: (said) => show({ said, problem: null }),
       ask: (question) =>
         new Promise((yes, no) => {
-          show({ at: "asking", trying: false, said: undefined, question: { ...question, id: ++questions } });
+          show({ at: "asking", trying: false, said: undefined, problem: null, question: { ...question, id: ++questions } });
           answered = yes;
           signal.addEventListener("abort", () => no(signal.reason as Error));
         }),
@@ -355,12 +361,13 @@ export function createConnection(o: ConnectionOptions) {
 
   /**
    * Tries a server: without a key, and only if it wants one, with the one typed for it or kept for it. `from` is where
-   * the person is meanwhile: with "in", what is open stays in use unless this says otherwise. What is tried `byItself`
-   * doesn't show until it comes to something.
+   * the person is meanwhile: with "in", what is open stays in use unless this says otherwise, and with "away" it says
+   * what is wrong until the server has answered. What is tried `byItself` doesn't show until it comes to something.
    */
   async function open(target: Target, typed: string | null, from: OpenView["at"], byItself = false): Promise<void> {
     const { server, way } = target;
-    const mine = begin({ at: from, server, trying: !byItself, ...(from === "away" && !way ? {} : { problem: null }) });
+    const wrong = from === "away" ? (opened?.away ?? { problem: now.problem }) : { problem: null };
+    const mine = begin({ at: from, server, trying: !byItself, ...wrong });
     const { signal } = calledOff;
     const over = () => mine !== turn;
 
@@ -413,9 +420,10 @@ export function createConnection(o: ConnectionOptions) {
     if (opened?.address !== address || opened.key !== key) {
       const before = opened;
       forget();
-      opened = { ...target, address, key, authorization: header, turn: mine, over: new AbortController(), checkedAt: -Infinity };
+      opened = { ...target, address, key, authorization: header, turn: mine, over: new AbortController(), checkedAt: -Infinity, taken: takenAt(address), away: null };
       if (before?.way) void closeUnused(before.way);
     }
+    opened.away = null;
     last = { ...(way ? { way: way.id } : { server: { id: server.id, name: server.name } }), at: stamp() };
     remember();
     become({ at: "in", trying: false, problem: null, said: undefined, question: undefined });
@@ -479,8 +487,9 @@ export function createConnection(o: ConnectionOptions) {
   }
 
   /**
-   * A request was answered with 401. That may be one route's own word, or something in between: only the app's check
-   * says whether it is the key. One check stands for all that come within CHECK_AGAIN_MS.
+   * A request was answered with 401, or with a word that the server is gone. That may be one route's own word, or
+   * something in between: only the app's check says whether it is the key, or the server. One check stands for all that
+   * come within CHECK_AGAIN_MS.
    */
   async function doubt(was: Opened): Promise<void> {
     // Either way: a clock that is set back must not put it off for long.
@@ -488,7 +497,9 @@ export function createConnection(o: ConnectionOptions) {
     was.checkedAt = time.now();
     const why = await lets(was.address, was.authorization, was.over.signal);
     if (opened !== was || !why) return;
-    return why === "wrong-key" || why === "needs-key" ? turnedDown(was) : lookAgain(was);
+    if (why === "wrong-key" || why === "needs-key") return turnedDown(was);
+    was.away = { problem: why }; // For who comes back to it from choosing another.
+    lookAgain(was);
   }
 
   /** A request came to nothing. Whether it is the server or only that request is for a look at the server to say. */
@@ -499,7 +510,7 @@ export function createConnection(o: ConnectionOptions) {
   /** The key of what is open doesn't work any more: it goes at once, whatever the person is doing. */
   async function turnedDown(was: Opened): Promise<void> {
     forget();
-    const taken = takenAt(was.address);
+    const { taken } = was;
     const key = was.way ? null : was.key;
     if (now.at !== "in" && now.at !== "away") {
       become({});
@@ -507,7 +518,7 @@ export function createConnection(o: ConnectionOptions) {
     }
     const mine = begin({ at: key ? "key" : "opening", server: was.server, trying: !key, problem: key ? "taken-back" : null });
     const kept = key ? await o.keys.get(was.address).catch(() => null) : null;
-    if (!key || (kept && kept !== key)) return mine === turn ? open(was, null, "opening") : undefined;
+    if (!key || (kept && (kept !== key || takenAt(was.address) !== taken))) return mine === turn ? open(was, null, "opening") : undefined;
     await drop(was.address, key, taken);
   }
 
@@ -516,6 +527,7 @@ export function createConnection(o: ConnectionOptions) {
    * neither is what only a person can put right: a way in that the app couldn't open, or a locked Keychain.
    */
   function notNow(target: Target, from: OpenView["at"], why: Problem, said?: string): void {
+    if (opened?.server.id === target.server.id) opened.away = { problem: why, said };
     if (from === "choosing" || from === "key") return become({ at: from, trying: false, problem: why, said, question: undefined });
     if (from === "in") remember(); // With the time it last answered.
     failures = from === "away" ? failures + 1 : 0;
@@ -575,7 +587,7 @@ export function createConnection(o: ConnectionOptions) {
         const target = lastTarget();
         // From a key or a question, back to the list. From the list, back to what was open.
         if (!target || (!opened && now.at !== "choosing")) return act({ do: "choose" });
-        return open(target, null, opened ? "in" : "opening");
+        return open(target, null, !opened ? "opening" : opened.away ? "away" : "in");
       }
       case "sign-out": {
         const was = opened;
@@ -646,10 +658,14 @@ export function createConnection(o: ConnectionOptions) {
         off();
       }
       signal.throwIfAborted();
-      last!.at = stamp();
-      if (Math.abs(time.now() - toldAt) >= SAY_ANSWERED_MS) tell();
-      if (response.status === 401) void doubt(to);
-      return new Response(response.body && until(signal, response.body), { status: response.status, statusText: response.statusText, headers: response.headers });
+      const { status } = response;
+      // An answer that refuses, or says that something is wrong, isn't one that something was read from.
+      if (response.ok || status === 304) {
+        last!.at = stamp();
+        if (Math.abs(time.now() - toldAt) >= SAY_ANSWERED_MS) tell();
+      }
+      if (status === 401 || GONE.includes(status)) void doubt(to);
+      return new Response(response.body && until(signal, response.body), { status, statusText: response.statusText, headers: response.headers });
     },
 
     /** The app is quitting: nothing goes on and nothing more is said. */

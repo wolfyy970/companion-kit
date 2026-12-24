@@ -27,7 +27,7 @@ const (
 // AgentKey is the key of all agents with this access, read or write, for its
 // owner to copy. It is made the first time, and the same one after that.
 func (s *Store) AgentKey(access, by string) (k Key, raw string, err error) {
-	return s.agentKey(Key{Holder: by}, access)
+	return s.agentKey(Key{Holder: by, itself: true}, access)
 }
 
 func (s *Store) agentKey(by Key, access string) (k Key, raw string, err error) {
@@ -49,7 +49,7 @@ func (s *Store) agentKey(by Key, access string) (k Key, raw string, err error) {
 // have. The old one goes on working for a day, or stops now if somebody else may
 // have it.
 func (s *Store) NewAgentKey(access string, now bool, by string) (k Key, raw string, err error) {
-	return s.newAgentKey(Key{Holder: by}, access, now)
+	return s.newAgentKey(Key{Holder: by, itself: true}, access, now)
 }
 
 func (s *Store) newAgentKey(by Key, access string, now bool) (k Key, raw string, err error) {

@@ -14,6 +14,7 @@ import { CommandPalette, type CommandItem } from "../command/CommandPalette.js";
 import { detectPlatform, dispatchShortcut, formatShortcut, isEditableTarget } from "../command/shortcuts.js";
 import { Icon } from "../primitives/Icon.js";
 import { IconButton } from "../primitives/Button.js";
+import { useOutOfSight } from "../primitives/out-of-sight.js";
 import { SearchButton } from "../primitives/SearchButton.js";
 import { ConnectionBanner } from "../status/ConnectionBanner.js";
 import { ServerState } from "../status/ServerState.js";
@@ -153,6 +154,8 @@ function Frame<Id extends string>({
   const drawerRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);
   const narrow = useNarrow(shellRef);
+  // While another server is chosen, `FirstScreen` keeps the app out of sight. Its keys are not the person's then.
+  const outOfSight = useOutOfSight();
   const [railCollapsed, setRailCollapsed] = useState(lastCollapsed);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searching, setSearching] = useState(false);
@@ -160,7 +163,7 @@ function Frame<Id extends string>({
   useEffect(() => setPlatform(detectPlatform()), []);
 
   const collapsed = railCollapsed && !narrow;
-  const drawer = drawerOpen && narrow;
+  const drawer = drawerOpen && narrow && !outOfSight;
   // The types refuse a place called "settings" unless an id is any string. This is for there.
   const places = useMemo(() => given.filter((p) => (p.id as string) !== "settings"), [given]);
 
@@ -183,12 +186,9 @@ function Frame<Id extends string>({
     setRailCollapsed((v) => (lastCollapsed = !v));
   }, [narrow]);
 
-  // While another server is chosen, `FirstScreen` keeps the app out of sight. Its keys are not the person's then.
-  const outOfSight = () => Boolean(shellRef.current?.closest("[hidden]"));
-
   useEffect(() => {
+    if (outOfSight) return;
     const handler = (e: KeyboardEvent) => {
-      if (outOfSight()) return;
       const handlers: Record<string, (() => void) | undefined> = {
         toggleRail,
         refresh: onRefresh,
@@ -201,19 +201,20 @@ function Frame<Id extends string>({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [onRefresh, openSettings, places, select, toggleRail]);
+  }, [onRefresh, openSettings, outOfSight, places, select, toggleRail]);
 
   // Esc closes the drawer first, then the inspector. A dialog or a menu that took the key keeps it.
   const closeInspector = inspector?.onClose;
   useEffect(() => {
+    if (outOfSight) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || outOfSight()) return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       if (drawer) setDrawerOpen(false);
       else closeInspector?.();
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [drawer, closeInspector]);
+  }, [drawer, closeInspector, outOfSight]);
 
   // While the drawer is open the focus is in it and the page behind it stays put. Afterwards both are as before.
   useEffect(() => {

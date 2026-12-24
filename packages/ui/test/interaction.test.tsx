@@ -321,6 +321,43 @@ describe("AppShell in the first screen", () => {
   });
 });
 
+describe("Dialogs of an app that is out of sight", () => {
+  const server = { id: "http://attic.local:4400", name: "attic", address: "attic.local" };
+  const view = (at: OpenView["at"]): OpenView => ({ at, server: at === "in" ? server : null, trying: false, problem: null, open: { server, turn: 1 }, back: at === "choosing", found: [], search: "done", ways: [] });
+  const kinds: Record<string, (close: (open: boolean) => void) => React.ReactNode> = {
+    Dialog: (close) => <Dialog open onOpenChange={close} title="Half written" />,
+    ConfirmDialog: (close) => <ConfirmDialog open onOpenChange={close} actionId="x" title="Half written" confirmLabel="Go" onConfirm={() => undefined} />,
+    CommandPalette: (close) => <CommandPalette open onOpenChange={close} placeholder="Half written" items={[]} />,
+  };
+  for (const [name, dialog] of Object.entries(kinds)) {
+    it(`${name} isn't shown, leaves Escape alone, and is there again with the app`, async () => {
+      const closed: unknown[] = [];
+      const app = (at: OpenView["at"]) => (
+        <FirstScreen app="Notes" mark="N" view={view(at)} onAction={() => undefined}>
+          {dialog((open) => void closed.push(open))}
+        </FirstScreen>
+      );
+      const there = () => win.document.body.innerHTML.includes("Half written");
+      const show = (at: OpenView["at"]) =>
+        act(async () => {
+          root.render(app(at));
+          await new Promise((r) => setTimeout(r, 20)); // What is closed goes a moment later.
+        });
+      const { root } = render(app("in"));
+      expect(there()).toBe(true);
+      await show("choosing");
+      expect(there()).toBe(false);
+      expect(win.document.body.style.overflow).not.toBe("hidden");
+      const field = win.document.querySelector("input") ?? win.document.body;
+      key(field as unknown as EventTarget, "Escape");
+      expect(closed).toEqual([]);
+      await show("in");
+      expect(there()).toBe(true);
+      act(() => root.unmount());
+    });
+  }
+});
+
 describe("Tabs in the DOM", () => {
   /** Goes through three tabs with the keys, and says which was open and focused after each. */
   function press(node: (value: string, onChange: (v: string) => void) => React.ReactNode, keys: string[]) {

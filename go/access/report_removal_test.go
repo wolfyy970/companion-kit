@@ -62,8 +62,8 @@ func TestStoppedWriterCannotAllowReportAfterRemoval(t *testing.T) {
 }
 
 func TestAppWriterCanAllowReportWithoutRegisteredProject(t *testing.T) {
-	w := open(t, nil)
-	writer := Key{Access: Write, Project: "external", Holder: "Writer", Older: true}
+	w := open(t, func(c *Config) { c.Older = &olderKeys{owners: 1} })
+	writer := Key{ID: "old", Access: Write, Project: "external", Holder: "Writer", Older: true}
 	secret, err := w.AllowReport(writer, "backup", "Backup")
 	w.must(err)
 	_, raw, err := w.Collect(secret)

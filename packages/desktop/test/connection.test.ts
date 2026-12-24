@@ -155,6 +155,123 @@ test("a request that gets no answer has the server looked at, and what was shown
   expect(t.see()).toMatchObject({ at: "in", open });
 });
 
+test("going back to a server that was away says that it is away until it has answered", async () => {
+  const t = await openedOnA();
+  const { open } = t.see();
+  t.net.at.set(A, () => json({}, 503));
+  await t.connection.fetch("/v1/notes").catch(() => {});
+  await settle();
+  expect(t.see()).toMatchObject({ at: "away", problem: "trouble", open });
+  await t.connection.act({ do: "choose" });
+  const slow = gate();
+  t.net.at.set(A, async (req, key) => (await slow.shut, server(["key-a"])(req, key)));
+  const seen: string[] = [];
+  const off = t.connection.watch((v) => seen.push(`${v.at} ${v.problem} ${v.trying}`));
+  seen.length = 0;
+  const back = t.connection.act({ do: "back" });
+  await settle();
+  expect(seen).toEqual(["away trouble true"]);
+  slow.open();
+  await back;
+  expect(seen.at(-1)).toBe("in null false");
+  off();
+  // And once it has answered, nothing is left of that.
+  await t.connection.act({ do: "choose" });
+  void t.connection.act({ do: "back" });
+  expect(t.see()).toMatchObject({ at: "in", problem: null });
+  await settle();
+  expect(t.see()).toMatchObject({ at: "in", trying: false, open });
+});
+
+test("a server that was heard to be away while another was chosen isn't said to be live after Back", async () => {
+  const t = await openedOnA();
+  await t.connection.act({ do: "choose" });
+  t.net.at.delete(A);
+  await t.connection.act({ do: "address", address: A });
+  expect(t.see()).toMatchObject({ at: "choosing", problem: "no-answer" });
+  void t.connection.act({ do: "back" });
+  expect(t.see()).toMatchObject({ at: "away", problem: "no-answer", trying: true });
+  await settle();
+  expect(t.see()).toMatchObject({ at: "away", problem: "no-answer", trying: false });
+});
+
+test("a way in that was away has its own words back after Back, until it says something new", async () => {
+  let broken = false;
+  const say = gate();
+  const way: Way = {
+    id: "mac",
+    label: "Use this Mac",
+    about: "",
+    open: async (o) => {
+      if (!broken) return { address: A, key: "key-a" };
+      if (said++) {
+        await say.shut;
+        o.say("Starting…");
+      }
+      throw new Error("The disk is full.");
+    },
+  };
+  let said = 0;
+  const t = setUp({ ways: [way] });
+  t.net.at.set(A, server(["key-a"]));
+  t.connection.start();
+  await t.connection.act({ do: "way", way: "mac" });
+  expect(t.see().at).toBe("in");
+  broken = true;
+  t.net.at.delete(A);
+  await t.connection.fetch("/v1/notes").catch(() => {});
+  await settle();
+  expect(t.see()).toMatchObject({ at: "away", problem: "way", said: "The disk is full." });
+  await t.connection.act({ do: "choose" });
+  const back = t.connection.act({ do: "back" });
+  await settle();
+  expect(t.see()).toMatchObject({ at: "away", trying: true, problem: "way", said: "The disk is full." });
+  const seen: unknown[] = [];
+  t.connection.watch((v) => v.said === "Starting…" && seen.push(v.problem));
+  say.open();
+  await back;
+  expect(seen).toEqual([null]); // What it is doing isn't what went wrong.
+});
+
+test("only an answer with something in it counts as read", async () => {
+  const t = await openedOnA();
+  const good = server(["key-a"]);
+  const statuses: Record<string, number> = { "/401": 401, "/403": 403, "/404": 404, "/500": 500, "/502": 502, "/503": 503, "/200": 200, "/304": 304 };
+  t.net.at.set(A, (req, key) => {
+    const status = statuses[new URL(req.url).pathname];
+    return status ? new Response(null, { status }) : good(req, key);
+  });
+  for (const path of Object.keys(statuses)) {
+    await t.time.pass(60_000);
+    const before = t.see().answeredAt;
+    expect((await t.connection.fetch(path)).status).toBe(statuses[path]!);
+    // Read before the look at the server that some of them lead to: that one does read something.
+    const after = t.see().answeredAt;
+    expect([path, after === before]).toEqual([path, statuses[path]! > 304]);
+    await settle();
+  }
+});
+
+test("what stands in front of the server says that it is gone: it is looked at, and one route that says so costs little", async () => {
+  for (const status of [502, 503, 504]) {
+    const t = await openedOnA();
+    const { open } = t.see();
+    t.net.at.set(A, () => json({}, status));
+    expect((await t.connection.fetch("/v1/notes")).status).toBe(status);
+    await settle();
+    expect(t.see()).toMatchObject({ at: "away", problem: "trouble", open });
+  }
+  const t = await openedOnA();
+  const good = server(["key-a"]);
+  t.net.at.set(A, (req, key) => (new URL(req.url).pathname === "/v1/busy" ? json({}, 503) : good(req, key)));
+  const seen = new Set<string>();
+  t.connection.watch((v) => seen.add(`${v.at} ${v.trying}`));
+  for (let i = 0; i < 20; i++) await t.connection.fetch("/v1/busy");
+  await settle();
+  expect(checks(t)).toBe(2); // When it opened, and one look for all of them.
+  expect([...seen]).toEqual(["in false"]);
+});
+
 test("the windows hear when the server last answered, and not at every request", async () => {
   const t = await openedOnA();
   const heard: Array<string | undefined> = [];
@@ -233,6 +350,32 @@ test("an old refusal cannot erase the same key accepted again while the read is 
   const next = createConnection(t.options);
   await next.start();
   expect({ saved, at: next.view().at, server: next.view().open?.server.id }).toEqual({ saved: "key-a", at: "in", server: A });
+});
+
+test("an old refusal cannot erase the same key typed again while the check behind it was under way", async () => {
+  const t = await openedOnA();
+  const slow = gate();
+  const good = server(["key-a"]);
+  let first = true;
+  t.net.at.set(A, async (req, key) => {
+    if (new URL(req.url).pathname === "/v1/stray") return json({}, 401);
+    if (key !== "key-a" || !first) return good(req, key);
+    first = false;
+    await slow.shut;
+    return json({}, 401);
+  });
+  await t.connection.fetch("/v1/stray");
+  await settle();
+  // Meanwhile the entry is gone from the Keychain, and the person types the same key again. It works.
+  t.keys.delete(A);
+  await t.connection.act({ do: "choose" });
+  await t.connection.act({ do: "address", address: A });
+  await t.connection.act({ do: "key", server: A, key: "key-a" });
+  expect(t.see().at).toBe("in");
+  slow.open();
+  await settle();
+  expect(t.keys.get(A)).toBe("key-a");
+  expect(t.see()).toMatchObject({ at: "in", open: { server: { id: A } } });
 });
 
 test("one stray 401 reaches the app as it is, is not sent again, and costs no key", async () => {

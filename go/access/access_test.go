@@ -66,6 +66,19 @@ func (w *world) oldKey(access, project, holder, by string) (k Key, raw string, e
 	return k, raw, err
 }
 
+// writer is a key that changes what belongs to a project, which is added if it
+// isn't here.
+func (w *world) writer(project string) Key {
+	w.Helper()
+	if _, err := FindProject(w.db, project); err != nil {
+		_, err := w.AddProject(project, project)
+		w.must(err)
+	}
+	k, _, err := w.oldKey(Write, project, "Claude", "Owner")
+	w.must(err)
+	return k
+}
+
 func (w *world) must(err error) {
 	w.Helper()
 	if err != nil {
@@ -121,7 +134,7 @@ func TestAReportKeyGoesWhereItsSubjectGoes(t *testing.T) {
 		_, err := w.AddProject(id, id)
 		w.must(err)
 	}
-	secret, err := w.AllowReport(Key{Access: Write, Project: "shop", Holder: "Claude"}, "backup", "Backup")
+	secret, err := w.AllowReport(w.writer("shop"), "backup", "Backup")
 	w.must(err)
 	k, raw, err := w.Collect(secret)
 	w.must(err)
@@ -131,6 +144,7 @@ func TestAReportKeyGoesWhereItsSubjectGoes(t *testing.T) {
 	listed := func() string {
 		keys, err := w.Keys()
 		w.must(err)
+		keys = slices.DeleteFunc(keys, func(k Key) bool { return k.Access != Report })
 		if len(keys) != 1 {
 			t.Fatalf("the owner is shown %+v", keys)
 		}
@@ -376,10 +390,29 @@ func (forgetful) Who(string) (Key, error) {
 	return Key{ID: "old", Access: Owner, Holder: "Phone"}, nil
 }
 
-func TestAnOlderKeyThatIsNotSaidToBeOneGivesNothingOut(t *testing.T) {
+func TestAnOlderKeyThatIsNotSaidToBeOneOpensNothing(t *testing.T) {
 	w := open(t, func(c *Config) { c.Older = &forgetful{olderKeys{owners: 1}} })
-	k, err := w.Who("old")
-	w.must(err)
+	w.must(add(w, "shop", "Shop"))
+	_, err := w.Who("old")
+	w.is(err, ErrNoKey)
+	mux := http.NewServeMux()
+	w.Handle(mux)
+	for _, call := range []string{"GET /v1/me", "GET /v1/keys", "DELETE /v1/keys/old", "GET /v1/agents", "DELETE /v1/projects/shop"} {
+		method, path, _ := strings.Cut(call, " ")
+		r := httptest.NewRequest(method, path, nil)
+		r.Header.Set("Authorization", "Bearer old")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		if rec.Code != 401 || !strings.Contains(rec.Body.String(), ErrNoKey.Error()) {
+			t.Errorf("%s: %d %s", call, rec.Code, rec.Body)
+		}
+	}
+	if projects, err := w.Projects(); err != nil || len(projects) != 1 {
+		t.Errorf("projects %+v, %v", projects, err)
+	}
+
+	// An app that takes it in by a way of its own gets nothing out with it either.
+	k := Key{ID: "old", Access: Owner, Holder: "Phone"}
 	_, err = w.AllowReport(k, "backup", "Backup")
 	w.is(err, ErrNoKey)
 	k.Older = true
@@ -390,6 +423,37 @@ func TestAnOlderKeyThatIsNotSaidToBeOneGivesNothingOut(t *testing.T) {
 	w = open(t, nil)
 	_, err = w.AllowReport(k, "backup", "Backup")
 	w.is(err, ErrNoKey)
+}
+
+// What the app does by itself has no key. Only the calls that are for that are
+// taken for it, and not a key without an id that somebody handed on.
+func TestAKeyWithoutAnIDGivesNothingOut(t *testing.T) {
+	for what, older := range map[string]Older{"without older keys": nil, "with older keys": &olderKeys{owners: 1}} {
+		t.Run(what, func(t *testing.T) {
+			w := open(t, func(c *Config) { c.Older = older })
+			mine, _, err := w.MakeOwnerKey("Mac", "The app")
+			w.must(err)
+			nobody := Key{Access: Owner, Holder: "Phone"}
+			for name, call := range map[string]func() error{
+				"a key for a machine":  func() error { _, err := w.AllowReport(nobody, "backup", "Backup"); return err },
+				"an owner key":         func() error { _, _, err := w.makeOwnerKey(nobody, "Phone"); return err },
+				"another in its place": func() error { _, _, err := w.replaceKey(nobody, mine.ID); return err },
+				"the key of all":       func() error { _, _, err := w.agentKey(nobody, Read); return err },
+				"a new one of those":   func() error { _, _, err := w.newAgentKey(nobody, Write, true); return err },
+			} {
+				if err := call(); !errors.Is(err, ErrNoKey) {
+					t.Errorf("%s was given out: %v", name, err)
+				}
+			}
+			// The app itself goes on as before.
+			_, _, err = w.AgentKey(Read, "The app")
+			w.must(err)
+			_, _, err = w.NewAgentKey(Read, true, "The app")
+			w.must(err)
+			_, _, err = w.ReplaceKey(mine.ID, "The app")
+			w.must(err)
+		})
+	}
 }
 
 // olderKeys are an app's keys from before.
@@ -441,7 +505,7 @@ func TestAReportKeyGoesWithItsSubject(t *testing.T) {
 	w := open(t, nil)
 	_, err := w.AddProject("shop", "Shop")
 	w.must(err)
-	writer := Key{Access: Write, Project: "shop", Holder: "Claude"}
+	writer := w.writer("shop")
 	_, err = w.AllowReport(Key{Access: Read, Project: "shop"}, "backup", "Backup")
 	w.is(err, ErrNotAllowed)
 
@@ -476,7 +540,7 @@ func TestRemovingAProjectTakesItsRequestsToo(t *testing.T) {
 	})
 	_, err := w.AddProject("shop", "Shop")
 	w.must(err)
-	secret, err := w.AllowReport(Key{Access: Write, Project: "shop", Holder: "Claude"}, "backup", "Backup")
+	secret, err := w.AllowReport(w.writer("shop"), "backup", "Backup")
 	w.must(err)
 	_, raw, err := w.oldKey(Read, "shop", "Claude", "x")
 	w.must(err)
@@ -901,7 +965,7 @@ func TestAddress(t *testing.T) {
 func TestAReportKeyIsCollectedOnceInTenMinutes(t *testing.T) {
 	w := open(t, nil)
 	after := func(wait time.Duration) (string, error) {
-		secret, err := w.AllowReport(Key{Access: Write, Project: "shop", Holder: "Claude"}, "backup", "Backup")
+		secret, err := w.AllowReport(w.writer("shop"), "backup", "Backup")
 		w.must(err)
 		w.now = w.now.Add(wait)
 		_, raw, err := w.Collect(secret)
@@ -968,7 +1032,7 @@ func (w *world) collects(h http.Handler, addr, says, secret string, headers ...s
 }
 
 func (w *world) reports() string {
-	secret, err := w.AllowReport(Key{Access: Write, Project: "shop", Holder: "Claude"}, "backup", "Backup")
+	secret, err := w.AllowReport(w.writer("shop"), "backup", "Backup")
 	w.must(err)
 	return secret
 }
