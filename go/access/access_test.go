@@ -1,0 +1,672 @@
+package access
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+type world struct {
+	*testing.T
+	*Store
+	now   time.Time
+	asked []Request
+}
+
+func open(t *testing.T, change func(*Config)) *world {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "app.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	w := &world{T: t, now: time.Date(2026, 3, 4, 9, 41, 0, 0, time.UTC)}
+	cfg := Config{App: "Notes", Prefix: "nt", Now: func() time.Time { return w.now }, Asked: func(r Request) { w.asked = append(w.asked, r) }}
+	if change != nil {
+		change(&cfg)
+	}
+	if w.Store, err = Open(db, cfg); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func (w *world) must(err error) {
+	w.Helper()
+	if err != nil {
+		w.Fatal(err)
+	}
+}
+
+func (w *world) is(err, want error) {
+	w.Helper()
+	if !errors.Is(err, want) {
+		w.Errorf("got %v, want %v", err, want)
+	}
+}
+
+func (w *world) ask(a Ask) (string, Request) {
+	w.Helper()
+	secret, r, err := w.Ask(a)
+	w.must(err)
+	return secret, r
+}
+
+var shop = Ask{Project: "shop", Name: "Shop", Access: Write, Holder: "Claude"}
+
+func TestARequestRunsOutBeforeAndAfterItIsAllowed(t *testing.T) {
+	w := open(t, nil)
+	secret, r := w.ask(shop)
+	if len(w.asked) != 1 || w.asked[0].Phrase != r.Phrase || !r.NewProject {
+		t.Errorf("the owner was told of %+v", w.asked)
+	}
+	w.now = w.now.Add(requestLife)
+	_, err := w.Answer(r.ID, true, "", "Owner")
+	w.is(err, ErrNotFound)
+	_, _, err = w.Collect(secret)
+	w.is(err, ErrExpired)
+
+	secret, r = w.ask(shop)
+	w.now = w.now.Add(requestLife - time.Second)
+	_, err = w.Answer(r.ID, true, "", "Owner")
+	w.must(err)
+	w.now = w.now.Add(requestLife - time.Second) // longer than it had to be allowed
+	k, raw, err := w.Collect(secret)
+	w.must(err)
+	if k.Access != Write || k.Project != "shop" || k.MadeBy != "Owner" || !strings.HasPrefix(raw, "nt_rw_") {
+		t.Errorf("collected %+v", k)
+	}
+
+	secret, r = w.ask(shop)
+	if r.NewProject {
+		t.Error("shop is there already")
+	}
+	_, err = w.Answer(r.ID, true, "", "Owner")
+	w.must(err)
+	w.now = w.now.Add(requestLife)
+	_, _, err = w.Collect(secret)
+	w.is(err, ErrExpired)
+}
+
+func TestARefusedProjectIsNotAdded(t *testing.T) {
+	w := open(t, nil)
+	secret, r := w.ask(shop)
+	_, err := w.Answer(r.ID, false, "", "Owner")
+	w.must(err)
+	_, _, err = w.Collect(secret)
+	w.is(err, ErrRefused)
+	if p, err := w.Projects(); err != nil || len(p) != 0 {
+		t.Errorf("projects %v, %v", p, err)
+	}
+}
+
+func TestAPhraseIsAllowedOnTheServersOwnMachine(t *testing.T) {
+	w := open(t, nil)
+	secret, r := w.ask(Ask{Access: Owner, Holder: "Mira's Mac"})
+	_, err := w.AllowPhrase("wrong-phrase-10", "here")
+	w.is(err, ErrNotFound)
+	_, err = w.AllowPhrase("  "+strings.ToUpper(r.Phrase)+"\n", "here")
+	w.must(err)
+	k, _, err := w.Collect(secret)
+	w.must(err)
+	if k.Access != Owner || k.Project != "" {
+		t.Errorf("collected %+v", k)
+	}
+}
+
+// What the owner reads when they decide can't be dressed up as something else.
+func TestTheOwnerIsNotMisled(t *testing.T) {
+	w := open(t, nil)
+	_, err := w.AddProject("shop", "Shop")
+	w.must(err)
+	if _, r := w.ask(Ask{Project: "shop", Name: "Your bank", Access: Read, Holder: "x"}); r.ProjectName != "Shop" {
+		t.Errorf("a project that is there was shown as %q", r.ProjectName)
+	}
+	for what, a := range map[string]Ask{
+		"another project's name":  {Project: "shop-2", Name: "SHOP", Access: Read, Holder: "x"},
+		"two lines":               {Project: "a", Name: "A\nAllowed already", Access: Read, Holder: "x"},
+		"a character nobody sees": {Project: "a", Name: "Sh\u034fop", Access: Read, Holder: "x"},
+		"only what nobody sees":   {Project: "a", Name: "\u200d\u200d", Access: Read, Holder: "x"},
+		"a blank that is a sign":  {Project: "a", Name: "A\u2800", Access: Read, Holder: "x"},
+		"hidden characters":       {Project: "a", Name: "A\u202eB", Access: Read, Holder: "x"},
+		"a holder that is a page": {Project: "a", Access: Read, Holder: strings.Repeat("x", 81)},
+		"no holder":               {Project: "a", Access: Read, Holder: " "},
+		"an id with spaces":       {Project: "a b", Access: Read, Holder: "x"},
+		"an owner of a project":   {Project: "shop", Access: Owner, Holder: "x"},
+		"a report key":            {Project: "shop", Access: Report, Holder: "x"},
+	} {
+		var input *InputError
+		if _, _, err := w.Ask(a); !errors.As(err, &input) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	// Two may ask for the same name at once. Only the first allowed gets it.
+	_, one := w.ask(Ask{Project: "a", Name: "Same", Access: Read, Holder: "x"})
+	_, two := w.ask(Ask{Project: "b", Name: "same", Access: Read, Holder: "x"})
+	_, err = w.Answer(one.ID, true, "", "Owner")
+	w.must(err)
+	if _, err := w.Answer(two.ID, true, "", "Owner"); err == nil {
+		t.Error("two projects have the same name")
+	}
+}
+
+// The owner goes by the name, so nobody gets one that can be taken for another.
+// Every alphabet is as good as any other.
+func TestNoProjectPassesForAnother(t *testing.T) {
+	w := open(t, nil)
+	for id, name := range map[string]string{"shop": "Shop", "ai": "AI tools", "store": "\u043c\u0430\u0433\u0430\u0437\u0438\u043d", "books": "\u06a9\u062a\u0627\u0628\u200c\u0647\u0627", "love": "Shop \u2764\ufe0f"} {
+		_, err := w.AddProject(id, name)
+		w.must(err)
+	}
+	for what, name := range map[string]string{
+		"capitals":                     "SHOP",
+		"two spaces":                   "AI  tools",
+		"a Cyrillic letter":            "Sh\u043ep",
+		"a Cyrillic capital":           "\u0405hop",
+		"a Greek letter":               "Sh\u03bfp",
+		"wide letters":                 "\uff33\uff48\uff4f\uff50",
+		"a small l for a capital I":    "Al tools",
+		"a joiner between letters":     "Sh\u200dop",
+		"another alphabet's lookalike": "MA\u0413A3\u0418\u041d",
+		"a word without its joiner":    "\u06a9\u062a\u0627\u0628\u0647\u0627",
+		"the heart without its colour": "Shop \u2764",
+	} {
+		var input *InputError
+		if _, _, err := w.Ask(Ask{Project: "other", Name: name, Access: Read, Holder: "x"}); !errors.As(err, &input) {
+			t.Errorf("%s: %q was accepted (%v)", what, name, err)
+		}
+		if _, err := w.AddProject("other", name); !errors.As(err, &input) {
+			t.Errorf("%s: %q was added (%v)", what, name, err)
+		}
+	}
+	for i, name := range []string{"Shop 2", "Shops", "Caf\u00e9", "\u5e97", "\u0645\u062a\u062c\u0631", "\u0926\u0941\u0915\u093e\u0928", "\u039c\u03b1\u03b3\u03b1\u03b6\u03af", "\uc0c1\uc810", "\U0001f469\u200d\U0001f4bb"} {
+		if _, err := w.AddProject(fmt.Sprintf("fine-%d", i), name); err != nil {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}
+
+func TestOneAddressCantTakeEveryPlace(t *testing.T) {
+	c := newCrowd(t, nil)
+	for i := range maxAsks {
+		c.may(true, "192.0.2.7", "", fmt.Sprintf("ask %d", i))
+	}
+	c.may(false, "192.0.2.7", "", "one more")
+	c.may(true, "192.0.2.8", "", "another machine")
+	if len(c.asked) != maxAsks+1 {
+		t.Errorf("the owner was told %d times", len(c.asked))
+	}
+	// Refusing makes no room for more of the same. Allowing does.
+	waiting, err := c.Waiting()
+	c.must(err)
+	_, err = c.Answer(waiting[0].ID, false, "", "Owner")
+	c.must(err)
+	c.may(false, "192.0.2.7", "", "after one was refused")
+	_, err = c.Answer(waiting[1].ID, true, "", "Owner")
+	c.must(err)
+	c.may(true, "192.0.2.7", "", "after one was allowed")
+}
+
+// Machines at home share a network, and every link-local address does.
+func TestOneMachineDoesNotUseUpItsNeighboursAllowance(t *testing.T) {
+	for one, neighbour := range map[string]string{"2001:db8:1:2::1": "2001:db8:1:2::2", "fe80::1%en0": "fe80::2%en0", "192.0.2.7": "192.0.2.8"} {
+		c := newCrowd(t, nil)
+		for range maxAsks {
+			c.may(true, one, "", "asking")
+		}
+		waiting, err := c.Waiting()
+		c.must(err)
+		for _, r := range waiting {
+			_, err := c.Answer(r.ID, false, "", "Owner")
+			c.must(err)
+		}
+		for range triesAllowed {
+			c.send(one, "", "/v1/connect/key", `{"request":"guess"}`)
+		}
+		c.may(false, one, "", "the one that asked and guessed")
+		c.may(true, neighbour, "", "its neighbour")
+	}
+}
+
+// One machine may have as many addresses as it likes, or invent them when the
+// server listens to what a proxy says. An honest request keeps its place all
+// the same, whether it was there first or comes when everything is taken.
+func TestAnHonestRequestKeepsItsPlace(t *testing.T) {
+	many := func(format string) func(int) (string, string) {
+		return func(i int) (string, string) { return fmt.Sprintf(format, i+0x100), "" }
+	}
+	for what, x := range map[string]struct {
+		flood          func(int) (addr, says string)
+		honest, says   string
+		proxied, polls bool // polls says that the flood comes back for each request too
+	}{
+		"from the same IPv6 network":       {flood: many("2001:db8:1:2::%x"), honest: "2001:db8:1:2::1"},
+		"from another IPv6 network":        {flood: many("2001:db8:1:2::%x"), honest: "2001:db8:9:9::1", polls: true},
+		"over IPv4":                        {flood: many("2001:db8:1:2::%x"), honest: "192.0.2.1", polls: true},
+		"from the same IPv4 network":       {flood: func(i int) (string, string) { return fmt.Sprintf("192.0.2.%d", 2+i%250), "" }, honest: "192.0.2.1"},
+		"through the proxy, others direct": {flood: func(i int) (string, string) { return "192.0.2.7", fmt.Sprintf("203.%d.%d.9", i/200, i%200) }, honest: "127.0.0.1", says: "198.51.100.4", proxied: true, polls: true},
+	} {
+		for _, first := range []bool{true, false} {
+			c := newCrowd(t, func(cfg *Config) { cfg.ThroughProxy = x.proxied })
+			flood := func(from, to int) {
+				for i := from; i < to; i++ {
+					addr, says := x.flood(i)
+					if _, secret := c.send(addr, says, "/v1/connect", good); x.polls && secret != "" {
+						c.send(addr, says, "/v1/connect/key", `{"request":"`+secret+`"}`)
+					}
+				}
+			}
+			if !first {
+				flood(0, maxWaiting+8)
+			}
+			code, secret := c.send(x.honest, x.says, "/v1/connect", good)
+			if code != 200 {
+				t.Fatalf("%s, first=%v: %d", what, first, code)
+			}
+			poll := func() string {
+				c.now = c.now.Add(pollEvery)
+				_, _, err := c.Collect(secret)
+				return fmt.Sprint(err)
+			}
+			for round := range 3 {
+				if got := poll(); got != ErrPending.Error() {
+					t.Errorf("%s, first=%v: lost its place after %d more (%s)", what, first, round*maxWaiting, got)
+					break
+				}
+				flood((2+round)*maxWaiting, (3+round)*maxWaiting)
+			}
+			waiting, err := c.Waiting()
+			c.must(err)
+			if len(waiting) != maxWaiting || len(c.asked) > maxWaiting {
+				t.Errorf("%s, first=%v: %d are waiting, and the owner was told %d times", what, first, len(waiting), len(c.asked))
+			}
+		}
+	}
+}
+
+const good = `{"project":"shop","access":"read","holder":"x"}`
+
+// crowd is a server that many machines ask.
+type crowd struct {
+	*world
+	mux *http.ServeMux
+}
+
+func newCrowd(t *testing.T, change func(*Config)) *crowd {
+	c := &crowd{open(t, change), http.NewServeMux()}
+	c.Handle(c.mux)
+	return c
+}
+
+// send makes one call from an address, which says it is for another when says
+// is not empty.
+func (c *crowd) send(addr, says, path, body string) (code int, secret string) {
+	r := httptest.NewRequest("POST", path, strings.NewReader(body))
+	r.RemoteAddr = net.JoinHostPort(addr, "4000")
+	if says != "" {
+		r.Header.Set("X-Forwarded-For", says)
+	}
+	c.now = c.now.Add(time.Millisecond) // so that they are listed in order
+	rec := httptest.NewRecorder()
+	c.mux.ServeHTTP(rec, r)
+	var a struct{ Request string }
+	_ = json.Unmarshal(rec.Body.Bytes(), &a) // a refusal has none
+	return rec.Code, a.Request
+}
+
+func (c *crowd) may(want bool, addr, says, what string) {
+	c.Helper()
+	if code, _ := c.send(addr, says, "/v1/connect", good); (code == 200) != want || !want && code != 429 {
+		c.Errorf("%s, from %s: %d", what, addr, code)
+	}
+}
+
+// Behind a proxy every caller has the proxy's address. The last one it names
+// is the one it saw. The ones before are what the caller claims.
+func TestBehindAProxyEachCallerCountsForItself(t *testing.T) {
+	c := newCrowd(t, func(c *Config) { c.ThroughProxy = true })
+	for i := range maxAsks {
+		c.may(true, "127.0.0.1", fmt.Sprintf("198.51.100.%d, 203.0.113.9", i), "asking")
+	}
+	c.may(false, "127.0.0.1", "198.51.100.77, 203.0.113.9", "one more from the same caller")
+	c.may(true, "127.0.0.1", "203.0.113.10", "another caller")
+	// Somebody who gets past the proxy can't use up a caller's allowance.
+	for range triesAllowed {
+		c.send("192.0.2.7", "203.0.113.10", "/v1/connect/key", `{"request":"guess"}`)
+	}
+	c.may(true, "127.0.0.1", "203.0.113.10", "a caller somebody else named")
+	c.may(true, "192.0.2.7", "nobody", "a name that is no address")
+}
+
+// A site can point its own name at the server, and then its page looks like the
+// server's own. Programs are let in by any name.
+func TestAWebPageCantAsk(t *testing.T) {
+	w := open(t, nil)
+	mux := http.NewServeMux()
+	w.Handle(mux)
+	ask := func(host string, headers ...string) int {
+		r := httptest.NewRequest("POST", "/v1/connect", strings.NewReader(`{"project":"shop","access":"read","holder":"x"}`))
+		r.Host = host
+		for i := 0; i+1 < len(headers); i += 2 {
+			r.Header.Set(headers[i], headers[i+1])
+		}
+		rec := httptest.NewRecorder()
+		Guard(mux).ServeHTTP(rec, r)
+		return rec.Code
+	}
+	for what, headers := range map[string][]string{
+		"a page":                  {"Origin", "http://elsewhere.example", "Sec-Fetch-Site", "same-origin"},
+		"one in an older browser": {"Origin", "http://elsewhere.example"},
+		"one with no origin":      {"Sec-Fetch-Site", "same-origin"},
+	} {
+		if code := ask("elsewhere.example", headers...); code != 403 {
+			t.Errorf("%s: %d", what, code)
+		}
+	}
+	for _, host := range []string{"192.0.2.10:8090", "tower.local:8090", "tower:8090", "notes.home.arpa"} {
+		if code := ask(host); code != 200 {
+			t.Errorf("a program at %s: %d", host, code)
+		}
+	}
+}
+
+// Whoever had a report key made, it is its subject's.
+func TestAReportKeyGoesWhereItsSubjectGoes(t *testing.T) {
+	whose := map[string]string{"backup": "shop"}
+	w := open(t, func(c *Config) { c.Whose = func(id string) (string, error) { return whose[id], nil } })
+	for _, id := range []string{"shop", "mail"} {
+		_, err := w.AddProject(id, id)
+		w.must(err)
+	}
+	secret, err := w.AllowReport(Key{Access: Write, Project: "shop", Holder: "Claude"}, "backup", "Backup")
+	w.must(err)
+	k, raw, err := w.Collect(secret)
+	w.must(err)
+	if k.Project != "shop" {
+		t.Errorf("collected for %q", k.Project)
+	}
+	listed := func() string {
+		keys, err := w.Keys()
+		w.must(err)
+		if len(keys) != 1 {
+			t.Fatalf("the owner is shown %+v", keys)
+		}
+		return keys[0].Project
+	}
+	for _, now := range []string{"mail", "", "shop"} {
+		whose["backup"] = now
+		if got := listed(); got != now {
+			t.Errorf("it is shown under %q, and its subject is with %q", got, now)
+		}
+	}
+	whose["backup"] = "mail"
+	w.must(w.RemoveProject("shop"))
+	_, err = w.Key(raw)
+	w.must(err)
+}
+
+func TestAnOlderKeyThatIsNoneOfTheFourOpensNothingHere(t *testing.T) {
+	w := open(t, func(c *Config) { c.Older = &limited{} })
+	mux := http.NewServeMux()
+	w.Handle(mux)
+	for _, path := range []string{"/v1/projects", "/v1/connect", "/v1/keys", "/v1/requests"} {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Authorization", "Bearer old")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		if rec.Code != 403 {
+			t.Errorf("GET %s: %d", path, rec.Code)
+		}
+	}
+}
+
+type limited struct{ older }
+
+func (limited) Who(string) (Key, error) { return Key{ID: "old", Holder: "bot", Older: true}, nil }
+
+func TestOnlySoManyWait(t *testing.T) {
+	w := open(t, nil)
+	first, _ := w.ask(shop)
+	seen := map[string]bool{}
+	for range maxWaiting {
+		w.now = w.now.Add(time.Second)
+		_, r := w.ask(shop)
+		if seen[r.Phrase] {
+			t.Errorf("%s twice", r.Phrase)
+		}
+		seen[r.Phrase] = true
+	}
+	waiting, err := w.Waiting()
+	w.must(err)
+	if len(waiting) != maxWaiting {
+		t.Errorf("%d are waiting", len(waiting))
+	}
+	_, _, err = w.Collect(first)
+	w.is(err, ErrNoKey)
+}
+
+// older is an app's keys from before.
+type older struct{ owners int }
+
+func (o *older) Who(raw string) (Key, error) {
+	if raw == "old" {
+		return Key{ID: "old", Access: Owner, Holder: "Phone", Older: true}, nil
+	}
+	return Key{}, ErrNoKey
+}
+func (o *older) List() ([]Key, error)        { return []Key{{ID: "old", Access: Owner, Older: true}}, nil }
+func (o *older) Owners(Querier) (int, error) { return o.owners, nil }
+func (o *older) Stop(id string) error {
+	if id != "old" {
+		return ErrNotFound
+	}
+	o.owners--
+	return nil
+}
+
+func TestOlderKeysWorkAndCountAsOwners(t *testing.T) {
+	o := &older{owners: 1}
+	w := open(t, func(c *Config) { c.Older = o })
+	k, err := w.Who("old")
+	w.must(err)
+	if !k.Older || k.Access != Owner {
+		t.Errorf("old key is %+v", k)
+	}
+	mine, _, err := w.MakeKey(Owner, "", "Mac", "x")
+	w.must(err)
+	if keys, err := w.Keys(); err != nil || len(keys) != 2 || !keys[1].Older {
+		t.Errorf("keys %+v, %v", keys, err)
+	}
+	w.must(w.RemoveKey("old"))
+	w.is(w.RemoveKey(mine.ID), ErrLastOwner)
+	o.owners = 1
+	w.must(w.RemoveKey(mine.ID))
+	w.is(w.RemoveKey("nobody"), ErrNotFound)
+}
+
+func TestAReportKeyGoesWithItsSubject(t *testing.T) {
+	w := open(t, nil)
+	_, err := w.AddProject("shop", "Shop")
+	w.must(err)
+	writer := Key{Access: Write, Project: "shop", Holder: "Claude"}
+	_, err = w.AllowReport(Key{Access: Read, Project: "shop"}, "backup", "Backup")
+	w.is(err, ErrNotAllowed)
+
+	one, err := w.AllowReport(writer, "backup", "Backup")
+	w.must(err)
+	two, err := w.AllowReport(writer, "backup", "Backup")
+	w.must(err)
+	other, err := w.AllowReport(writer, "mail", "Mail")
+	w.must(err)
+	k, raw, err := w.Collect(one)
+	w.must(err)
+	if k.Access != Report || k.Subject != "backup" || k.Sees() || k.Changes() {
+		t.Errorf("collected %+v", k)
+	}
+	w.must(w.StopReports("backup"))
+	_, err = w.Key(raw)
+	w.is(err, ErrNoKey)
+	_, _, err = w.Collect(two)
+	w.is(err, ErrNoKey)
+	_, _, err = w.Collect(other)
+	w.must(err)
+	if waiting, err := w.Waiting(); err != nil || len(waiting) != 0 {
+		t.Errorf("the owner is asked about %v, %v", waiting, err)
+	}
+}
+
+func TestRemovingAProjectTakesItsRequestsToo(t *testing.T) {
+	var gone []string
+	var w *world
+	w = open(t, func(c *Config) {
+		c.Removed = func(id string) error {
+			gone = append(gone, id)
+			return w.StopReports("backup")
+		}
+	})
+	_, err := w.AddProject("shop", "Shop")
+	w.must(err)
+	secret, err := w.AllowReport(Key{Access: Write, Project: "shop", Holder: "Claude"}, "backup", "Backup")
+	w.must(err)
+	_, raw, err := w.MakeKey(Read, "shop", "Claude", "x")
+	w.must(err)
+	w.must(w.RemoveProject("shop"))
+	_, err = w.Key(raw)
+	w.is(err, ErrNoKey)
+	_, _, err = w.Collect(secret)
+	w.is(err, ErrNoKey)
+	if len(gone) != 1 || gone[0] != "shop" {
+		t.Errorf("the app was told of %v", gone)
+	}
+	w.is(w.RemoveProject("shop"), ErrNotFound)
+}
+
+func (w *world) post(h http.Handler, path, body string, headers ...string) (int, string) {
+	r := httptest.NewRequest("POST", path, strings.NewReader(body))
+	for i := 0; i+1 < len(headers); i += 2 {
+		r.Header.Set(headers[i], headers[i+1])
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec.Code, rec.Body.String()
+}
+
+func TestGuessingIsSlowAndAskingIsNot(t *testing.T) {
+	w := open(t, nil)
+	mux := http.NewServeMux()
+	w.Handle(mux)
+	for i := range maxAsks {
+		if code, body := w.post(mux, "/v1/connect", good); code != 200 {
+			t.Fatalf("asking for the %dth time: %d %s", i, code, body)
+		}
+	}
+	for i := range triesAllowed {
+		if code, _ := w.post(mux, "/v1/connect/key", fmt.Sprintf(`{"request":"guess%d"}`, i)); code != 400 {
+			t.Fatalf("guess %d: %d", i, code)
+		}
+	}
+	if code, _ := w.post(mux, "/v1/connect/key", `{"request":"guess"}`); code != 429 {
+		t.Errorf("one guess too many: %d", code)
+	}
+	w.now = w.now.Add(triesWindow)
+	if code, _ := w.post(mux, "/v1/connect/key", `{"request":"guess"}`); code != 400 {
+		t.Errorf("five minutes later: %d", code)
+	}
+}
+
+func TestKeysAreGivenOutThroughAProxyOnlyWhenTheAppSaysSo(t *testing.T) {
+	for _, through := range []bool{false, true} {
+		w := open(t, func(c *Config) { c.ThroughProxy = through })
+		mux := http.NewServeMux()
+		w.Handle(mux)
+		want := 403
+		if through {
+			want = 200
+		}
+		if code, body := w.post(mux, "/v1/connect", `{"project":"shop","access":"read","holder":"x"}`, "X-Forwarded-For", "203.0.113.9"); code != want {
+			t.Errorf("through a proxy, allowed %v: %d %s", through, code, body)
+		}
+	}
+}
+
+// Browsers say where a page came from. Programs don't, and are let through.
+func TestGuard(t *testing.T) {
+	w := open(t, nil)
+	h := Guard(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), "https://notes.example")
+	for _, c := range []struct {
+		what    string
+		want    int
+		headers []string
+	}{
+		{"a program", 200, nil},
+		{"the app's own page", 200, []string{"Origin", "http://example.com", "Sec-Fetch-Site", "same-origin"}},
+		{"its public address", 200, []string{"Origin", "https://notes.example", "Sec-Fetch-Site", "cross-site"}},
+		{"a proxy that says what it was asked for", 200, []string{"Origin", "https://phone.example", "X-Forwarded-Host", "phone.example"}},
+		{"another page", 403, []string{"Origin", "https://elsewhere.example"}},
+		{"another page behind the proxy", 403, []string{"Origin", "https://elsewhere.example", "X-Forwarded-Host", "phone.example"}},
+		{"a page with no origin", 403, []string{"Origin", "null", "Sec-Fetch-Site", "cross-site"}},
+	} {
+		if code, _ := w.post(h, "/mcp", "", c.headers...); code != c.want {
+			t.Errorf("%s: %d, want %d", c.what, code, c.want)
+		}
+	}
+}
+
+// The address an owner copies has to work on other machines.
+func TestAddress(t *testing.T) {
+	w := open(t, nil)
+	h := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { _, _ = rw.Write([]byte(w.Address(r))) })
+	serve := func(listen string) string {
+		l, err := net.Listen("tcp4", listen)
+		w.must(err)
+		srv := &httptest.Server{Listener: l, Config: &http.Server{Handler: h}}
+		srv.Start()
+		t.Cleanup(srv.Close)
+		_, port, err := net.SplitHostPort(l.Addr().String())
+		w.must(err)
+		return port
+	}
+	get := func(port, host string, headers ...string) string {
+		r, err := http.NewRequest("GET", "http://127.0.0.1:"+port, nil)
+		w.must(err)
+		r.Host = host
+		for i := 0; i+1 < len(headers); i += 2 {
+			r.Header.Set(headers[i], headers[i+1])
+		}
+		resp, err := http.DefaultClient.Do(r)
+		w.must(err)
+		defer func() { _ = resp.Body.Close() }()
+		b := make([]byte, 200)
+		n, _ := resp.Body.Read(b)
+		return string(b[:n])
+	}
+	all, here := serve("0.0.0.0:0"), serve("127.0.0.1:0")
+	if got := get(here, "localhost:"+here); got != "http://localhost:"+here {
+		t.Errorf("a server on this machine only: %s", got)
+	}
+	if got := get(all, "notes.lan:1234"); got != "http://notes.lan:1234" {
+		t.Errorf("reached by a name: %s", got)
+	}
+	host := networkAddress()
+	if host == "" {
+		t.Skip("this machine has no network")
+	}
+	want := "http://" + net.JoinHostPort(host, all)
+	if got := get(all, "127.0.0.1:"+all); got != want {
+		t.Errorf("reached from this machine: %s, want %s", got, want)
+	}
+	if got := get(all, "notes.example", "X-Forwarded-For", "203.0.113.9", "X-Forwarded-Proto", "https"); got != want {
+		t.Errorf("reached through a proxy: %s, want %s", got, want)
+	}
+}

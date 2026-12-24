@@ -16,7 +16,7 @@
  *      scripts/sign-app.sh and that dist/ is present.
  *
  * It also checks the repo hygiene (zero sibling app names, zero Unicode dashes) across
- * packages/, scripts/ and .github/ before writing anything.
+ * packages/, scripts/, .github/, go/ and contract/ before writing anything.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -80,7 +80,7 @@ function checkHygiene() {
     ["invite", "admin"].join(""),
   ];
   const wordBanned = [["stu", "dio"].join("")];
-  const roots = ["packages", "scripts", ".github"].map((p) => join(repoRoot, p));
+  const roots = ["packages", "scripts", ".github", "go", "contract"].map((p) => join(repoRoot, p));
   const skipFiles = new Set(["bun.lock", "pnpm-lock.yaml", "package-lock.json"]);
   const dashChars = [String.fromCharCode(0x2014), String.fromCharCode(0x2013)];
   const issues = [];
@@ -211,6 +211,7 @@ function sha256(path) {
 
 function main() {
   checkHygiene();
+  if (process.argv.includes("--check")) return;
   syncAttribution();
   ensureModes();
   rmSync(outDir, { recursive: true, force: true });

@@ -27,8 +27,8 @@ export interface SettingsSection {
 /** The five sections, in the family order. */
 export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = [
   { id: "server", label: "Server & Connection", summary: "Where this app reads from", icon: ServerStack01Icon },
-  { id: "keys", label: "Access & Keys", summary: "Scoped keys and rotation", icon: Key01Icon },
-  { id: "agent", label: "Connect an AI Agent", summary: "MCP today, Hooks and ACP next", icon: Plug01Icon },
+  { id: "keys", label: "Access & Keys", summary: "Projects and who has access", icon: Key01Icon },
+  { id: "agent", label: "Connect an AI Agent", summary: "Let an agent set things up", icon: Plug01Icon },
   { id: "appearance", label: "Appearance", summary: "System, dark or light", icon: Settings01Icon },
   { id: "desktop", label: "Desktop & Alerts", summary: "Tray, login, notifications", icon: ComputerDesk01Icon },
 ];
@@ -123,10 +123,7 @@ export function SettingsShell({
   return (
     <div className={["ck-settings", className].filter(Boolean).join(" ")} data-section={activeSection.id}>
       <header className="ck-settings__head">
-        <div>
-          <h1 className="ck-settings__title">Settings</h1>
-          <p className="ck-settings__subtitle">{activeSection.summary}</p>
-        </div>
+        <h1 className="ck-settings__title">Settings</h1>
         {headerActions}
       </header>
       <div className="ck-settings__layout">

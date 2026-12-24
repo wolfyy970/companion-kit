@@ -43,6 +43,18 @@ jobs:
           done
           echo "Tag $tag matches packages/{ui,desktop,lint}/package.json."
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
+      - name: Go
+        working-directory: go
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+
       - name: Install (Bun)
         run: bun install
 
@@ -197,3 +209,14 @@ jobs:
               --title "companion-kit $tag" \
               --notes "Companion Kit $tag release tarballs. Install from the tarball URLs below and verify with SHA256SUMS.txt."
           fi
+
+      - name: Tag the Go module
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
+            echo "Not a tag push; nothing to tag."
+            exit 0
+          fi
+          # Go finds a module in a subfolder by a tag with the folder's name in front.
+          git tag "go/${GITHUB_REF_NAME}" "$GITHUB_SHA"
+          git push origin "refs/tags/go/${GITHUB_REF_NAME}"

@@ -1,6 +1,6 @@
 {
   "name": "@companion/desktop",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "license": "MIT",
   "type": "module",
   "description": "Modular Electrobun host kit and LAN discovery engine for companion desktop apps.",

@@ -1,0 +1,69 @@
+import { describe, expect, it } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
+import { AccessRequests, ConnectAgent, ProjectKeys, type AccessKey, type AccessRequest } from "../src/access/index";
+
+const noop = () => undefined;
+const words = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+
+const ask = (o: Partial<AccessRequest>): AccessRequest => ({
+  id: "req_1", phrase: "amber-cedar-41", access: "write", project: "shop", project_name: "Shop", holder: "Claude on Mira's laptop", ...o,
+});
+const requests = (o: Partial<AccessRequest>) => words(renderToStaticMarkup(<AccessRequests app="Notes" requests={[ask(o)]} onAnswer={noop} />));
+
+describe("who may use the server", () => {
+  it("says who asks, for what, and shows the phrase to compare", () => {
+    expect(requests({})).toBe(
+      "Shop wants to set up Notes Says it is Claude on Mira's laptop. Write access lets it see everything, and change what belongs to Shop. " +
+        "Did your agent give you this phrase? amber-cedar-41 Allow Read access Refuse",
+    );
+    const read = requests({ access: "read" });
+    expect(read).toContain("Read access lets it see everything, and change nothing.");
+    expect(read).toEndWith("amber-cedar-41 Allow Refuse");
+    const owner = requests({ access: "owner", project: "", project_name: "" });
+    expect(owner).toContain("Claude on Mira's laptop wants to sign in to Notes");
+    expect(owner).toContain("Allow it only if this is your own device.");
+    expect(owner).not.toContain("Read access");
+  });
+
+  it("shows nothing when nobody is waiting", () => {
+    expect(renderToStaticMarkup(<AccessRequests app="Notes" requests={[]} onAnswer={noop} />)).toBe("");
+  });
+
+  it("lists every key under who it belongs to, in the same words", () => {
+    const key = (o: Partial<AccessKey>): AccessKey => ({ id: "k", access: "read", holder: "x", ...o });
+    const html = renderToStaticMarkup(
+      <ProjectKeys
+        projects={[{ id: "shop", name: "Shop" }, { id: "mail", name: "Mail" }]}
+        keys={[
+          key({ id: "1", access: "write", project: "shop", holder: "Claude" }),
+          key({ id: "2", access: "read", project: "shop", holder: "Codex" }),
+          key({ id: "3", access: "report", project: "shop", holder: "Nightly backup" }),
+          key({ id: "4", access: "owner", holder: "Mira's Mac" }),
+          key({ id: "5", access: "", holder: "billing bot", older: true, can: "Works on problems" }),
+          key({ id: "6", access: "report", holder: "Disk check" }),
+          key({ id: "7", access: "report", project: "gone", holder: "Left over" }),
+        ]}
+        ownKeyId="4"
+        holds={(id) => (id === "shop" ? "1 website" : "Nothing yet")}
+        removing={() => "Its history stays."}
+        onRemoveKey={noop}
+        onRemoveProject={noop}
+      />,
+    );
+    const text = words(html);
+    expect(text).toContain("Shop 1 website Remove project Claude Write access to Shop Not used yet Remove Codex Read access Not used yet Remove Nightly backup Only sends readings");
+    expect(text).toContain("Mail Nothing yet Remove project No keys. Its agent can ask again.");
+    expect(text).toContain("Yours Mira's Mac Owner access Not used yet This app Disk check Only sends readings Not used yet Remove Left over Only sends readings Not used yet Remove Older keys billing bot Works on problems Remove");
+    expect(html).not.toContain('aria-label="Remove Mira');
+  });
+
+  it("gives an address that works from other machines, or says that it doesn't", () => {
+    const say = (base: string) => words(renderToStaticMarkup(<ConnectAgent app="Notes" base={base} />));
+    expect(say("http://192.0.2.10:8090/")).toContain("Set up Notes for this project. Start at http://192.0.2.10:8090/llms.txt");
+    expect(say("http://192.0.2.10:8090")).not.toContain("only works");
+    for (const here of ["http://127.0.0.1:8090", "http://localhost:8090", "http://[::1]:8090"]) {
+      expect(say(here)).toContain("This address only works for agents on the server's own machine.");
+    }
+    expect(say("http://localhost.example")).not.toContain("only works");
+  });
+});
