@@ -37,7 +37,7 @@ const DOM_KEYS = [
   "MutationObserver", "customElements",
 ] as const;
 const EXTRA_DOM_KEYS = [
-  "ShadowRoot", "DocumentFragment", "Text", "Comment",
+  "ShadowRoot", "DocumentFragment", "Text", "Comment", "HTMLSlotElement",
   "HTMLInputElement", "HTMLTextAreaElement", "HTMLButtonElement", "HTMLAnchorElement",
   "SVGElement", "CSSStyleSheet", "DOMRect", "Range", "Selection", "FocusEvent", "InputEvent",
   "MessageChannel", "queueMicrotask", "IntersectionObserver", "ResizeObserver",

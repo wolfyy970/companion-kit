@@ -165,7 +165,7 @@ A real `href` is now only for a new tab: a plain press calls `onSelect` and noth
 | `SettingsShell` | Also needs `connection` (the same object) and `account` (`null` where nobody signs in). It has the rows for the server, "Change server", signing out and the color scheme |
 | `panes.keys`, `panes.agent`, with `AccessRequests`, `ProjectKeys` and `ConnectAgent` | `panes.agents`: `<Agents>`, and nothing beside it |
 | `ServerLatencyRow`, `LocalLanNotice`, `AgentTransportTabs` | Gone. `latencyMs`, `address` and `unencrypted` in `connection` |
-| `PreviewHarness` `brand`, `navGroups` | `app={{ brand, places, server: "basil.lan" }}`. It goes from the first launch on: `?state=choosing`, `key`, `populated`, `offline`, `auth`, `settings` |
+| `PreviewHarness` `brand`, `navGroups` | `app={{ brand, places, server: "basil.lan" }}`. It goes from the first launch on: `?state=choosing`, `blocked`, `key`, `populated`, `offline`, `auth`, `settings` |
 
 **The page Agents** is the kit's, with every word on it. The app fetches and sends:
 

@@ -208,11 +208,11 @@ describe("SettingsShell", () => {
     const panes = { server: <p>Machines</p>, agents: <p>Agents</p>, desktop: <p>Menu bar</p> };
     const all = { ...base, ownSection: own, panes };
     expect(sections(<SettingsShell {...all} connection={{ state: "offline" }} />)).toHaveLength(5);
-    const refused = { ...all, connection: { state: "unauthorized", onChangeServer: noop } as ShellConnection };
+    const refused = { ...all, connection: { state: "unauthorized", lastReadAt: ago(0), onChangeServer: noop } as ShellConnection };
     expect(sections(<SettingsShell {...refused} />)).toEqual(["Server & Connection", "Appearance", "Desktop & Alerts"]);
     const html = words(<SettingsShell {...refused} />);
     for (const part of ["Access key refused.", "Change server", "Sign out"]) expect(html).toContain(part);
-    expect(html).not.toContain("Machines");
+    for (const part of ["Machines", "Last read", "just now"]) expect(html).not.toContain(part);
   });
 
   it("opens the server's section where the one asked for isn't there", () => {
