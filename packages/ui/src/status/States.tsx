@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { Alert02Icon, ArrowRight01Icon, CircleArrowReload01Icon, InformationCircleIcon, Search01Icon, LockPasswordIcon } from "@hugeicons/core-free-icons";
 import { Icon, type IconSvgElement } from "../primitives/Icon.js";
-import { Button, ButtonProps } from "../primitives/Button.js";
+import { Button } from "../primitives/Button.js";
 import { CopyButton } from "../primitives/CopyButton.js";
+import { When } from "../time.js";
 
 export interface EmptyStateProps {
   title: string;
@@ -90,7 +91,7 @@ export interface RecoveryStateProps {
   /** What was lost or out of date. */
   title: string;
   description?: string;
-  /** The moment of the last good read, already formatted. */
+  /** The last good read, ISO 8601. */
   lastReadAt?: string;
   onReconnect?: () => void;
   onOpenSettings?: () => void;
@@ -112,7 +113,7 @@ export function RecoveryState({ title, description, lastReadAt, onReconnect, onO
       {description ? <p className="ck-state__desc">{description}</p> : null}
       {lastReadAt ? (
         <p className="ck-state__meta">
-          Last good read <span className="ck-mono">{lastReadAt}</span>
+          Last read <When iso={lastReadAt} />
         </p>
       ) : (
         <p className="ck-state__meta">No read has succeeded yet.</p>
@@ -175,13 +176,5 @@ export function OneTimeTokenReveal({ token, label, onCopy, onDismiss, className 
         </Button>
       ) : null}
     </div>
-  );
-}
-
-export function infoTone(action: Omit<ButtonProps, "children">, children: ReactNode) {
-  return (
-    <Button {...action} variant={action.variant ?? "secondary"}>
-      {children}
-    </Button>
   );
 }
