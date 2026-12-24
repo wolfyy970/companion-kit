@@ -13,6 +13,7 @@ import {
   ServerStack01Icon,
   UserAdd01Icon,
   UserMultiple02Icon,
+  WifiOff01Icon,
 } from "@hugeicons/core-free-icons";
 import { AppShell } from "../shell/AppShell.js";
 import type { ConnectionState, ShellBrand, ShellPlace } from "../shell/types.js";
@@ -21,7 +22,7 @@ import { SettingsShell, SettingsRow, type SettingsShellProps } from "../shell/Se
 import type { CommandItem } from "../command/CommandPalette.js";
 import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
 import { InlineConfirm } from "../confirm/InlineConfirm.js";
-import { EmptyState, ErrorState, OneTimeTokenReveal, RecoveryState } from "../status/States.js";
+import { EmptyState, ErrorState, OneTimeTokenReveal } from "../status/States.js";
 import { ConversationBoard } from "../conversation/ConversationBoard.js";
 import type { ConversationAdapter } from "../conversation/adapter.js";
 import type { Topic } from "../conversation/types.js";
@@ -30,7 +31,7 @@ import { Button } from "../primitives/Button.js";
 import { Icon } from "../primitives/Icon.js";
 import type { ColorSchemePreference } from "../tokens/color-scheme.js";
 
-export const PREVIEW_SCENARIOS = ["populated", "readonly", "empty", "loading", "offline", "auth", "error", "conversation", "settings"] as const;
+export const PREVIEW_SCENARIOS = ["populated", "readonly", "empty", "loading", "offline", "unread", "auth", "error", "conversation", "settings"] as const;
 export type PreviewScenario = (typeof PREVIEW_SCENARIOS)[number];
 export type PreviewViewport = "desktop" | "compact" | "phone";
 
@@ -118,8 +119,8 @@ export interface PreviewHarnessProps {
 
 const NOW = new Date("2026-12-22T17:05:00Z");
 
-/** Where a scenario isn't "live". */
-const CONNECTION: Partial<Record<PreviewScenario, ConnectionState>> = { offline: "offline", auth: "unauthorized", loading: "unknown", error: "reconnecting" };
+/** Where a scenario isn't "live". "unread" is offline as well, with nothing read before. */
+const CONNECTION: Partial<Record<PreviewScenario, ConnectionState>> = { offline: "offline", unread: "offline", auth: "unauthorized", loading: "unknown", error: "reconnecting" };
 
 function sampleTopics(): Topic[] {
   return [
@@ -215,8 +216,13 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
     setViewport((was) => fromUrl("viewport", PREVIEW_VIEWPORTS.map((v) => v.id)) ?? was);
   }, [readUrl]);
 
-  const { brand, places, serverLabel, ownSection } = app ?? PREVIEW_APPS[example];
+  const shown = app ?? PREVIEW_APPS[example];
+  const { serverLabel, ownSection } = shown;
   const active = scenario ?? innerScenario;
+  // Before the first read an app knows neither what is open nor what waits.
+  const nothingRead = active === "loading" || active === "unread";
+  const brand = nothingRead ? { ...shown.brand, open: undefined } : shown.brand;
+  const places = nothingRead ? shown.places.map((p) => ({ ...p, waiting: undefined })) : shown.places;
   const activeTheme = onThemeChange ? theme : innerTheme;
   const setTheme = onThemeChange ?? setInnerTheme;
   const activePlace = places.find((p) => p.id === place) ?? places[0];
@@ -247,7 +253,7 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
     state,
     serverLabel,
     readOnly: active === "readonly",
-    lastReadAt: state === "unknown" ? undefined : readAt,
+    lastReadAt: nothingRead ? undefined : readAt,
     onReconnect: () => setScenario("populated"),
     address: serverLabel && `http://${serverLabel}:4400`,
     latencyMs: state === "live" ? 12 : undefined,
@@ -268,9 +274,8 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
             <Spinner />
           </div>
         );
-      case "offline":
-      case "auth":
-        return <RecoveryState title="Nothing to show" description="What was read before may be out of date, so it is hidden." lastReadAt={readAt} />;
+      case "unread":
+        return <EmptyState icon={WifiOff01Icon} title={`There is nothing to show until ${serverLabel ?? "the server"} answers for the first time.`} />;
       case "error":
         return (
           <ErrorState
@@ -309,6 +314,7 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
             }}
           />
         );
+      // Offline the page stays as it was. With "auth" the shell hides it, so it is handed over all the same.
       default:
         return (
           <div style={{ padding: "8px 26px 24px", display: "grid", gap: 16, justifyItems: "start" }}>

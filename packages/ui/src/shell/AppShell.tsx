@@ -16,6 +16,7 @@ import { detectPlatform, dispatchShortcut, formatShortcut, isEditableTarget } fr
 import { Icon, type IconSvgElement } from "../primitives/Icon.js";
 import { Button, IconButton } from "../primitives/Button.js";
 import { ConnectionBanner } from "../status/ConnectionBanner.js";
+import { EmptyState } from "../status/States.js";
 import { When } from "../time.js";
 
 export interface AppShellProps<Id extends string> {
@@ -147,14 +148,46 @@ function Connection({ connection, onOpen }: { connection: ShellConnection; onOpe
   );
 }
 
+/**
+ * What is left once the server has refused the access key: the ways around the app, and
+ * Settings, where that can be put right. Everything that was read with the key goes.
+ */
+function withoutWhatWasRead<Id extends string>(props: AppShellProps<Id>): AppShellProps<Id> {
+  const { brand, places, activeId, connection, settings, children } = props;
+  return {
+    ...props,
+    brand: { ...brand, open: undefined },
+    places: places.map((p) => ({ ...p, waiting: undefined })),
+    settings: { ...settings, waiting: undefined },
+    accessRequests: undefined,
+    commands: undefined,
+    inspector: undefined,
+    children:
+      activeId === "settings" ? (
+        children
+      ) : (
+        <EmptyState
+          icon={Key01Icon}
+          title="Hidden while the access key is refused"
+          description={`What was read from ${connection.serverLabel ?? "the server"} comes back once it accepts a key.`}
+        />
+      ),
+  };
+}
+
 /** Kept while an app puts up a new shell for each of its pages. */
 let lastCollapsed = false;
 
 /**
  * The frame of every app: the sidebar, the strip with Search and Refresh, what is wrong if
- * something is, and the page. It is drawn from facts alone.
+ * something is, and the page. It is drawn from facts alone. Offline, all of it stays, with
+ * its age. When the access key is refused, the shell itself hides what was read.
  */
-export function AppShell<Id extends string>({
+export function AppShell<Id extends string>(props: AppShellProps<Id>) {
+  return <Frame {...(props.connection.state === "unauthorized" ? withoutWhatWasRead(props) : props)} />;
+}
+
+function Frame<Id extends string>({
   brand,
   places: given,
   activeId,

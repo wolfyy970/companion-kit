@@ -53,6 +53,10 @@ is wrong with the connection from these facts. There is no slot for an app's own
 if a fact is missing, it is added here, for every app. `view` is one of the places or
 `"settings"`, and with its type known a second Settings among the places does not compile.
 
+When the server doesn't answer (`offline`), go on trying and leave the page and the numbers as
+they were last read: the shell says how old they are, from `lastReadAt`. When it refuses the
+access key (`unauthorized`), the shell hides them by itself. Settings stays open.
+
 With `desktopChrome` the shell fills the window. Without it, it is as large as its parent:
 give that a height where the shell is the whole page.
 

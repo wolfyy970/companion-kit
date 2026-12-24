@@ -42,8 +42,9 @@ export interface ShellBrand {
 /**
  * - `unknown`: nobody has answered yet, and nobody has failed to.
  * - `reconnecting`: the app tries again by itself. There is nothing for anybody to do.
- * - `offline`: it did not work.
- * - `unauthorized`: the server refused the access key.
+ * - `offline`: it did not work. The app goes on trying, and goes on showing what it last read:
+ *   the shell says how old that is, from `lastReadAt`.
+ * - `unauthorized`: the server refused the access key. The shell hides what was read with it.
  */
 export type ConnectionState = "live" | "reconnecting" | "offline" | "unauthorized" | "unknown";
 
@@ -63,7 +64,7 @@ export interface ShellConnection {
   serverLabel?: string;
   /** The app may look and change nothing. */
   readOnly?: boolean;
-  /** The last good read, ISO 8601. */
+  /** The last good read, ISO 8601. Absent, nothing has been read yet. */
   lastReadAt?: string;
   onReconnect?: () => void;
   offer?: ServerOffer;

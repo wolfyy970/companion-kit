@@ -36,6 +36,21 @@ describe("PreviewHarness", () => {
     expect(show({ scenario: "conversation" })).toContain("Needs you");
   });
 
+  it("shows what was last read when offline, that nothing was when nothing was, and neither with a refused key", () => {
+    const app = PREVIEW_APPS.map;
+    const READ = ["Harbour Books", "8 to look at", "Healthy"];
+    const offline = show({ app, scenario: "offline" });
+    for (const part of [...READ, "Last read"]) expect(offline).toContain(part);
+    const unread = show({ app, scenario: "unread" });
+    expect(unread).toContain("There is nothing to show until harbour.local answers for the first time.");
+    const refused = show({ app, scenario: "auth" });
+    expect(refused).toContain("Hidden while the access key is refused");
+    for (const part of READ) {
+      expect(unread).not.toContain(part);
+      expect(refused).not.toContain(part);
+    }
+  });
+
   it("shows every example of the family, and a host's own app", () => {
     for (const app of Object.values(PREVIEW_APPS)) for (const place of app.places) expect(show({ app })).toContain(place.label);
   });

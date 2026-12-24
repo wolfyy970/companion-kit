@@ -24,7 +24,10 @@ What changes in each app when it moves to the release with the new `AppShell`. C
 
 A real `href` is now only for a new tab: a plain press calls `onSelect` and nothing else.
 
-`connection.state`: `unknown` while the first answer is awaited, `reconnecting` while the app tries again by itself (no banner), `offline` once it did not work.
+`connection.state`: `unknown` while the first answer is awaited, `reconnecting` while the app tries again by itself (no banner), `offline` once it did not work, `unauthorized` once the server refused the access key.
+
+- Offline, go on trying, and hand over the page and the numbers as they were last read, with `lastReadAt`. Don't put an error or an empty page in their place. Only while nothing has been read yet is the page an `EmptyState` with one sentence: "There is nothing to show until basil.lan answers for the first time."
+- `unauthorized` hides what was read. The shell and `SettingsShell` do that by themselves, so the app has nothing to add. It is not for somebody who hasn't signed in yet: that is the first screen, without the shell.
 
 `onChangeServer` opens the choice of servers on the new first screen (plan, "Choose another"). Until an app has that, leave it out.
 

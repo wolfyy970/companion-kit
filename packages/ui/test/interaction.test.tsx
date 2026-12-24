@@ -186,6 +186,15 @@ describe("AppShell in the DOM", () => {
     close();
   });
 
+  it("finds nothing that was read once the access key is refused", () => {
+    const { all, close } = open({ connection: { state: "unauthorized" }, commands: [{ id: "job", group: "Jobs", label: "Nightly backup", onSelect: () => undefined }] });
+    key(win, "k", { metaKey: true });
+    const said = all('[role="option"]').map((o) => o.textContent ?? "").join("\n");
+    for (const part of ["Queue", "Fleet", "Settings", "Refresh"]) expect(said).toContain(part);
+    for (const part of ["3 to review", "Nightly backup"]) expect(said).not.toContain(part);
+    close();
+  });
+
   it("becomes a drawer when the shell itself is narrow, and gives the focus back", () => {
     const { did, all, named, close } = open({}, 375);
     expect(named("Fleet")).toBeUndefined();

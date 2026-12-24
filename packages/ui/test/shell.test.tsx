@@ -12,7 +12,7 @@ import { When } from "../src/time";
 import { InspectorDrawer } from "../src/shell/InspectorDrawer";
 import { SettingsShell } from "../src/shell/SettingsShell";
 import { ConnectionBanner } from "../src/status/ConnectionBanner";
-import { EmptyState, ErrorState, RecoveryState, OneTimeTokenReveal } from "../src/status/States";
+import { EmptyState, ErrorState, OneTimeTokenReveal } from "../src/status/States";
 import { Badge, Card, CardContent, CardHeader, StatusDot, Spinner } from "../src/primitives/StatusBits";
 import { Dialog } from "../src/primitives/Dialog";
 import { CodeBlock } from "../src/primitives/CodeBlock";
@@ -89,6 +89,40 @@ describe("AppShell", () => {
     const request = { id: "r", phrase: "amber-cedar-41", access: "read" as const, project: "shop", project_name: "Shop", holder: "Claude" };
     expect(words(shell({ accessRequests: { requests: [request], onAnswer: noop } }))).toContain("Shop wants to look at Kit");
   });
+
+  describe("when the server can't be read", () => {
+    const request = { id: "r", phrase: "amber-cedar-41", access: "read" as const, project: "shop", project_name: "Shop", holder: "Claude" };
+    const read: Partial<AppShellProps<string>> = {
+      brand: { name: "Kit", mark: null, open: "Harbour Books" },
+      settings: { waiting: { count: 2, todo: "approve" } },
+      accessRequests: { requests: [request], onAnswer: noop },
+      inspector: <aside>Details</aside>,
+      inspectorOpen: true,
+    };
+    const WHAT_WAS_READ = ["Page", "Harbour Books", "1 to answer", "2 to approve", "Shop wants", "Details"];
+    const said = (state: ShellConnection["state"], more: Partial<AppShellProps<string>> = {}) => words(shell({ ...read, connection: { state, serverLabel: "basil.lan", lastReadAt: ago(8) }, ...more }));
+
+    it("offline keeps everything that was read, and says how old it is above the page and in the foot", () => {
+      const offline = said("offline");
+      for (const part of WHAT_WAS_READ) expect(offline).toContain(part);
+      expect(offline.match(/Last read 8 min ago/g)).toHaveLength(2);
+    });
+
+    it("a refused access key hides all of it, says why, and leaves the ways around the app", () => {
+      const refused = said("unauthorized");
+      for (const part of WHAT_WAS_READ) expect(refused).not.toContain(part);
+      expect(refused).toContain("Hidden while the access key is refused");
+      expect(refused).toContain("What was read from basil.lan comes back once it accepts a key.");
+      for (const part of ["Kit", "Queue", "Discussion", "Settings"]) expect(refused).toContain(part);
+    });
+
+    it("a refused access key leaves Settings open, where it is put right", () => {
+      const settings = said("unauthorized", { activeId: "settings" });
+      expect(settings).toContain("Page");
+      expect(settings).not.toContain("Hidden while");
+      expect(settings).not.toContain("1 to answer");
+    });
+  });
 });
 
 describe("ConnectionBanner", () => {
@@ -125,7 +159,7 @@ describe("When", () => {
 });
 
 describe("status screens", () => {
-  it("EmptyState, ErrorState and RecoveryState carry their words and one action", () => {
+  it("EmptyState and ErrorState carry their words and one action", () => {
     const empty = renderToStaticMarkup(<EmptyState title="Nothing here yet" description="Add a server." action={{ label: "Add server", onClick: () => undefined }} />);
     expect(text(empty)).toContain("Nothing here yet");
     expect(text(empty)).toContain("Add server");
@@ -133,9 +167,6 @@ describe("status screens", () => {
     expect(text(err)).toContain("Broken");
     expect(err).toContain('role="alert"');
     expect(err).toContain("ck-state__glyph--danger");
-    const rec = renderToStaticMarkup(<RecoveryState title="Offline" lastReadAt="4:34 PM" onReconnect={() => undefined} />);
-    expect(text(rec)).toContain("Last read");
-    expect(text(rec)).toContain("Reconnect");
   });
 
   it("OneTimeTokenReveal shows the token once with a copy control and a warning", () => {
@@ -165,6 +196,18 @@ describe("SettingsShell", () => {
     const html = words(<SettingsShell {...base} onChangeServer={noop} panes={{ server: <p>Machines</p> }} />);
     for (const part of ["basil.lan", "Connected.", "Last read 3 min ago.", "Read only", "Change server", "kim@harbour.example", "Sign out", "Machines"]) expect(html).toContain(part);
     expect(words(<SettingsShell {...base} account={null} />)).not.toContain("Sign out");
+  });
+
+  it("keeps the server, signing out, light or dark and this computer when the access key is refused, and nothing that was read", () => {
+    const own = { label: "Sending", icon: UserIcon, pane: <p>Sender</p> };
+    const panes = { server: <p>Machines</p>, keys: <p>Keys</p>, agent: <p>Agent</p>, desktop: <p>Menu bar</p> };
+    const all = { ...base, ownSection: own, panes };
+    expect(sections(<SettingsShell {...all} connection={{ state: "offline" }} />)).toHaveLength(6);
+    const refused = { ...all, connection: { state: "unauthorized" } as ShellConnection };
+    expect(sections(<SettingsShell {...refused} />)).toEqual(["Server & Connection", "Appearance", "Desktop & Alerts"]);
+    const html = words(<SettingsShell {...refused} onChangeServer={noop} />);
+    for (const part of ["Access key refused.", "Change server", "Sign out"]) expect(html).toContain(part);
+    expect(html).not.toContain("Machines");
   });
 
   it("opens the server's section where the one asked for isn't there", () => {

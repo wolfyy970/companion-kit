@@ -1,1 +1,1 @@
-export { EmptyState, ErrorState, RecoveryState, OneTimeTokenReveal, type EmptyStateProps, type ErrorStateProps, type RecoveryStateProps, type OneTimeTokenRevealProps } from "./States.js";
+export { EmptyState, ErrorState, OneTimeTokenReveal, type EmptyStateProps, type ErrorStateProps, type OneTimeTokenRevealProps } from "./States.js";

@@ -87,6 +87,8 @@ One frame for every app. An app hands over facts and the kit decides how they lo
 - Number keys (`Cmd+1` to `9`, in the order of the places) are shown in the search and not in the sidebar.
 - Connection: a dot and the server's name while it is live. Otherwise the state in words, with a glyph of its own shape. "Read only" stands under it. Collapsed or narrow, where the foot has no room for words, they stand above the page.
 - A bar across the top only when something is wrong and there is something to do about it, or another server is offered. While the app tries again by itself, only the foot says so.
+- Offline, the page and the numbers stay. The bar and the foot say how old they are, and the app goes on trying. Where nothing has been read yet, the page is one plain sentence that says so, and there are no numbers.
+- A refused access key hides what was read. The shell does it by itself: the page, the numbers, what is open, the search beyond the places, requests for access, the inspector, and in Settings all but the server, signing out, light or dark and the desktop. The page says why.
 - Times are for people: "just now", "2 min ago", "09:41", with the exact one on hover. `When` in `packages/ui/src/time.tsx` writes all of them.
 - Settings: server, the app's own section if it has one, keys, agent, appearance, desktop. The rows for the server, signing out and light or dark are the kit's.
 - Mac window: a `40px` lane at the top moves it (`trafficLightOffset: { x: 10, y: 10 }`). The strip with Search and Refresh lies in the same `40px`. The shell fills the window by itself.

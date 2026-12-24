@@ -91,10 +91,14 @@ function ServerRows({ connection, onChangeServer, account }: Pick<SettingsShellP
 /**
  * Settings, the same in every app: the sections, their order, and the rows for the server,
  * signing out and light or dark. An app adds what belongs to a section, and at most one
- * section of its own.
+ * section of its own. When the access key is refused, only what is about this computer
+ * stays of that.
  */
-export function SettingsShell({ section, onSectionChange, defaultSection = "server", connection, onChangeServer, account, colorScheme, onColorSchemeChange, panes = {}, ownSection }: SettingsShellProps) {
+export function SettingsShell({ section, onSectionChange, defaultSection = "server", connection, onChangeServer, account, colorScheme, onColorSchemeChange, panes: given = {}, ownSection: givenSection }: SettingsShellProps) {
   const [inner, setInner] = useState<SettingsSectionId>(defaultSection);
+  const refused = connection.state === "unauthorized";
+  const panes: typeof given = refused ? { desktop: given.desktop } : given;
+  const ownSection = refused ? undefined : givenSection;
 
   const all: Array<{ id: SettingsSectionId; label: string; icon: IconSvgElement; pane: ReactNode }> = [
     {
