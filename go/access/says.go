@@ -50,7 +50,12 @@ func (s *Store) has(k Key) string {
 	can := map[string]string{Read: s.cfg.Can.Read, Write: s.cfg.Can.Write}[k.Access]
 	switch {
 	case k.Unregistered():
-		return says + ", but first you have to register, so that the owner sees who is there: send PUT /v1/me, or call the tool register, with " + registerExample + "."
+		says += ", but first you have to register, so that the owner sees who is there: send PUT /v1/me, or call the tool register, with " + registerExample + "."
+		if k.strayID {
+			// Or it would register again and again, and go on sending the one it has.
+			says += " The " + AgentHeader + " you send is not one of this key's. Registering gives you another: put that in its place in the settings of your connection."
+		}
+		return says
 	case k.Shared:
 		return says + ", as " + oneLine(k.Holder) + ", for " + s.allCalled(k.Apps) + ". You can " + can + "." + more + " If that isn't you, register under your own name."
 	case k.Access == Owner:

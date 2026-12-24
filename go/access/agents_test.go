@@ -266,6 +266,73 @@ func TestAReadKeyCantTakeOverAnAgentThatWrites(t *testing.T) {
 	}
 }
 
+// The settings of an agent have the id from its first key beside the key. When the
+// owner gives it the other one, or takes it off the list, that id is of no use, and
+// it can't always change it by itself.
+func TestAnAgentWithTheIDOfAnotherKeyIsKnownByItsSession(t *testing.T) {
+	w := open(t, nil)
+	for _, id := range []string{"shop", "mail"} {
+		w.must(add(w, id, strings.ToUpper(id)))
+	}
+	writes, writeKey, err := w.AgentKey(Write, "Owner")
+	w.must(err)
+	reads, readKey, err := w.AgentKey(Read, "Owner")
+	w.must(err)
+	in := func(k Key, session, name, app string) Key {
+		w.Helper()
+		k, err := w.Register(k, session, Registration{Apps: AppList{{ID: app}}, Agent: name, RunsIn: "Flow"})
+		w.must(err)
+		return k
+	}
+	reader := in(reads, "first", "builder", "shop")
+	if k, err := w.calls(writeKey, AgentHeader, reader.Agent, sessionHeader, "second"); err != nil || !k.Unregistered() || !strings.Contains(w.Says(k), "The Agent-Id you send is not one of this key's") {
+		t.Errorf("before it has registered with the write key it is %+v, %v", k, err)
+	}
+	if k, err := w.calls(writeKey); err != nil || strings.Contains(w.Says(k), AgentHeader) {
+		t.Errorf("one that sends no id is told %q, %v", w.Says(k), err)
+	}
+	writer := in(writes, "second", "builder", "shop")
+	for what, id := range map[string]string{"the id from the read key": reader.Agent, "an id nobody knows": "agent_gone", "its own": writer.Agent, "none": ""} {
+		if k, err := w.calls(writeKey, AgentHeader, id, sessionHeader, "second"); err != nil || k.Agent != writer.Agent || !k.MayChange("shop") || k.MayChange("mail") {
+			t.Errorf("with %s it is %+v, %v", what, k, err)
+		}
+	}
+
+	// A session opens no more than the key it comes with, whatever id is beside it.
+	for _, id := range []string{"", "agent_gone", writer.Agent} {
+		if k, err := w.calls(readKey, AgentHeader, id, sessionHeader, "second"); err != nil || !k.Unregistered() || k.Sees() {
+			t.Errorf("the read key in the session of the one that writes, with %q, is %+v, %v", id, k, err)
+		}
+		if k, err := w.calls(writeKey, AgentHeader, id, sessionHeader, "first"); err != nil || (k.Agent != "") != (id == writer.Agent) {
+			t.Errorf("the write key in the session of the one that reads, with %q, is %+v, %v", id, k, err)
+		}
+	}
+	if k, err := w.calls(readKey, AgentHeader, reader.Agent, sessionHeader, "second"); err != nil || k.Agent != reader.Agent || k.Changes() {
+		t.Errorf("the read key with its own id there is %+v, %v", k, err)
+	}
+
+	// The id in the header comes first, as long as it is good for something.
+	other := in(writes, "third", "poster", "mail")
+	if k, err := w.calls(writeKey, AgentHeader, writer.Agent, sessionHeader, "third"); err != nil || k.Agent != writer.Agent {
+		t.Errorf("with its id in the session of another it is %+v, %v", k, err)
+	}
+	w.must(w.RemoveProject("shop"))
+	if k, err := w.calls(writeKey, AgentHeader, writer.Agent, sessionHeader, "third"); err != nil || k.Agent != other.Agent {
+		t.Errorf("when it has no app left it is %+v, %v", k, err)
+	}
+
+	// One call with a key that has stopped is one try, of the one it was.
+	_, _, err = w.NewAgentKey(Write, true, "Owner")
+	w.must(err)
+	_, err = w.calls(writeKey, AgentHeader, reader.Agent, sessionHeader, "third")
+	w.is(err, ErrNoKey)
+	for _, a := range w.agents() {
+		if want := map[string]int{other.Agent: 1}[a.ID]; a.Tried != want {
+			t.Errorf("%s %s tried %d times, want %d", a.Access, a.Name, a.Tried, want)
+		}
+	}
+}
+
 // Between those with one key nothing is certain, so the owner is shown what changes.
 func TestAnAgentThatGetsMoreIsNew(t *testing.T) {
 	w := open(t, nil)

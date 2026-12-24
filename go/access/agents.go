@@ -23,7 +23,8 @@ const (
 	// AgentHeader has the id that registering gave an agent. It stands in the
 	// settings of its connection, beside the key, so that every call has it.
 	AgentHeader = "Agent-Id"
-	// sessionHeader is MCP's own. It does for an agent that can't set another.
+	// sessionHeader is MCP's own. It does for an agent that can't set another, or
+	// still sends the id it had with another key.
 	sessionHeader = "Mcp-Session-Id"
 
 	maxApps     = 20
@@ -159,31 +160,24 @@ func (s *Store) caller(r *http.Request) (Key, error) {
 	if !ok {
 		return Key{}, ErrNoKey
 	}
-	id := r.Header.Get(AgentHeader)
-	if session := r.Header.Get(sessionHeader); id == "" && session != "" {
-		err := s.db.QueryRow(`SELECT agent FROM access_sessions WHERE id = ?`, digest(session)).Scan(&id)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return Key{}, err
-		}
-	}
 	k, err := s.Who(raw)
 	var stopped *stoppedError
-	if errors.As(err, &stopped) && id != "" {
-		// Only for the owner to see.
-		_, _ = s.db.Exec(`UPDATE access_agents SET tried = tried + 1, tried_at = ? WHERE id = ? AND access = ?`, stamp(s.cfg.Now()), id, stopped.access)
+	if errors.As(err, &stopped) {
+		if a, found, err := s.calling(r, stopped.access); err == nil && found {
+			// Only for the owner to see.
+			_, _ = s.db.Exec(`UPDATE access_agents SET tried = tried + 1, tried_at = ? WHERE id = ?`, stamp(s.cfg.Now()), a.ID)
+		}
 	}
-	if err != nil || !k.Shared || id == "" {
+	if err != nil || !k.Shared {
 		return k, err
 	}
-	a, err := s.agent(s.db, id)
-	if errors.Is(err, ErrNotFound) {
-		return k, nil // it registers again
-	}
+	a, found, err := s.calling(r, k.Access)
 	if err != nil {
 		return Key{}, err
 	}
-	if a.Access != k.Access {
-		return k, nil // the id is no secret, and what one key registered is nothing the other has
+	if !found { // it registers, or does so again
+		k.strayID = r.Header.Get(AgentHeader) != ""
+		return k, nil
 	}
 	a.Apps = slices.DeleteFunc(a.Apps, s.leaving)
 	if now := s.cfg.Now(); a.Key != k.ID || now.Sub(a.LastUsedAt) >= time.Minute {
@@ -192,6 +186,43 @@ func (s *Store) caller(r *http.Request) (Key, error) {
 		}
 	}
 	return k.as(a), nil
+}
+
+// calling finds the agent a request is from: the one its header names, or else the
+// one that registered in its session. The settings of an agent that was given the
+// other key still have the id from the first, and one that was taken off the list
+// has an id nobody knows. Then the session knows better, where there is one. It
+// does too when the header's has no app left, and so has to register again.
+//
+// Neither is a secret, so each counts only for an agent with the same access: what
+// one key registered is nothing the other has.
+func (s *Store) calling(r *http.Request, access string) (a Agent, found bool, err error) {
+	var bySession string
+	if session := r.Header.Get(sessionHeader); session != "" {
+		err := s.db.QueryRow(`SELECT agent FROM access_sessions WHERE id = ?`, digest(session)).Scan(&bySession)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return Agent{}, false, err
+		}
+	}
+	for _, id := range []string{r.Header.Get(AgentHeader), bySession} {
+		if id == "" || found && id == a.ID {
+			continue
+		}
+		one, err := s.agent(s.db, id)
+		if errors.Is(err, ErrNotFound) || err == nil && one.Access != access {
+			continue
+		}
+		if err != nil {
+			return Agent{}, false, err
+		}
+		if len(one.Apps) > 0 {
+			return one, true, nil
+		}
+		if !found {
+			a, found = one, true
+		}
+	}
+	return a, found, nil
 }
 
 // as is the key of all agents in the hands of one.

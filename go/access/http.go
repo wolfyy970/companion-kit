@@ -179,7 +179,7 @@ func (s *Store) Me(k Key) (map[string]any, error) {
 		return me, nil
 	}
 	me["agent"], me["runs_in"], me["apps"] = k.Agent, k.RunsIn, k.Apps
-	me["next"] = "Send the header " + AgentHeader + ": " + k.Agent + " with every call, and put it in the settings of your MCP connection beside the key, so that it is there after a restart too."
+	me["next"] = "Send the header " + AgentHeader + ": " + k.Agent + " with every call, and put it in the settings of your MCP connection beside the key, in place of any that is there, so that it is there after a restart too."
 	return me, nil
 }
 

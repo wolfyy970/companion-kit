@@ -78,6 +78,8 @@ type Key struct {
 	StopsAt    *time.Time `json:"stops_at,omitempty"`
 
 	stoppedAt *time.Time
+	// strayID marks a call with an Agent-Id that isn't one of this key's agents.
+	strayID bool
 	// itself marks what the app does by itself, which has no key. Only the calls
 	// here that are for that set it.
 	itself bool

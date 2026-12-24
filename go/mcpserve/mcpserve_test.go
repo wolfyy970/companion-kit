@@ -268,18 +268,48 @@ func TestAnAgentRegistersAndPutsItsIDInItsSettings(t *testing.T) {
 
 	// Where the protocol has sessions, one that can set no header is known by its.
 	const look = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"look"}}`
+	const signUp = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"register","arguments":{"apps":["shop"],"agent":"shop-builder","runs_in":"Codex, the laptop"}}}`
 	_, one := at(t, srv.URL, raw, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
 	_, two := at(t, srv.URL, raw, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
 	if one == "" || one == two {
 		t.Errorf("two connections are called %q and %q", one, two)
 	}
-	at(t, srv.URL, raw, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"register","arguments":{"apps":["shop"],"agent":"shop-builder","runs_in":"Codex, the laptop"}}}`, one)
+	at(t, srv.URL, raw, signUp, one)
 	if status, out := at(t, srv.URL, raw, look, one); status != 200 || !strings.Contains(out, "shop-builder") {
 		t.Errorf("in its session: %d %s", status, out)
 	}
 	if status, out := at(t, srv.URL, raw, look, two); status != 403 {
 		t.Errorf("in another: %d %s", status, out)
 	}
+
+	// The owner gives it the write key. Its settings still have the id from before.
+	_, write, err := st.AgentKey(access.Write, "Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := me.Agent
+	_, three := at(t, srv.URL, write+" "+old, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`)
+	if status, out := at(t, srv.URL, write+" "+old, look, three); status != 403 || !strings.Contains(out, "The Agent-Id you send is not one of this key's") {
+		t.Errorf("with the write key and the id from the read key: %d %s", status, out)
+	}
+	at(t, srv.URL, write+" "+old, signUp, three)
+	if status, out := at(t, srv.URL, write+" "+old, look, three); status != 200 || !strings.Contains(out, "shop-builder") {
+		t.Errorf("when it has registered in its session, with the id from the read key: %d %s", status, out)
+	}
+	// The newest protocol has no sessions. There it is told what to put right.
+	read := raw
+	raw = write
+	c = connect(old)
+	if told := c.InitializeResult().Instructions; !strings.Contains(told, "put that in its place in the settings") {
+		t.Errorf("with the write key and the id from the read key it is told %q", told)
+	}
+	if got := says(c, "register", who); json.Unmarshal([]byte(got), &me) != nil || me.Agent == old || !strings.Contains(me.Next, "Agent-Id: "+me.Agent) {
+		t.Errorf("registering with the write key: %s", got)
+	}
+	if got := says(connect(me.Agent), "look", nil); got != `{"as":"shop-builder"}` {
+		t.Errorf("with the id it was given: %s", got)
+	}
+	raw = read
 
 	// The owner makes a new key. One call with the old one is one try.
 	if _, _, err := st.NewAgentKey(access.Read, true, "Owner"); err != nil {
@@ -288,13 +318,15 @@ func TestAnAgentRegistersAndPutsItsIDInItsSettings(t *testing.T) {
 	if status, out := at(t, srv.URL, raw, look, one); status != 401 || !strings.Contains(out, "The owner replaced this key on") {
 		t.Errorf("with the old key: %d %s", status, out)
 	}
-	if all, err := st.Agents(); err != nil || len(all) != 1 || all[0].Tried != 1 {
+	if all, err := st.Agents(); err != nil || !slices.ContainsFunc(all, func(a access.Agent) bool { return a.ID == old && a.Tried == 1 }) {
 		t.Errorf("the owner is shown %+v, %v", all, err)
 	}
 }
 
+// at sends one request. An agent's id may stand behind the key.
 func at(t *testing.T, url, key, body string, session ...string) (int, string) {
 	t.Helper()
+	key, agent, _ := strings.Cut(key, " ")
 	r, err := http.NewRequest("POST", url, strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -302,7 +334,7 @@ func at(t *testing.T, url, key, body string, session ...string) (int, string) {
 	for _, s := range session {
 		r.Header.Set(sessionHeader, s)
 	}
-	resp, err := (&http.Client{Transport: withKey{key: key}}).Do(r)
+	resp, err := (&http.Client{Transport: withKey{key, agent}}).Do(r)
 	if err != nil {
 		t.Fatal(err)
 	}

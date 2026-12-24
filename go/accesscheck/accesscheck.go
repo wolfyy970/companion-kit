@@ -838,6 +838,10 @@ func (c *checker) registers() {
 	if ok, a := c.use(key, c.Read, thing{"nothing", "NOTHING", p.id}, session...); !ok {
 		c.fail("%s after the tool register, in the same connection: expected success, got %s", c.Read.Tool, a)
 	}
+	// The settings of one that was given the other key still have the id from the first.
+	if ok, a := c.use(key+" agent_nobody", c.Read, thing{"nothing", "NOTHING", p.id}, session...); !ok {
+		c.fail("%s after the tool register, in the same connection, with a header %s that is of no use: expected success, got %s", c.Read.Tool, agentHeader, a)
+	}
 
 	// The same repository is the same app, whatever it is called.
 	repo := "access-check/" + c.next("repo")
