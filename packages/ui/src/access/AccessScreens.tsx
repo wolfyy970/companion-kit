@@ -139,13 +139,14 @@ function mayDo(k: AccessKey, project: string): string {
 
 type Removing = { kind: "key"; key: AccessKey } | { kind: "project"; project: AccessProject; keys: number };
 
-/** Every key that works: each project's, then the owner's and any other, then the older ones. */
+/** Every key that works: each project's, then the owner's and any other, then the older ones that have no project. */
 export function ProjectKeys(props: ProjectKeysProps) {
   const { projects, keys, ownKeyId, holds, now = new Date(), disabled = false } = props;
   const [removing, setRemoving] = useState<Removing | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const keysOf = (project: string) => keys.filter((k) => !k.older && k.project === project);
+  const keysOf = (project: string) => keys.filter((k) => k.project === project);
+  const rest = keys.filter((k) => !projects.some((p) => p.id === k.project));
   const row = (k: AccessKey, project = "") => (
     <li key={k.id} className="ck-keys__row">
       <span className="ck-keys__holder">{k.holder}</span>
@@ -200,8 +201,8 @@ export function ProjectKeys(props: ProjectKeysProps) {
           </section>
         );
       })}
-      {group("Yours", keys.filter((k) => !k.older && !projects.some((p) => p.id === k.project)))}
-      {group("Older keys", keys.filter((k) => k.older))}
+      {group("Yours", rest.filter((k) => !k.older))}
+      {group("Older keys", rest.filter((k) => k.older))}
       <ConfirmDialog
         open={removing !== null}
         onOpenChange={(open) => {

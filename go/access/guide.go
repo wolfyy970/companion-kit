@@ -1,6 +1,9 @@
 package access
 
-import "strings"
+import (
+	"cmp"
+	"strings"
+)
 
 // Guide is the part of an app's llms.txt that gets an agent from the server's
 // address to a key and its tools. base is the address the agent reached it at.
@@ -8,7 +11,7 @@ func (s *Store) Guide(base string) string {
 	return strings.NewReplacer(
 		"{app}", s.cfg.App,
 		"{base}", base,
-		"{folder}", "~/."+strings.ToLower(strings.ReplaceAll(s.cfg.App, " ", "-")),
+		"{folder}", cmp.Or(s.cfg.Folder, "~/."+strings.ToLower(strings.ReplaceAll(s.cfg.App, " ", "-"))),
 	).Replace(guide)
 }
 
