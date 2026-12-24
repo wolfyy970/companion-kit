@@ -92,7 +92,7 @@ func (s *Store) Handle(mux *http.ServeMux) {
 			fail(w, http.StatusBadRequest, "allow must be true or false")
 			return
 		}
-		_, err := s.Answer(r.PathValue("id"), *body.Allow, body.Access, k.Holder)
+		_, err := s.answer(k, withID(r.PathValue("id")), *body.Allow, body.Access)
 		answer(w, http.StatusOK, done, err)
 	}))
 
@@ -109,11 +109,11 @@ func (s *Store) Handle(mux *http.ServeMux) {
 		if !read(w, r, &body) {
 			return
 		}
-		key, raw, err := s.MakeKey(body.Access, body.Project, body.Holder, k.Holder)
+		key, raw, err := s.makeKey(k, body.Access, body.Project, body.Holder)
 		answer(w, http.StatusCreated, made{key, raw}, err)
 	}))
 	mux.HandleFunc("POST /v1/keys/{id}/replace", s.as(isOwner, func(w http.ResponseWriter, r *http.Request, k Key) {
-		key, raw, err := s.ReplaceKey(r.PathValue("id"), k.Holder)
+		key, raw, err := s.replaceKey(k, r.PathValue("id"))
 		answer(w, http.StatusCreated, made{key, raw}, err)
 	}))
 	mux.HandleFunc("DELETE /v1/keys/{id}", s.as(isOwner, func(w http.ResponseWriter, r *http.Request, _ Key) {

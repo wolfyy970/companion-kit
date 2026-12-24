@@ -13,6 +13,8 @@ Who may use an app's server, and how an agent gets in. Every app that keeps to t
 
 After the prefix come 48 random hex digits. A server keeps only a key's SHA-256, never shows a key again, and never prints one. A key is sent as `Authorization: Bearer <key>` and nowhere else. It stops at the next call after it is replaced or removed.
 
+A call may be under way when its key is stopped. It gives nothing out after that: no key is made or replaced, no request is allowed, and no report key is asked for. So look the key up again in the same step that gives something out. For a key from before this, that is up to the app.
+
 ## Whose it is
 
 Things belong to a project or to the owner. A refusal to change another's thing says whose it is. A read or write key belongs to its project and stops when the project is removed. A report key has no project of its own: it goes with the thing it reports on, wherever that is moved, and stops when the thing is removed.
@@ -106,7 +108,7 @@ A request from another web page is refused with 403.
 
 The profile says how to start the server and which tools read, make and remove one of its things: see `Profile` in `go/accesscheck`. Whatever the server doesn't have yet has to be named in `without`; anything else that is missing fails. Every tool that changes something has to be in the profile, or it fails too. The whole check takes about ten minutes, to see a report key run out that nobody collects. `-quick` leaves that out, and says so.
 
-It can't see everything. It doesn't wait a day to see a request run out, and says so: test that with a clock you can move. It has one address, so test there what neighbours can do to each other. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there. It sees neither what is asked for while a project is being removed nor a clock that is put back, so test those there too.
+It can't see everything. It doesn't wait a day to see a request run out, and says so: test that with a clock you can move. It has one address, so test there what neighbours can do to each other. That a report key follows a thing that is moved, and that what the owner gave comes back, depend on calls each app has of its own: test those there. It sees neither what is asked for while a project is being removed, nor a key that is stopped while its call is under way, nor a clock that is put back, so test those there too.
 
 ## Not here yet
 

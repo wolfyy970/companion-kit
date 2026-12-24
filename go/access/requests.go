@@ -191,7 +191,8 @@ func makeRoom(tx *sql.Tx, from Origin, now time.Time) error {
 }
 
 // AllowReport makes a request that is allowed already, for a key that can only
-// report on subject. by is the key that may change the subject. What collects
+// report on subject. by is the key that may change the subject, as Who gave it:
+// by its id it is looked up again, and it has to work still. What collects
 // the key never passes it to anybody else. The key goes with its subject, and
 // not with whoever had it made.
 func (s *Store) AllowReport(by Key, subject, holder string) (secret string, err error) {
@@ -205,9 +206,7 @@ func (s *Store) AllowReport(by Key, subject, holder string) (secret string, err 
 	secret = random(32)
 	r := Request{ID: "req_" + random(12), Access: Report, Holder: holder, AskedAt: now, ExpiresAt: now.Add(reportLife)}
 	err = s.tx(func(tx *sql.Tx) error {
-		// The caller may have come in just before its key was stopped. An app
-		// can have projects that are not here, and they can't be removed here.
-		if _, err := s.openProject(tx, by.Project); err != nil && !errors.Is(err, ErrNotFound) {
+		if err := s.stillWorks(tx, by); err != nil {
 			return err
 		}
 		return insertRequest(tx, secret, r, subject, Origin{}, "allowed", by.Holder)
@@ -286,19 +285,24 @@ func (s *Store) waiting(tx *sql.Tx, now time.Time) ([]Request, error) {
 // for: a write request may be allowed as read. Empty means as asked. by is the
 // owner answering.
 func (s *Store) Answer(id string, allow bool, access, by string) (Request, error) {
-	return s.answer(func(r Request) bool { return r.ID == id }, allow, access, by)
+	return s.answer(Key{Holder: by}, withID(id), allow, access)
 }
+
+func withID(id string) func(Request) bool { return func(r Request) bool { return r.ID == id } }
 
 // AllowPhrase allows the request with a phrase, for somebody who is on the
 // server's own machine.
 func (s *Store) AllowPhrase(phrase, by string) (Request, error) {
 	phrase = strings.ToLower(strings.TrimSpace(phrase))
-	return s.answer(func(r Request) bool { return r.Phrase == phrase }, true, "", by)
+	return s.answer(Key{Holder: by}, func(r Request) bool { return r.Phrase == phrase }, true, "")
 }
 
-func (s *Store) answer(is func(Request) bool, allow bool, access, by string) (r Request, err error) {
+func (s *Store) answer(by Key, is func(Request) bool, allow bool, access string) (r Request, err error) {
 	now := s.cfg.Now().UTC()
 	err = s.tx(func(tx *sql.Tx) error {
+		if err := s.stillWorks(tx, by); err != nil {
+			return err
+		}
 		waiting, err := s.waiting(tx, now)
 		if err != nil {
 			return err
@@ -329,7 +333,7 @@ func (s *Store) answer(is func(Request) bool, allow bool, access, by string) (r 
 		}
 		r.ExpiresAt = now.Add(requestLife)
 		_, err = tx.Exec(`UPDATE access_requests SET state = 'allowed', access = ?, allowed_by = ?, expires_at = ? WHERE id = ?`,
-			r.Access, by, stamp(r.ExpiresAt), r.ID)
+			r.Access, by.Holder, stamp(r.ExpiresAt), r.ID)
 		return err
 	})
 	if err != nil {

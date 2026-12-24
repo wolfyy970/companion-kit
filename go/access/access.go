@@ -281,6 +281,10 @@ func (s *Store) insertKey(tx *sql.Tx, k Key) (Key, string, error) {
 // MakeKey makes a read, write or owner key. This is the only time it is seen.
 // by is who is making it.
 func (s *Store) MakeKey(access, project, holder, by string) (k Key, raw string, err error) {
+	return s.makeKey(Key{Holder: by}, access, project, holder)
+}
+
+func (s *Store) makeKey(by Key, access, project, holder string) (k Key, raw string, err error) {
 	if holder, err = CheckName("holder", holder); err != nil {
 		return Key{}, "", err
 	}
@@ -291,12 +295,15 @@ func (s *Store) MakeKey(access, project, holder, by string) (k Key, raw string, 
 		return Key{}, "", refuse("access must be read, write or owner")
 	}
 	err = s.tx(func(tx *sql.Tx) (err error) {
+		if err := s.stillWorks(tx, by); err != nil {
+			return err
+		}
 		if access != Owner {
 			if _, err := s.openProject(tx, project); err != nil {
 				return err
 			}
 		}
-		k, raw, err = s.insertKey(tx, Key{Access: access, Project: project, Holder: holder, MadeBy: by})
+		k, raw, err = s.insertKey(tx, Key{Access: access, Project: project, Holder: holder, MadeBy: by.Holder})
 		return err
 	})
 	if err != nil {
@@ -307,7 +314,14 @@ func (s *Store) MakeKey(access, project, holder, by string) (k Key, raw string, 
 
 // ReplaceKey gives a holder a new key and stops the old one.
 func (s *Store) ReplaceKey(id, by string) (k Key, raw string, err error) {
+	return s.replaceKey(Key{Holder: by}, id)
+}
+
+func (s *Store) replaceKey(by Key, id string) (k Key, raw string, err error) {
 	err = s.tx(func(tx *sql.Tx) (err error) {
+		if err := s.stillWorks(tx, by); err != nil {
+			return err
+		}
 		old, err := s.liveKey(tx, id)
 		if err != nil {
 			return err
@@ -315,7 +329,7 @@ func (s *Store) ReplaceKey(id, by string) (k Key, raw string, err error) {
 		if err := s.stop(tx, id); err != nil {
 			return err
 		}
-		old.MadeBy = by
+		old.MadeBy = by.Holder
 		k, raw, err = s.insertKey(tx, old)
 		return err
 	})
@@ -323,6 +337,39 @@ func (s *Store) ReplaceKey(id, by string) (k Key, raw string, err error) {
 		return Key{}, "", err
 	}
 	return k, raw, nil
+}
+
+// stillWorks checks the key a call came in with once more, inside the
+// transaction that gives something out on its word: it may have been stopped
+// since it was looked up. A key made here is known by its id, whatever else by
+// says, and its row stays when it is stopped, so it never passes for one that is
+// not from here.
+//
+// Those are the app's older keys and what the app does by itself, which has no
+// id. Only the app knows whether they still work. An older key that is stopped
+// after it was looked up is not noticed here.
+func (s *Store) stillWorks(tx *sql.Tx, by Key) error {
+	// This comes first: the keys of a project that is being removed are stopped
+	// already, and the caller is told to try again. An app can have projects that
+	// are not here, and they can't be removed here.
+	if _, err := s.openProject(tx, by.Project); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	var (
+		access, project string
+		works           bool
+	)
+	err := tx.QueryRow(`SELECT access, project, stopped_at IS NULL FROM access_keys WHERE id = ?`, by.ID).Scan(&access, &project, &works)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !works || access != by.Access || project != by.Project {
+		return ErrNoKey
+	}
+	return nil
 }
 
 func (s *Store) liveKey(tx *sql.Tx, id string) (Key, error) {

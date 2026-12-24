@@ -74,3 +74,48 @@ func TestAppWriterCanAllowReportWithoutRegisteredProject(t *testing.T) {
 		t.Error("expected a backup-only report key")
 	}
 }
+
+func TestAKeyThatWasStoppedCannotAllowReport(t *testing.T) {
+	for access, project := range map[string]string{Write: "shop", Owner: ""} {
+		t.Run(access, func(t *testing.T) {
+			w := open(t, nil)
+			w.must(add(w, "shop", "Shop"))
+			_, _, err := w.MakeKey(Owner, "", "Mira's Mac", "x") // there has to be one left
+			w.must(err)
+			k, _, err := w.MakeKey(access, project, "Claude", "x")
+			w.must(err)
+			_, err = w.AllowReport(k, "backup", "Backup")
+			w.must(err)
+			w.must(w.RemoveKey(k.ID))
+			_, err = w.AllowReport(k, "backup", "Backup")
+			w.is(err, ErrNoKey)
+			k.Older = true // it is still one from here
+			_, err = w.AllowReport(k, "backup", "Backup")
+			w.is(err, ErrNoKey)
+		})
+	}
+}
+
+func TestAKeyAllowsReportOnlyAsWhatItIs(t *testing.T) {
+	w := open(t, nil)
+	w.must(add(w, "shop", "Shop"))
+	w.must(add(w, "mail", "Mail"))
+	k, _, err := w.MakeKey(Read, "shop", "Claude", "x")
+	w.must(err)
+	k.Access = Write
+	_, err = w.AllowReport(k, "backup", "Backup")
+	w.is(err, ErrNoKey)
+	k, _, err = w.MakeKey(Write, "shop", "Claude", "x")
+	w.must(err)
+	k.Project = "mail"
+	_, err = w.AllowReport(k, "backup", "Backup")
+	w.is(err, ErrNoKey)
+}
+
+func TestAnOlderKeyCanAllowReport(t *testing.T) {
+	w := open(t, func(c *Config) { c.Older = &older{owners: 1} })
+	k, err := w.Who("old")
+	w.must(err)
+	_, err = w.AllowReport(k, "backup", "Backup")
+	w.must(err)
+}

@@ -1011,6 +1011,61 @@ func TestNothingIsGivenForAProjectThatIsBeingRemoved(t *testing.T) {
 	w.must(err)
 }
 
+// A call can be under way when the owner removes the key it came in with.
+func TestAnOwnerKeyThatWasStoppedGivesNothingOut(t *testing.T) {
+	for what, call := range map[string]func(reader Key, r Request) (path, body string){
+		"making a key":       func(Key, Request) (string, string) { return "/v1/keys", `{"access":"owner","holder":"x"}` },
+		"replacing a key":    func(k Key, _ Request) (string, string) { return "/v1/keys/" + k.ID + "/replace", "" },
+		"allowing a request": func(_ Key, r Request) (string, string) { return "/v1/requests/" + r.ID, `{"allow":true}` },
+	} {
+		for _, stopped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, stopped=%t", what, stopped), func(t *testing.T) {
+				var w *world
+				var lookedUp func() // the clock is read right after a key is looked up
+				w = open(t, func(c *Config) {
+					c.Now = func() time.Time {
+						if do := lookedUp; do != nil {
+							lookedUp = nil
+							do()
+						}
+						return w.now
+					}
+				})
+				mux := http.NewServeMux()
+				w.Handle(mux)
+				w.must(add(w, "shop", "Shop"))
+				_, _, err := w.MakeKey(Owner, "", "Mira's Mac", "x")
+				w.must(err)
+				lost, raw, err := w.MakeKey(Owner, "", "Lost phone", "x")
+				w.must(err)
+				reader, _, err := w.MakeKey(Read, "shop", "Claude", "x")
+				w.must(err)
+				_, asked := w.ask(shop)
+				path, body := call(reader, asked)
+				if stopped {
+					lookedUp = func() { w.must(w.RemoveKey(lost.ID)) }
+				}
+				code, said := w.post(mux, path, body, "Authorization", "Bearer "+raw)
+				if !stopped {
+					if code != 200 && code != 201 {
+						t.Errorf("a key that works: %d %s", code, said)
+					}
+					return
+				}
+				if code != 401 {
+					t.Errorf("got %d, want 401", code)
+				}
+				if keys, err := w.Keys(); err != nil || len(keys) != 2 || keys[0].ID != reader.ID && keys[1].ID != reader.ID {
+					t.Errorf("the keys are %+v, %v", keys, err)
+				}
+				if waiting, err := w.Waiting(); err != nil || len(waiting) != 1 {
+					t.Errorf("waiting are %+v, %v", waiting, err)
+				}
+			})
+		}
+	}
+}
+
 // The app may fail to let go, or break off. The project is then as it was, but
 // for its keys, and the owner can try again.
 func TestAProjectThatCouldNotBeRemovedCanBeRemovedAgain(t *testing.T) {
