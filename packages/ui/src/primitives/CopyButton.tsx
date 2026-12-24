@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Tick01Icon, Copy01Icon } from "@hugeicons/core-free-icons";
 import { Button, type ButtonProps } from "./Button.js";
+import { copyText } from "./copyText.js";
 
 export interface CopyButtonProps extends Omit<ButtonProps, "onClick" | "icon" | "children" | "onCopy"> {
   /** The exact text to copy. */
@@ -24,12 +25,7 @@ export function CopyButton({ value, label = "Copy", copiedLabel = "Copied", onCo
 
   const copy = useCallback(async () => {
     try {
-      if (onCopy) await onCopy(value);
-      else if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        await navigator.clipboard.writeText(value);
-      } else {
-        throw new Error("Clipboard is unavailable in this environment");
-      }
+      await copyText(value, onCopy);
       setCopied(true);
       onCopied?.();
       if (timer.current) clearTimeout(timer.current);

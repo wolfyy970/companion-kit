@@ -9,5 +9,6 @@ export { Kbd, type KbdProps } from "./Kbd.js";
 export { Separator, type SeparatorProps } from "./Separator.js";
 export { ProgressTracker, type ProgressStep, type ProgressStepStatus, type ProgressTrackerProps } from "./ProgressTracker.js";
 export { Toast, ToastRegion, useToastQueue, type ToastItem, type ToastRegionProps } from "./Toast.js";
+export { CopyBox, type CopyBoxProps } from "./CopyBox.js";
 export { CopyButton, type CopyButtonProps } from "./CopyButton.js";
 export { DataTable, FilterSelect, ListPager, type DataColumn, type DataTableProps, type FilterSelectProps, type ListPagerProps } from "./DataTable.js";

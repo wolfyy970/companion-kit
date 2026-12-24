@@ -2171,6 +2171,56 @@
   font-size: 11.5px;
 }
 
+/* ---------- copy box ---------- */
+.ck-copybox {
+  display: grid;
+  gap: var(--space-xs);
+  width: 100%;
+  min-width: 0;
+}
+
+.ck-copybox__box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
+  background: var(--color-well);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}
+
+.ck-copybox__box:hover:not([data-disabled]) {
+  border-color: var(--color-faint);
+}
+
+.ck-copybox__box[data-disabled] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ck-copybox__text {
+  margin: 0;
+  padding-block: var(--space-xs);
+  color: var(--color-ink);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.ck-copybox__status {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+.ck-copybox__status:empty {
+  display: none;
+}
+
 /* ---------- progress tracker ---------- */
 .ck-progress {
   display: flex;

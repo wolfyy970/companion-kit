@@ -80,7 +80,9 @@ const { ConversationBoard } = await import("../src/conversation/ConversationBoar
 const { Icon } = await import("../src/primitives/Icon.js");
 const { DashboardSquare01Icon } = await import("@hugeicons/core-free-icons");
 const { Dialog } = await import("../src/primitives/Dialog.js");
-const { AccessRequests, ConnectAgent, ProjectKeys } = await import("../src/access/index.js");
+const { Agents } = await import("../src/access/index.js");
+const { SegmentedControl } = await import("../src/primitives/Controls.js");
+const { CopyBox } = await import("../src/primitives/CopyBox.js");
 
 const host = () => {
   const div = win.document.createElement("div");
@@ -491,64 +493,291 @@ describe("PreviewHarness overlayOnly in the DOM", () => {
   });
 });
 
-describe("access in the DOM", () => {
-  const press = (name: string, nth = 0) => {
-    const found = [...win.document.querySelectorAll("button")].filter((b) => b.textContent?.trim() === name);
-    act(() => (found[nth] as unknown as HTMLButtonElement).click());
-  };
+describe("CopyBox and SegmentedControl in the DOM", () => {
+  const box = () => win.document.querySelector(".ck-copybox__box") as unknown as HTMLElement;
+  const status = () => win.document.querySelector('.ck-copybox [role="status"]')?.textContent;
 
-  it("sends the answer that was tapped", async () => {
-    const sent: unknown[] = [];
-    const ask = { id: "req_1", phrase: "amber-cedar-41", access: "write" as const, project: "shop", project_name: "Shop", holder: "Claude" };
-    const { root } = render(<AccessRequests app="Notes" requests={[ask]} onAnswer={(id, a) => void sent.push([id, a])} />);
-    await act(async () => press("Allow")); // the buttons are off until it is sent
-    await act(async () => press("Read access"));
-    await act(async () => press("Refuse"));
-    expect(sent).toEqual([["req_1", { allow: true }], ["req_1", { allow: true, access: "read" }], ["req_1", { allow: false }]]);
-    act(() => root.unmount());
-  });
-
-  it("copies the prompt for the access that was tapped, and shows it when it can't", async () => {
+  it("copies by its button and by a click anywhere, but not when somebody marks a part", async () => {
     const copied: string[] = [];
-    const say = (onCopy: (text: string) => void) => render(<ConnectAgent app="Notes" base="http://192.0.2.10:8090" onCopy={onCopy} />);
-    const { root } = say((text) => void copied.push(text));
-    await act(async () => press("Copy prompt for read"));
-    await act(async () => press("Copy prompt for write"));
-    expect(copied.map((text) => text.split(" ").slice(0, 3).join(" "))).toEqual(["Get READ access", "Get WRITE access"]);
-    expect(win.document.querySelectorAll("details[open]").length).toBe(0);
+    const { root, container } = render(<CopyBox label="Copy the prompt" value="Connect." onCopy={(t) => void copied.push(t)} />);
+    const button = container.querySelector("button")!;
+    expect(button.getAttribute("aria-label")).toBe("Copy the prompt");
+    await act(async () => button.click());
+    expect(copied).toEqual(["Connect."]);
+    expect(status()).toBe("Copied");
+    await act(async () => (container.querySelector("pre") as unknown as HTMLElement).click());
+    expect(copied.length).toBe(2);
+    const real = win.getSelection.bind(win);
+    (win as unknown as { getSelection: () => unknown }).getSelection = () => ({ toString: () => "nect" });
+    await act(async () => box().click());
+    (win as unknown as { getSelection: unknown }).getSelection = real;
+    expect(copied.length).toBe(2);
     act(() => root.unmount());
-
-    const { root: broken } = say(() => {
-      throw new Error("no clipboard");
-    });
-    await act(async () => press("Copy prompt for write"));
-    expect(win.document.querySelector("details[open]")?.textContent).toContain("Get WRITE access");
-    expect(win.document.querySelector('[role="status"]')?.textContent).toBe("It couldn't be copied. Select the text to copy it.");
-    act(() => broken.unmount());
   });
 
-  it("removes a key or a project only after it says what stops", async () => {
-    const removed: string[] = [];
-    const { root } = render(
-      <ProjectKeys
-        projects={[{ id: "shop", name: "Shop" }]}
-        keys={[{ id: "key_1", access: "write", project: "shop", holder: "Claude" }]}
-        holds={() => "1 website"}
-        removing={() => "Its history stays."}
-        onRemoveKey={(id) => void removed.push(id)}
-        onRemoveProject={(id) => void removed.push(id)}
-      />,
+  it("hands the browser a promise for text that is still being fetched", async () => {
+    // Safari only lets a page write while it handles the press.
+    const g2 = globalThis as unknown as Record<string, unknown>;
+    const nav = win.navigator as unknown as Record<string, unknown>;
+    const had = { item: g2.ClipboardItem, blob: g2.Blob, clipboard: nav.clipboard };
+    const written: Record<string, Promise<Blob>>[] = [];
+    g2.ClipboardItem = class {
+      constructor(readonly data: Record<string, Promise<Blob>>) {}
+    };
+    Object.defineProperty(nav, "clipboard", {
+      configurable: true,
+      value: { write: async ([item]: { data: Record<string, Promise<Blob>> }[]) => (written.push(item!.data), void (await item!.data["text/plain"])) },
+    });
+    try {
+      let give!: (text: string) => void;
+      const { root } = render(<CopyBox label="Copy" value={() => new Promise<string>((r) => (give = r))} />);
+      act(() => box().click());
+      expect(written.length).toBe(1);
+      expect(status()).toBe("Fetching…");
+      await act(async () => give("late"));
+      expect(await (await written[0]!["text/plain"]!).text()).toBe("late");
+      expect(status()).toBe("Copied");
+      act(() => root.unmount());
+    } finally {
+      g2.ClipboardItem = had.item;
+      if (had.item === undefined) delete g2.ClipboardItem;
+      Object.defineProperty(nav, "clipboard", { configurable: true, value: had.clipboard });
+    }
+  });
+
+  it("chooses with the arrow keys, and is one stop for Tab", () => {
+    const chosen: string[] = [];
+    const options = [{ value: "read", label: "Read" }, { value: "write", label: "Write" }];
+    const { root, container } = render(<SegmentedControl label="Access" value="read" options={options} onChange={(v) => chosen.push(v)} />);
+    const [read, write] = [...container.querySelectorAll('[role="radio"]')] as HTMLButtonElement[];
+    expect([read!.tabIndex, write!.tabIndex]).toEqual([0, -1]);
+    key(read!, "ArrowRight");
+    key(read!, "ArrowLeft"); // around the end
+    expect(chosen).toEqual(["write", "write"]);
+    expect(win.document.activeElement).toBe(write as never);
+    act(() => root.unmount());
+  });
+});
+
+describe("the page Agents in the DOM", () => {
+  const KEY = "nt_ro_0123456789abcdef";
+  type Props = Parameters<typeof Agents>[0];
+  const now = new Date("2026-03-04T14:45:00");
+  const at = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
+  const agent = (o: Partial<Props["agents"][number]>): Props["agents"][number] => ({
+    id: "agent_1", name: "shop-builder", runs_in: "Flow, the shop", apps: ["shop"], access: "read", key: "key_ro", key_since: at(5000), registered_at: at(5000), last_used_at: at(3), ...o,
+  });
+  const shared: Props["keys"][number][] = [
+    { id: "key_ro", access: "read", shared: true, holder: "All agents", made_at: at(90_000) },
+    { id: "key_rw", access: "write", shared: true, holder: "All agents", made_at: at(90_000) },
+  ];
+  const text = () => (win.document.body.textContent ?? "").replace(/\s+/g, " ");
+  const button = (name: string) =>
+    [...win.document.querySelectorAll("button")].filter((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === name).at(-1) as unknown as HTMLButtonElement;
+  const press = (name: string) => act(async () => button(name).click());
+  const alert = () => win.document.querySelector('[role="alert"]')?.textContent;
+
+  /** The page with an app around it that writes down what it was asked. */
+  function page(o: Partial<Props> = {}) {
+    const calls: unknown[][] = [];
+    const copied: string[] = [];
+    const note = (what: string) => (...args: unknown[]) => void calls.push([what, ...args]);
+    const node = (more: Partial<Props> = {}) => (
+      <Agents
+        app="Notes"
+        base="http://192.0.2.10:8090/"
+        projects={[{ id: "shop", name: "Shop" }, { id: "mail", name: "Mail" }]}
+        agents={[]}
+        keys={shared}
+        now={now}
+        onFetchKey={async (access) => (calls.push(["fetch", access]), KEY)}
+        onNewKey={note("new")}
+        onStopKey={note("stop")}
+        onSeen={note("seen")}
+        onForget={note("forget")}
+        onCopy={(t) => void copied.push(t)}
+        {...o}
+        {...more}
+      />
     );
-    press("Remove");
-    expect(removed).toEqual([]);
-    expect(win.document.body.textContent).toContain("Remove Claude?");
-    expect(win.document.body.textContent).toContain("Its key stops working now. It can ask for a new one.");
-    await act(async () => press("Remove key"));
-    expect(removed).toEqual(["key_1"]);
-    press("Remove project");
-    expect(win.document.body.textContent).toContain("Its key stops working now. Its history stays.");
-    await act(async () => press("Remove project", 1));
-    expect(removed).toEqual(["key_1", "shop"]);
+    const { root } = render(node());
+    return { root, calls, copied, now: (more: Partial<Props>) => act(async () => root.render(node(more))) };
+  }
+
+  it("copies the prompt and the key for the access that is chosen, read at first", async () => {
+    const { root, calls, copied } = page({ can: { read: "read every note", write: "read every note, and write your own" } });
+    expect(win.document.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe("Read");
+    expect(text()).toContain("Your agent can read every note.");
+    expect(calls).toEqual([]); // no key is fetched before he copies it
+    await press("Copy the prompt");
+    await press("Copy the key");
+    expect(copied).toEqual([
+      "Connect to Notes. You get READ access: you can read every note.\n\n" +
+        "Open http://192.0.2.10:8090/llms.txt first. It says how to connect. Ask me for the key through your environment's own form for secrets, under the name NOTES_KEY. Never ask for it in the chat, and never write it there.\n\n" +
+        "Register with it: which app or apps you work on, and who you are. Then tell me which access Notes says you have. If you can't open that address, stop and tell me why.",
+      KEY,
+    ]);
+    await press("Write");
+    await press("Copy the prompt");
+    await press("Copy the key");
+    expect(copied[2]).toContain("You get WRITE access: you can read every note, and write your own.");
+    expect(copied[2]).toContain("says you have, and set up there what your work needs, as that page says.");
+    expect(calls).toEqual([["fetch", "read"], ["fetch", "write"]]);
+    act(() => root.unmount());
+  });
+
+  it("keeps the key out of the page, the log, the address and every storage", async () => {
+    const said: unknown[] = [];
+    const real = { log: console.log, info: console.info, warn: console.warn, error: console.error, debug: console.debug };
+    for (const how of Object.keys(real) as (keyof typeof real)[]) console[how] = (...args: unknown[]) => void said.push(...args);
+    try {
+      const address = win.location.href;
+      const { root, copied } = page();
+      await press("Copy the key");
+      expect(copied).toEqual([KEY]);
+      expect(text()).toContain("••••");
+      expect(win.document.documentElement.outerHTML).not.toContain(KEY);
+      expect([win.localStorage.length, win.sessionStorage.length, win.document.cookie, win.location.href]).toEqual([0, 0, "", address]);
+      expect(said).toEqual([]);
+      act(() => root.unmount());
+    } finally {
+      Object.assign(console, real);
+    }
+  });
+
+  it("shows the key only when it can't be copied, and not after he has left", async () => {
+    let broken = true;
+    const { root } = page({
+      onCopy: () => {
+        if (broken) throw new Error("no clipboard");
+      },
+    });
+    await press("Copy the key");
+    expect(alert()).toBe("It couldn't be copied. Select the text to copy it.");
+    expect(text()).toContain(KEY);
+    await press("Write");
+    expect(text()).not.toContain(KEY);
+    await press("Copy the key");
+    expect(text()).toContain(KEY);
+    broken = false;
+    await press("Copy the key");
+    expect(text()).not.toContain(KEY);
+    expect(alert()).toBeUndefined();
+    act(() => root.unmount());
+  });
+
+  it("fetches one key for a double press, however slow the server, and says when it can't", async () => {
+    let settle!: { done: (key: string) => void; fail: (err: Error) => void };
+    let fetched = 0;
+    const { root, copied } = page({ onFetchKey: () => (fetched++, new Promise<string>((done, fail) => (settle = { done, fail }))) });
+    await act(async () => {
+      button("Copy the key").click();
+      button("Copy the key").click();
+    });
+    await press("Copy the key");
+    expect(fetched).toBe(1);
+    expect(text()).toContain("Fetching the key…");
+    expect(button("Write").disabled).toBe(true); // or the key for read would come as the one for write
+    await act(async () => settle.done(KEY));
+    expect(copied).toEqual([KEY]);
+    expect(button("Write").disabled).toBe(false);
+
+    await press("Copy the key");
+    await act(async () => settle.fail(new Error("the server can't be reached")));
+    expect(alert()).toBe("the server can't be reached");
+    expect(copied.length).toBe(1);
+    act(() => root.unmount());
+
+    // He may leave while it is on its way.
+    const gone = page({ onFetchKey: () => new Promise<string>((done, fail) => (settle = { done, fail })) });
+    await press("Copy the key");
+    act(() => gone.root.unmount());
+    await act(async () => settle.done(KEY));
+    expect(win.document.documentElement.outerHTML).not.toContain(KEY);
+  });
+
+  it("marks who is new until he has seen it, and says so to the server once", async () => {
+    const { root, calls, now: then } = page({ agents: [agent({ new: true })] });
+    await act(async () => undefined);
+    expect(text()).toContain("Shop New");
+    await then({ agents: [agent({})] }); // the server knows now
+    expect(text()).toContain("Shop New");
+    expect(calls).toEqual([["seen", "agent_1"]]);
+    act(() => root.unmount());
+    const next = page({ agents: [agent({})] });
+    expect(text()).not.toContain("Shop New");
+    act(() => next.root.unmount());
+  });
+
+  it("has no way to remove an agent that would be back, and takes off one that is gone", async () => {
+    const { root, calls } = page({
+      agents: [agent({}), agent({ id: "agent_2", name: "old-one", last_used_at: at(31 * 24 * 60) }), agent({ id: "agent_3", name: "left-behind", key: "key_gone", tried: 3, tried_at: at(1) })],
+    });
+    expect(button("Take shop-builder off the list")).toBeUndefined();
+    await press("Take old-one off the list");
+    await press("Take left-behind off the list");
+    expect(calls).toEqual([["forget", "agent_2"], ["forget", "agent_3"]]);
+    act(() => root.unmount());
+  });
+
+  it("stops an older key only after he has confirmed it, and shows why it couldn't", async () => {
+    const { root, calls } = page({
+      keys: [...shared, { id: "key_old", access: "write", project: "mail", holder: "Codex", older: true }],
+      onStopKey: async (id) => {
+        calls.push(["stop", id]);
+        throw new Error("the server can't be reached");
+      },
+    });
+    expect(text()).toContain("MailCodexWrite access, older key");
+    await press("Stop the key of Codex");
+    expect(calls).toEqual([]);
+    expect(text()).toContain("Stop the key of Codex?");
+    await press("Stop key");
+    expect(calls).toEqual([["stop", "key_old"]]);
+    expect(alert()).toBe("the server can't be reached");
+    act(() => root.unmount());
+  });
+
+  it("shows whom a new key hits before it is made", async () => {
+    const { root, calls } = page({
+      agents: [agent({}), agent({ id: "agent_2", name: "away", last_used_at: at(40 * 24 * 60) }), agent({ id: "agent_3", name: "writer", access: "write", key: "key_rw" })],
+      standsStill: (id) => (id === "agent_1" ? "2 runs waiting" : undefined),
+    });
+    await press("New read key");
+    expect(text()).toContain("This agent has used it in the last 30 days, and will ask you for the new one:shop-builder, for Shop. used 3 min ago. 2 runs waiting");
+    expect(text()).not.toContain("writer, for Shop. used");
+    expect(text()).toContain("The old key works for up to 24 hours more.");
+    await press("Make the new key");
+    expect(calls).toEqual([["new", "key_ro", true]]);
+    await press("Write");
+    await press("New write key");
+    await press("Stop the old key now");
+    expect(text()).toContain("Every agent stands still until it has the new one.");
+    await press("Make the new key");
+    expect(calls[1]).toEqual(["new", "key_rw", false]);
+    act(() => root.unmount());
+
+    const nobody = page();
+    await press("New read key");
+    expect(text()).toContain("No agent has used this key in the last 30 days.");
+    act(() => nobody.root.unmount());
+  });
+
+  it("shows who has come along to the new key", () => {
+    const { root } = page({
+      keys: [{ ...shared[0]!, id: "key_ro2", made_at: at(60) }, { ...shared[0]!, replaced_at: at(60), stops_at: at(-1380) }, shared[1]!],
+      agents: [
+        agent({ key: "key_ro2", key_since: at(4) }),
+        agent({ id: "agent_2", name: "slow" }),
+        agent({ id: "agent_3", name: "stuck", tried: 3, tried_at: at(1) }),
+        agent({ id: "agent_4", name: "came-later", key: "key_ro2", registered_at: at(10), key_since: at(10) }),
+      ],
+    });
+    const rows = [...win.document.querySelectorAll(".ck-agents__row")].map((r) => r.textContent);
+    expect(rows[0]).toEndWith("Has the new key since 2:41 PM");
+    expect(rows[1]).toEndWith("Still on the old key");
+    expect(rows[2]).toEndWith("Tried the old key 3 times, last 2:44 PM");
+    expect(rows[3]).toEndWith("Used 3 min ago");
     act(() => root.unmount());
   });
 });
