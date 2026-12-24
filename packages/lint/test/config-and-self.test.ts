@@ -146,7 +146,7 @@ describe("result shape", () => {
     write(root, "src/a.css", ".x { color: #ff0000; }\n");
     const result = lintCompanionRepo({ root });
     expect(Object.keys(result.counts).sort()).toEqual(
-      ["hygiene", "icons", "pro-boundary", "tokens", "transport-boundary"].sort(),
+      ["hygiene", "icons", "kit", "pro-boundary", "tokens", "transport-boundary"].sort(),
     );
     expect(result.filesScanned).toBe(1);
     expect(typeof result.durationMs).toBe("number");

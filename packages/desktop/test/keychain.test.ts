@@ -260,8 +260,8 @@ test("sync store enforces the same argv === ['-i'] runtime assertion as the asyn
   expect(store.get("owner-token")).toBe("sync_value");
   expect(store.set("owner-token", "a_secret")).toBe(true);
   expect(store.delete("owner-token")).toBe(true);
-  // One find, then a legacy find (the stub answers every find), then the add.
-  expect(calls).toHaveLength(3);
+  // One find, which is answered, the add, and a delete in the service and in its older name.
+  expect(calls).toHaveLength(4);
   for (const call of calls) {
     expect(call.argv).toEqual(["-i"]);
     expect(call.argv).toEqual([...SECURITY_ARGS]);
@@ -280,4 +280,47 @@ test("sync store enforces the same argv === ['-i'] runtime assertion as the asyn
   expect(secretCalls[0]!.argv).toEqual(["-i"]);
   expect(secretCalls[0]!.argv.join(" ")).not.toContain(secret);
   expect(secretCalls[0]!.stdin).toContain(secret);
+});
+
+test("read tells a missing item from a Keychain that wouldn't say", async () => {
+  const answers: Array<[Partial<SpawnResult>, "missing" | "refused"]> = [
+    [{ status: 44, stderr: "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain." }, "missing"],
+    [{ status: 0, stderr: "find-generic-password: returned 44" }, "missing"],
+    [{ status: 0, stderr: "" }, "missing"],
+    [{ status: 51, stderr: "User interaction is not allowed." }, "refused"],
+    [{ status: null, error: new Error("ETIMEDOUT") }, "refused"],
+  ];
+  for (const [answer, what] of answers) {
+    const store = createKeychainStore(CONFIG, { spawner: () => ({ status: 0, stdout: "", stderr: "", ...answer }) });
+    expect(await store.get("a")).toBeNull();
+    if (what === "missing") expect(await store.read("a")).toBeNull();
+    else await expect(store.read("a")).rejects.toThrow("can't be read");
+  }
+  // One that is found in an older service counts, whatever the first one said.
+  const older = createKeychainStore(CONFIG, {
+    spawner: (_, stdin) => (stdin.includes("io.legacy.old") ? { status: 0, stdout: "kept\n", stderr: "" } : { status: 51, stdout: "", stderr: "locked" }),
+  });
+  expect(await older.read("a")).toBe("kept");
+});
+
+test("what was deleted doesn't come back from an older name, and it says when something is left", () => {
+  const kept = new Map([["io.test.desktop", "new"], ["io.legacy.old", "old"]]);
+  let locked = "";
+  const store = createSyncKeychainStore(CONFIG, {
+    spawner: (_argv, stdin) => {
+      const service = /-s '([^']+)'/.exec(stdin)![1]!;
+      if (service === locked) return { status: 51, stdout: "", stderr: "User interaction is not allowed." };
+      const value = kept.get(service);
+      if (value === undefined) return { status: 44, stdout: "", stderr: "could not be found" };
+      if (stdin.startsWith("delete-")) kept.delete(service);
+      return { status: 0, stdout: stdin.startsWith("find-") ? `${value}\n` : "", stderr: "" };
+    },
+  });
+  expect(store.delete("owner-token")).toBe(true);
+  expect(store.read("owner-token")).toBeNull();
+  expect(store.delete("owner-token")).toBe(true); // There is none, which is what was asked for.
+  kept.set("io.legacy.old", "old");
+  locked = "io.legacy.old";
+  expect(store.delete("owner-token")).toBe(false);
+  expect(store.delete("has'quote")).toBe(false);
 });

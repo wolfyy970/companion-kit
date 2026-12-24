@@ -1,152 +1,242 @@
-/* Who may use the server: requests, projects and their keys. */
-.ck-ask {
+/* The page "Agents": connecting one, and who has access. */
+.ck-agents {
+  container-type: inline-size;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-md) var(--space-xl);
-  padding: var(--space-md) var(--space-lg);
-  background: var(--color-surface);
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-lg);
+  flex-direction: column;
+  gap: var(--space-lg);
   color: var(--color-ink);
   font-size: 13px;
   line-height: 1.5;
 }
 
-.ck-ask__text {
-  flex: 1 1 320px;
-  min-width: 0;
+.ck-agents + .ck-agents {
+  margin-top: var(--space-md);
 }
 
-.ck-ask__title {
+.ck-agents p,
+.ck-agents ul {
   margin: 0;
-  font-size: 14px;
+}
+
+.ck-agents strong,
+.ck-agents__new strong {
+  color: var(--color-ink);
+  font-weight: 500;
+}
+
+.ck-agents__title {
+  margin: 0;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
-.ck-ask__about,
-.ck-ask__phrase {
+.ck-agents__note {
   margin: 0;
+  color: var(--color-muted);
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
-.ck-ask__about {
+.ck-agents__access {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+}
+
+.ck-agents__step {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.ck-agents__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-md);
+  min-height: 28px;
   color: var(--color-muted);
 }
 
-.ck-ask__phrase strong {
-  font-size: 14px;
-  white-space: nowrap;
+p.ck-agents__line {
+  display: block;
+  line-height: 28px;
 }
 
-.ck-ask__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-sm);
+/* The words stand on the line's right edge, and what is around them shows on hover. */
+.ck-agents__line .ck-btn {
+  flex: none;
+  margin-right: calc(-1 * var(--space-sm));
 }
 
-.ck-keys-stack {
-  display: grid;
-  gap: var(--space-lg);
-  font-size: 13px;
-}
-
-.ck-keys {
+.ck-agents__list {
+  padding: 0;
+  list-style: none;
   background: var(--color-surface);
   border: 1px solid var(--color-hairline);
   border-radius: var(--radius-lg);
 }
 
-.ck-keys > .ck-keys__empty {
-  padding: 0 var(--space-lg) var(--space-md);
+/* Every row leaves room for what can be done, once there is a row with something. */
+.ck-agents__list:has(.ck-agents__do > *) {
+  --do: 64px;
 }
 
-.ck-keys__head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-md);
-  min-height: 44px;
-  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-lg);
+.ck-agents__list > li {
+  padding: var(--space-sm) var(--space-lg);
 }
 
-.ck-keys__title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.ck-keys__holds {
-  flex: 1;
-  color: var(--color-muted);
-}
-
-.ck-keys__list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ck-keys__row {
-  display: grid;
-  grid-template-columns: 1.3fr 1.5fr 1fr 80px;
-  align-items: center;
-  gap: var(--space-md);
-  min-height: 40px;
-  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-lg);
+.ck-agents__list > li + li {
   border-top: 1px solid var(--color-hairline);
 }
 
-.ck-keys__row > :last-child {
+.ck-agents__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px 88px var(--do, 0px);
+  align-items: center;
+  column-gap: var(--space-md);
+  min-height: 56px;
+}
+
+.ck-agents__who {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+
+.ck-agents__who > span {
+  color: var(--color-muted);
+  font-size: 12.5px;
+}
+
+.ck-agents__who .ck-badge {
+  height: 18px;
+  margin-left: var(--space-xs);
+  font-size: 11px;
+}
+
+.ck-agents__state {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+}
+
+.ck-agents__state .ck-dot {
+  position: relative;
+  top: -1px;
+}
+
+.ck-agents__used {
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ck-agents__do {
+  display: flex;
   justify-self: end;
 }
 
-.ck-keys__holder {
-  overflow-wrap: anywhere;
+.ck-agents__dots {
+  letter-spacing: 2px;
 }
 
-.ck-keys__may,
-.ck-keys__used,
-.ck-keys__empty {
-  margin: 0;
-  color: var(--color-muted);
+.ck-agents__do .ck-btn {
+  margin-right: calc(-1 * var(--space-sm));
 }
 
-.ck-connect {
-  display: grid;
-  gap: var(--space-sm);
-  font-size: 13px;
-}
-
-.ck-connect p {
-  margin: 0;
-}
-
-.ck-connect__say {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-md);
-  padding: var(--space-md) var(--space-lg);
-  background: var(--color-well);
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--radius-lg);
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 680px) {
-  .ck-keys__row {
-    grid-template-columns: 1fr auto;
-    gap: var(--space-xxs) var(--space-md);
-    padding-block: var(--space-sm);
+/* Where there is no room beside the names, the time goes under the access. */
+@container (max-width: 560px) {
+  .ck-agents__row {
+    grid-template-columns: minmax(0, 1fr) auto var(--do, 0px);
   }
 
-  .ck-keys__may,
-  .ck-keys__used {
-    grid-column: 1;
-  }
-
-  .ck-keys__row > :last-child {
-    grid-column: 2;
+  .ck-agents__who,
+  .ck-agents__do {
     grid-row: 1 / span 2;
   }
+
+  .ck-agents__may,
+  .ck-agents__used {
+    grid-column: 2;
+    justify-self: end;
+    text-align: right;
+  }
+
+  .ck-agents__may {
+    align-self: end;
+  }
+
+  .ck-agents__used {
+    align-self: start;
+    font-size: 12.5px;
+  }
+
+  .ck-agents__do {
+    grid-column: 3;
+  }
+}
+
+/* ---------- a new key ---------- */
+.ck-agents__new {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.ck-agents__new p,
+.ck-agents__hits {
+  margin: 0;
+}
+
+.ck-agents__hits {
+  max-height: 226px;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+}
+
+.ck-agents__hits > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.ck-agents__hits > li + li {
+  border-top: 1px solid var(--color-hairline);
+}
+
+.ck-agents__hits time {
+  text-align: right;
+}
+
+.ck-agents__choices {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.ck-agents__choice {
+  position: relative;
+  display: grid;
+  padding: var(--space-sm) var(--space-md);
+  font-size: 12.5px;
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}
+
+.ck-agents__choice:hover {
+  border-color: var(--color-faint);
+}
+
+.ck-agents__choice:has(:checked) {
+  background: var(--color-accent-wash);
+  border-color: var(--color-accent);
+}
+
+.ck-agents__choice:has(:focus-visible) {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
 }

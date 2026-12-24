@@ -42,7 +42,7 @@ test("window options use hiddenInset + default traffic light offset and proxy ru
     proxyOrigin: "http://127.0.0.1:5000",
   });
   expect(opts.titleBarStyle).toBe("hiddenInset");
-  expect(opts.trafficLightOffset).toEqual({ x: 10, y: 10 });
+  expect(opts.trafficLightOffset).toEqual({ x: 10, y: 4 });
   expect(opts.frame).toMatchObject({ width: 1000, height: 700 });
   const rules = JSON.parse(opts.navigationRules) as string[];
   expect(rules).toContain("^*");

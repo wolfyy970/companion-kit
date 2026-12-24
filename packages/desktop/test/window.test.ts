@@ -12,7 +12,6 @@ import {
 const CONFIG = {
   appName: "Acme",
   defaultWindowSize: { width: 1000, height: 700 },
-  trafficLightOffset: { x: 10, y: 10 },
 };
 
 function rulesOf(opts: { navigationRules: string }): string[] {
@@ -122,10 +121,12 @@ describe("main window frame defaults", () => {
 
     expect(opts.title).toBe("Acme");
     expect(opts.titleBarStyle).toBe("hiddenInset");
-    expect(opts.trafficLightOffset).toEqual({ x: 10, y: 10 });
+    expect(opts.trafficLightOffset).toEqual({ x: 10, y: 4 });
     expect(opts.frame).toEqual({ width: 1000, height: 700 });
     expect(opts.activate).toBe(true);
     expect(opts.backgroundColor).toMatch(/^#[0-9A-F]{6}$/);
+    // Without this the title bar's lane doesn't move the window.
+    expect(opts.sandbox).toBe(false);
   });
 
   test("honors explicit bounds above the minimum and falls back below it", () => {

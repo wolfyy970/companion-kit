@@ -3,17 +3,18 @@ import { Dialog, DialogBackdrop, DialogContent } from "@ui-sdk/react/dialog";
 import { Cancel01Icon, Search01Icon } from "@hugeicons/core-free-icons";
 import { Icon } from "../primitives/Icon.js";
 import { IconButton } from "../primitives/Button.js";
+import { useOutOfSight } from "../primitives/out-of-sight.js";
 import { formatShortcut } from "./shortcuts.js";
 
 export interface CommandItem {
   id: string;
-  /** e.g. "Views", "Search", "Server", "Appearance" */
+  /** e.g. "Go to", "Projects", "Create" */
   group: string;
   label: string;
-  /** Mono metadata on the right. */
+  /** A few words on the right. */
   detail?: string;
   keywords?: string[];
-  /** e.g. "Cmd+1" */
+  /** "Meta+1", shown as ⌘1 on a Mac and Ctrl+1 elsewhere. */
   shortcut?: string;
   icon?: ReactNode;
   onSelect: () => void;
@@ -90,8 +91,6 @@ export function groupCommands(items: ReadonlyArray<RankedCommandItem>): Array<{ 
   return out;
 }
 
-const KEY_HINT = (label: string) => (label.includes("Cmd") || label.includes("Ctrl") ? label : formatShortcut(label, "mac"));
-
 /**
  * The native Cmd+K palette. Grouped fuzzy search over `items`, arrow keys move
  * the highlight, Enter runs it, Esc closes. Focus trap comes from @ui-sdk/react.
@@ -103,6 +102,7 @@ export function CommandPalette({ open, onOpenChange, placeholder = "Type a comma
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
+  const outOfSight = useOutOfSight();
 
   const ranked = useMemo(() => rankCommands(items, query), [items, query]);
   const groups = useMemo(() => groupCommands(ranked), [ranked]);
@@ -139,6 +139,7 @@ export function CommandPalette({ open, onOpenChange, placeholder = "Type a comma
   );
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!open || outOfSight) return; // It is still there for a moment after it was closed, with the focus in it.
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (ranked.length) setActiveIndex((i) => (i + 1) % ranked.length);
@@ -164,7 +165,7 @@ export function CommandPalette({ open, onOpenChange, placeholder = "Type a comma
   let cursor = -1;
 
   return (
-    <Dialog open={open} onOpenChange={(next) => onOpenChange(next)} modal closeOnOutsidePress>
+    <Dialog open={open && !outOfSight} onOpenChange={(next) => onOpenChange(next)} modal closeOnOutsidePress>
       <DialogBackdrop className="ck-palette-backdrop" />
       <DialogContent className="ck-palette" aria-label="Command palette" onKeyDown={onKeyDown}>
         <div className="ck-palette__head">
@@ -216,8 +217,8 @@ export function CommandPalette({ open, onOpenChange, placeholder = "Type a comma
                     >
                       {item.icon ? <span className="ck-palette__icon">{item.icon}</span> : null}
                       <span className="ck-palette__label">{item.label}</span>
-                      {item.detail ? <span className="ck-palette__detail ck-mono">{item.detail}</span> : null}
-                      {item.shortcut ? <kbd className="ck-kbd">{KEY_HINT(item.shortcut)}</kbd> : null}
+                      {item.detail ? <span className="ck-palette__detail">{item.detail}</span> : null}
+                      {item.shortcut ? <kbd className="ck-kbd">{formatShortcut(item.shortcut)}</kbd> : null}
                     </div>
                   );
                 })}

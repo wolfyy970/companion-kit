@@ -55,13 +55,15 @@ jobs:
             import * as ui from "./packages/ui/dist/index.js";
             import * as conv from "./packages/ui/dist/conversation/index.js";
             import * as prev from "./packages/ui/dist/preview/index.js";
+            import * as conn from "./packages/desktop/dist/connection/index.js";
             import * as disc from "./packages/desktop/dist/discovery/index.js";
             import * as host from "./packages/desktop/dist/host/index.js";
             import * as lint from "./packages/lint/dist/index.js";
-            if (!ui.AppShell || !ui.CommandPalette) throw new Error("Missing @companion/ui exports");
+            if (!ui.AppShell || !ui.SettingsShell) throw new Error("Missing @companion/ui exports");
             if (!conv.TopicBoard || !conv.TopicPage) throw new Error("Missing @companion/ui/conversation exports");
             if (!prev.PreviewHarness) throw new Error("Missing @companion/ui/preview exports");
-            if (!disc.discoverServers) throw new Error("Missing @companion/desktop/discovery exports");
+            if (!conn.createConnection || !ui.FirstScreen) throw new Error("Missing the first screen");
+            if (!disc.createLanDiscovery) throw new Error("Missing @companion/desktop/discovery exports");
             if (!host.createKeychainStore) throw new Error("Missing @companion/desktop/host exports");
             if (!lint.lintCompanionRepo) throw new Error("Missing @companion/lint exports");
             console.log("Node ESM dual-runtime smoke test passed.");

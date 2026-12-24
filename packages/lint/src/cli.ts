@@ -120,17 +120,18 @@ export function runCli(argv: readonly string[], cwd = process.cwd()): number {
 
 function helpText(): string {
   return [
-    "companion-lint - design-token, icon, Pro-boundary, transport-boundary and hygiene gate",
+    "companion-lint - design-token, icon, Pro-boundary, transport-boundary, hygiene and kit gate",
     "",
     "Usage:",
     "  companion-lint [--config <path>] [--root <path>] [--json] [--quiet] [root]",
     "",
     "Rules:",
-    "  tokens              raw color literals, status token backgrounds, box-shadow",
+    "  tokens              raw color literals, status token backgrounds, box-shadow, a color for every bare button",
     "  icons               bans the Lucide icon family, enforces @hugeicons/core-free-icons",
     "  pro-boundary        bans commercial Pro component files/imports/registry entries",
     "  transport-boundary  bans electrobun imports and global fetch() under the UI roots",
     "  hygiene             banned literals/words, personal home paths, em/en dashes",
+    "  kit                 the kit's classes styled by an app, a second Settings, an older kit",
     "",
     "Exit codes: 0 = clean, 1 = violations or error",
     "",

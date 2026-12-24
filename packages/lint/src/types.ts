@@ -5,8 +5,8 @@
  * names descriptive and never reference repo-local or personal identifiers.
  */
 
-/** The five deterministic rule groups enforced by companion-lint. */
-export type LintRuleId = "tokens" | "icons" | "pro-boundary" | "transport-boundary" | "hygiene";
+/** The deterministic rule groups enforced by companion-lint. */
+export type LintRuleId = "tokens" | "icons" | "pro-boundary" | "transport-boundary" | "hygiene" | "kit";
 
 export const LINT_RULE_IDS: readonly LintRuleId[] = [
   "tokens",
@@ -14,6 +14,7 @@ export const LINT_RULE_IDS: readonly LintRuleId[] = [
   "pro-boundary",
   "transport-boundary",
   "hygiene",
+  "kit",
 ];
 
 /** A single rule finding. Paths are always repo-relative with forward slashes. */
@@ -55,6 +56,8 @@ export interface LintRulesConfig {
   "pro-boundary"?: boolean;
   "transport-boundary"?: boolean;
   hygiene?: boolean;
+  /** Only the kit itself turns this off. */
+  kit?: boolean;
 }
 
 /** Configuration accepted by {@link lintCompanionRepo}. All fields are optional. */
@@ -68,7 +71,7 @@ export interface LintConfig {
    */
   allowedTokenFiles?: string[];
   /**
-   * Path substrings that exempt a file from the color-literal, status-background and
+   * Path substrings that exempt a file from the color-literal, tag-color, status-background and
    * `box-shadow` checks entirely (useful for `.icon` vector asset bundles).
    */
   ignoreColorFiles?: string[];

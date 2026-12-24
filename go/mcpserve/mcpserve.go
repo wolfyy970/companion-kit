@@ -6,11 +6,13 @@ package mcpserve
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -36,13 +38,21 @@ type Tool[C any] struct {
 type Server[C any] struct {
 	Name, Version string
 	Tools         []Tool[C]
-	// Who reads the caller's key. access.ErrNoKey and access.ErrNotAllowed
-	// refuse it.
+	// Access knows the agents. One that has not registered is offered the tool
+	// for that and nothing else, and doesn't get as far as Who.
+	Access *access.Store
+	// Who reads who is calling: Store.Caller, and what the app makes of it.
+	// access.ErrNoKey refuses it, and so does access.ErrNotAllowed, in the error's
+	// own words: Store.NotAllowed has the right ones.
 	Who func(*http.Request) (C, error)
 	// May says whether a caller may use a tool. It decides what is listed and
 	// what is run.
 	May func(C, Tool[C]) bool
-	// Instructions is what a connecting agent is told first.
+	// Says is the line that tells a caller which access they have:
+	// Store.Says. A connecting agent is told it before anything else, and an
+	// agent that is refused a tool is told it again.
+	Says func(C) string
+	// Instructions is what a connecting agent is told after that, about the app.
 	Instructions func(C) string
 	// Text puts an error in words that are safe to send.
 	Text    func(error) string
@@ -55,13 +65,22 @@ func (s *Server[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusMethodNotAllowed, nil, -32600, "only POST is supported here")
 		return
 	}
-	caller, err := s.Who(r)
+	r, k, err := s.Access.Called(r)
+	if err != nil && !errors.Is(err, access.ErrNoKey) { // Who may know the key
+		log.Printf("mcp: read key: %v", err)
+		refuse(w, http.StatusInternalServerError, nil, -32603, "the key could not be checked")
+		return
+	}
+	var caller C
+	if !k.Unregistered() {
+		caller, err = s.Who(r)
+	}
 	switch {
 	case errors.Is(err, access.ErrNoKey):
-		refuse(w, http.StatusUnauthorized, nil, -32001, access.ErrNoKey.Error())
+		refuse(w, http.StatusUnauthorized, nil, -32001, access.Refusal(err))
 		return
 	case errors.Is(err, access.ErrNotAllowed):
-		refuse(w, http.StatusForbidden, nil, -32003, "this key may not use MCP")
+		refuse(w, http.StatusForbidden, nil, -32003, err.Error())
 		return
 	case err != nil:
 		log.Printf("mcp: read key: %v", err)
@@ -102,23 +121,51 @@ func (s *Server[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			body, _ = json.Marshal(whole) // it was JSON a moment ago
 		}
 	}
+	tools, instructions := s.Tools, ""
+	if k.Unregistered() {
+		if call.Method == "tools/call" && call.Params != nil && call.Params.Name != register {
+			refuse(w, http.StatusForbidden, call.ID, -32003, s.Access.NotAllowed(k, access.Read).Error())
+			return
+		}
+		tools, instructions = nil, s.Access.Says(k)
+	} else {
+		instructions = strings.TrimSpace(s.Says(caller) + "\n\n" + s.Instructions(caller))
+	}
+	session := r.Header.Get(sessionHeader)
+	if k.Shared && call.Method == "initialize" {
+		// A name for this connection, which the caller sends with every call. It is
+		// what an agent is known by that can set no header of its own.
+		session = rand.Text()
+		w = &named{ResponseWriter: w, session: session}
+	}
 	server := mcp.NewServer(&mcp.Implementation{Name: s.Name, Version: s.Version}, &mcp.ServerOptions{
-		Instructions: s.Instructions(caller),
+		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
-	for _, t := range s.Tools {
+	if k.Shared {
+		server.AddTool(&mcp.Tool{
+			Name: register, InputSchema: registration, Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
+			Description: "Says who you are and which apps you work on. Do this before anything else, and again when your apps change. GET /v1/me has the apps that are here, and so has the answer when you leave everything out.",
+		}, s.register(k, session))
+	}
+	for _, t := range tools {
 		if s.May(caller, t) {
 			server.AddTool(&mcp.Tool{
 				Name: t.Name, Description: t.Description, InputSchema: t.Input,
 				Annotations: &mcp.ToolAnnotations{ReadOnlyHint: t.ReadOnly},
 			}, s.handler(caller, t))
 		} else if call.Method == "tools/call" && call.Params != nil && call.Params.Name == t.Name {
-			refuse(w, http.StatusForbidden, call.ID, -32003, "this key may not use that tool")
+			needs := access.Write
+			if t.ReadOnly {
+				needs = access.Read
+			}
+			refuse(w, http.StatusForbidden, call.ID, -32003, access.Needs(t.Name, needs, s.Says(caller)))
 			return
 		}
 	}
 
 	r = r.Clone(r.Context())
+	r.Header.Del(sessionHeader) // it is ours, and the library keeps none
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	// The library turns away callers that leave these out. Ours always have.
 	r.Header.Set("Accept", "application/json, text/event-stream")
@@ -131,6 +178,62 @@ func (s *Server[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		DisableLocalhostProtection: true,
 	}).ServeHTTP(&unstored{ResponseWriter: w}, r)
 }
+
+const (
+	register      = "register"
+	sessionHeader = "Mcp-Session-Id"
+)
+
+var registration = json.RawMessage(`{"type":"object","properties":{
+	"apps":{"type":"array","minItems":1,"maxItems":20,"description":"What you work on: the id of an app that is here, or the name of a new one, and its repo if it has one. Adding one takes write access",
+		"items":{"anyOf":[{"type":"string"},{"type":"object","properties":{"name":{"type":"string"},"repo":{"type":"string","description":"Such as wolfyy970/org-chart-app"}},"required":["name"]}]}},
+	"agent":{"type":"string","description":"Your own name, as the owner knows it"},
+	"runs_in":{"type":"string","description":"The program, and the room or machine, such as Flow, JMS Main"},
+	"purpose":{"type":"string","description":"One sentence: what you need the access for. May be left out"}}}`)
+
+// register is the tool that does what PUT /v1/me does. session is the connection
+// it is called in: what comes in that later is this agent's too.
+func (s *Server[C]) register(k access.Key, session string) mcp.ToolHandler {
+	return func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		var r access.Registration
+		var input *access.InputError
+		me, err := s.Access.Me(k)
+		if args := bytes.TrimSpace(req.Params.Arguments); err == nil && len(args) > 0 && string(args) != "null" && string(args) != "{}" {
+			me = nil
+			if err = json.Unmarshal(args, &r); err == nil {
+				if k, err = s.Access.Register(k, session, r); err == nil {
+					me, err = s.Access.Me(k)
+				}
+			} else if !errors.As(err, &input) {
+				err = &access.InputError{Text: "send text where text is expected"}
+			}
+		}
+		if err != nil {
+			text := "something went wrong in the server. Its log says what"
+			if errors.As(err, &input) || errors.Is(err, access.ErrRemoving) || errors.Is(err, access.ErrNoKey) || errors.Is(err, access.ErrNotAllowed) {
+				text = err.Error()
+			} else {
+				log.Printf("mcp: register: %v", err)
+			}
+			return result(map[string]string{"error": text}, true)
+		}
+		return result(me, false)
+	}
+}
+
+// named gives a connection its name with the answer, as the last to do so: the
+// library takes out what it hasn't set.
+type named struct {
+	http.ResponseWriter
+	session string
+}
+
+func (w *named) WriteHeader(status int) {
+	w.Header().Set(sessionHeader, w.session)
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *named) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // unstored keeps answers out of every cache. The library allows some.
 type unstored struct {
@@ -163,16 +266,20 @@ func (s *Server[C]) handler(caller C, t Tool[C]) mcp.ToolHandler {
 		if err != nil && out == nil {
 			out = map[string]string{"error": s.Text(err)}
 		}
-		text, encodeErr := plain(out)
-		if encodeErr != nil {
-			return nil, encodeErr
-		}
-		return &mcp.CallToolResult{
-			Content:           []mcp.Content{&mcp.TextContent{Text: string(text)}},
-			StructuredContent: json.RawMessage(text),
-			IsError:           err != nil,
-		}, nil
+		return result(out, err != nil)
 	}
+}
+
+func result(out any, failed bool) (*mcp.CallToolResult, error) {
+	text, err := plain(out)
+	if err != nil {
+		return nil, err
+	}
+	return &mcp.CallToolResult{
+		Content:           []mcp.Content{&mcp.TextContent{Text: string(text)}},
+		StructuredContent: json.RawMessage(text),
+		IsError:           failed,
+	}, nil
 }
 
 // plain is JSON as an agent reads it, with <, > and & left as they are.

@@ -28,7 +28,7 @@ export interface ShortcutDef {
   id: ShortcutId;
   /** Canonical spec, e.g. "Meta+K". */
   spec: string;
-  /** Display label, e.g. "Cmd+K". */
+  /** Display label on a Mac, e.g. "⌘K". */
   label: string;
   description: string;
   /** Whether pressing it while a text field is focused should still fire. */
@@ -55,15 +55,9 @@ const META_SPECS: Array<Omit<ShortcutDef, "label">> = [
   { id: "help", spec: "?", description: "Show all shortcuts", fireInFields: false, preventDefault: false },
 ];
 
-/** Convert a Meta+X spec to the platform's display label. */
+/** How a "Meta+K" is written for a person: "⌘K" on a Mac, as in its own menus, and "Ctrl+K" elsewhere. */
 export function formatShortcut(spec: string, platform: "mac" | "other" = detectPlatform()): string {
-  const parts = spec.split("+");
-  const key = parts[parts.length - 1] ?? "";
-  const mods = parts.slice(0, -1).map((m) => {
-    if (m === "Meta") return platform === "mac" ? "Cmd" : "Ctrl";
-    return m;
-  });
-  return [...mods, key].join("+");
+  return spec.replace(/^Meta\+/, platform === "mac" ? "⌘" : "Ctrl+");
 }
 
 export function detectPlatform(): "mac" | "other" {

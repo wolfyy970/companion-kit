@@ -6,10 +6,13 @@
  *    the allowed token files (tokens.css) and `.icon` vector assets
  *  - `--color-status-*` / `--ck-status-*` tokens used as `background` / `background-color`
  *  - `box-shadow` values other than `var(--shadow-modal)` or `none`
+ *  - a color given to every bare `button` or `a` in some place, such as `.page button`: that is stronger than one
+ *    class, so it takes the color from the kit's own parts there too. A real exception says why:
+ *    `companion-lint-allow tag-color: the reason`, on the same line or in a comment just above it.
  */
 import type { LintViolation, ScannedFile } from "../types.js";
 import type { ResolvedLintConfig } from "../util/scan.js";
-import { LineMap, makeViolation, maskBlockComments } from "../util/text.js";
+import { allowed, LineMap, makeViolation, maskBlockComments } from "../util/text.js";
 
 /** Extensions that can carry raw color literals. */
 const COLOR_EXTENSIONS = new Set([".css", ".scss", ".less", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]);
@@ -53,6 +56,46 @@ const BOX_SHADOW_PROP_RE = /(?<![-\w])(?:box-shadow|boxShadow)\s*[:=]\s*/gi;
 
 /** Values that legitimately satisfy the modal-only shadow contract. */
 const ALLOWED_BOX_SHADOW = /^(?:none|var\(\s*--shadow-modal\s*\)|var\(\s*--shadow-modal\s*\)\s*!important|none\s*!important)$/i;
+
+/** Where rules are written out, and not only declarations. */
+const RULE_EXTENSIONS = new Set([".css", ".scss", ".less"]);
+
+/** A rule with nothing nested in it: its selectors, and what it sets. */
+const RULE_RE = /([^{};]+)\{([^{}]*)\}/g;
+
+const SETS_COLOR = /(?:^|[;\s])(?:color|background|background-color)\s*:/;
+
+/** Splits where a character of `at` stands outside of every parenthesis and bracket. */
+function splitOutside(text: string, at: RegExp): string[] {
+  const parts = [""];
+  let depth = 0;
+  for (const c of text) {
+    if (c === "(" || c === "[") depth += 1;
+    else if (c === ")" || c === "]") depth -= 1;
+    if (depth === 0 && at.test(c)) parts.push("");
+    else parts[parts.length - 1] += c;
+  }
+  return parts;
+}
+
+/** Leaves out what stands in `:where(...)`: it adds nothing to how strong a selector is. */
+function withoutWhere(selector: string): string {
+  let out = selector;
+  for (let at = out.indexOf(":where("); at >= 0; at = out.indexOf(":where(")) {
+    let to = at + 7;
+    for (let depth = 1; to < out.length && depth > 0; to += 1) depth += out[to] === "(" ? 1 : out[to] === ")" ? -1 : 0;
+    out = out.slice(0, at) + out.slice(to);
+  }
+  return out;
+}
+
+/** Whether a selector means bare buttons or links, and wins over a single class. */
+function beatsAClassOnATag(selector: string): boolean {
+  const last = splitOutside(selector.trim(), /[\s>+~]/).at(-1)!;
+  const tag = /^(?:(?:button|a)(?![\w-])|:is\((?=[^)]*(?<![\w.#-])(?:button|a)(?![\w-])))/.test(last);
+  if (!tag || /[.#]/.test(withoutWhere(last))) return false;
+  return /[.#[]|(?<!:):(?!:|is\()/.test(withoutWhere(selector));
+}
 
 /** How far after a property name we look for its value before giving up. */
 const VALUE_LOOKAHEAD = 240;
@@ -168,7 +211,20 @@ export function lintTokensFile(file: ScannedFile, config: ResolvedLintConfig): L
     );
   }
 
-  // ---- 3. box-shadow must be var(--shadow-modal) or none ----
+  // ---- 3. A color for every bare button or link in some place ----
+  if (RULE_EXTENSIONS.has(file.ext) && !file.isColorExempt) {
+    const lines = content.split("\n");
+    for (const rule of masked.matchAll(RULE_RE)) {
+      const selectors = rule[1]!;
+      if (!SETS_COLOR.test(rule[2]!) || !splitOutside(selectors, /,/).some(beatsAClassOnATag)) continue;
+      const at = rule.index + selectors.search(/\S/);
+      if (allowed(lines, map.locate(at).line, "tag-color")) continue;
+      const message = "This colors every button or link in there, the kit's own too: it is stronger than one class. Give yours a class, or put what stands around them in :where().";
+      out.push(makeViolation(map, content, file.path, "tokens", "tag-color", at, selectors.trim().length, message));
+    }
+  }
+
+  // ---- 4. box-shadow must be var(--shadow-modal) or none ----
   const shadowRe = new RegExp(BOX_SHADOW_PROP_RE.source, BOX_SHADOW_PROP_RE.flags);
   while ((m = shadowRe.exec(masked)) !== null) {
     const { value, length } = readValueAfter(masked, m.index + m[0].length);

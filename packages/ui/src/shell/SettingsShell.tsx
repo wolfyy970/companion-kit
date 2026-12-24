@@ -1,59 +1,32 @@
-import { useState, type ReactNode } from "react";
-import {
-  CircleArrowReload01Icon,
-  ComputerDesk01Icon,
-  Key01Icon,
-  Plug01Icon,
-  Search01Icon,
-  ServerStack01Icon,
-  Settings01Icon,
-} from "@hugeicons/core-free-icons";
+import { useContext, useState, type ReactNode } from "react";
+import { ComputerDesk01Icon, Plug01Icon, ServerStack01Icon, Sun03Icon } from "@hugeicons/core-free-icons";
+import { NarrowContext } from "./narrow.js";
+import { STATE_WORDS, type ShellConnection } from "./types.js";
 import type { ColorSchemePreference } from "../tokens/color-scheme.js";
+import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
 import { Icon, type IconSvgElement } from "../primitives/Icon.js";
 import { SegmentedControl, Tabs } from "../primitives/Controls.js";
-import { Badge } from "../primitives/StatusBits.js";
 import { Button } from "../primitives/Button.js";
+import { When } from "../time.js";
 
-export type SettingsSectionId = "server" | "keys" | "agent" | "appearance" | "desktop";
-
-export interface SettingsSection {
-  id: SettingsSectionId;
-  label: string;
-  /** Short line in the section list and the section header. */
-  summary: string;
-  icon?: IconSvgElement;
-}
-
-/** The five sections, in the family order. */
-export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = [
-  { id: "server", label: "Server & Connection", summary: "Where this app reads from", icon: ServerStack01Icon },
-  { id: "keys", label: "Access & Keys", summary: "Projects and who has access", icon: Key01Icon },
-  { id: "agent", label: "Connect an AI Agent", summary: "Let an agent set things up", icon: Plug01Icon },
-  { id: "appearance", label: "Appearance", summary: "System, dark or light", icon: Settings01Icon },
-  { id: "desktop", label: "Desktop & Alerts", summary: "Tray, login, notifications", icon: ComputerDesk01Icon },
-];
-
-export type SettingsPaneProps = Partial<Record<SettingsSectionId, ReactNode>>;
+/** "own" is the one section an app may add. */
+export type SettingsSectionId = "server" | "own" | "agents" | "appearance" | "desktop";
 
 export interface SettingsShellProps {
   /** Which section is open. Controlled, or pass defaultSection for uncontrolled. */
   section?: SettingsSectionId;
   onSectionChange?: (section: SettingsSectionId) => void;
   defaultSection?: SettingsSectionId;
-  /** Hide the desktop-only section (default true, since most hosts are desktop). */
-  showDesktop?: boolean;
-  /** Per-section content, rendered instead of the built-in placeholder summary. */
-  panes?: SettingsPaneProps;
-  /** The current color scheme preference, used by the built-in Appearance pane. */
-  colorScheme?: ColorSchemePreference;
-  onColorSchemeChange?: (preference: ColorSchemePreference) => void;
-  className?: string;
-  /** Optional header slot, e.g. a close button. */
-  headerActions?: ReactNode;
-  /** Optional quick-action slot rendered above the section list. */
-  railActions?: ReactNode;
-  /** Optional extra content rendered at the bottom of the section list. */
-  footerExtra?: ReactNode;
+  /** The same object `AppShell` gets. */
+  connection: ShellConnection;
+  /** Who is signed in, if there is a name for them, and how to stop. Null where there is nothing to sign out of. */
+  account: { name?: string; onSignOut: () => void } | null;
+  colorScheme: ColorSchemePreference;
+  onColorSchemeChange: (preference: ColorSchemePreference) => void;
+  /** What the app adds to each section. One without anything in it is not listed. */
+  panes?: Partial<Record<Exclude<SettingsSectionId, "own" | "appearance">, ReactNode>>;
+  /** A section of the app's own, such as how it sends email. It stands second, and looks like the rest. */
+  ownSection?: { label: string; icon: IconSvgElement; pane: ReactNode };
 }
 
 const COLOR_OPTIONS: ReadonlyArray<{ value: ColorSchemePreference; label: string }> = [
@@ -62,172 +35,133 @@ const COLOR_OPTIONS: ReadonlyArray<{ value: ColorSchemePreference; label: string
   { value: "light", label: "Light" },
 ];
 
+/** Where it is connected, and signing out: the same rows in every app. */
+function ServerRows({ connection, account }: Pick<SettingsShellProps, "connection" | "account">) {
+  const { state, serverLabel, address, lastReadAt, latencyMs, readOnly, unencrypted, onChangeServer } = connection;
+  const [leaving, setLeaving] = useState(false);
+  return (
+    <>
+      <SettingsRow
+        title={serverLabel ?? "Connection"}
+        description={
+          <>
+            {STATE_WORDS[state]}.{" "}
+            {lastReadAt && state !== "unauthorized" ? (
+              <>
+                Last read <When iso={lastReadAt} />.{" "}
+              </>
+            ) : null}
+            {latencyMs !== undefined ? `Answers in ${Math.round(latencyMs)} ms. ` : null}
+            {readOnly ? "Read only: nothing can be changed from here. " : null}
+            {unencrypted ? "Not encrypted: others on this network could read along." : null}
+            {address ? <span className="ck-mono ck-settings__address">{address}</span> : null}
+          </>
+        }
+      >
+        {onChangeServer ? (
+          <Button size="sm" onClick={onChangeServer}>
+            Change server
+          </Button>
+        ) : null}
+      </SettingsRow>
+      {account ? (
+        <SettingsRow title={account.name ?? "Signed in"} description="Signed in on this device.">
+          <Button size="sm" onClick={() => setLeaving(true)}>
+            Sign out
+          </Button>
+          <ConfirmDialog
+            open={leaving}
+            onOpenChange={setLeaving}
+            actionId="settings-sign-out"
+            title="Sign out?"
+            description="You have to sign in again to use it on this device."
+            confirmLabel="Sign out"
+            onConfirm={() => {
+              setLeaving(false);
+              account.onSignOut();
+            }}
+          />
+        </SettingsRow>
+      ) : null}
+    </>
+  );
+}
+
 /**
- * The five-section Settings information architecture shared by every
- * Companion Kit app. Content for each section is supplied by the host through
- * `panes`; the shell owns the order, the list, and the built-in Appearance
- * control (so every app gets the same System | Dark | Light row).
+ * Settings, the same in every app: the sections, their order, and the rows for the server,
+ * signing out and light or dark. An app adds what belongs to a section, and at most one
+ * section of its own. When the access key is refused, only what is about this computer
+ * stays of that.
  */
-export function SettingsShell({
-  section,
-  onSectionChange,
-  defaultSection = "server",
-  showDesktop = true,
-  panes,
-  colorScheme = "system",
-  onColorSchemeChange,
-  className,
-  headerActions,
-  railActions,
-  footerExtra,
-}: SettingsShellProps) {
+export function SettingsShell({ section, onSectionChange, defaultSection = "server", connection, account, colorScheme, onColorSchemeChange, panes: given = {}, ownSection: givenSection }: SettingsShellProps) {
   const [inner, setInner] = useState<SettingsSectionId>(defaultSection);
-  const active = section ?? inner;
-  const sections = SETTINGS_SECTIONS.filter((s) => showDesktop || s.id !== "desktop");
+  const narrow = useContext(NarrowContext);
+  const refused = connection.state === "unauthorized";
+  const panes: typeof given = refused ? { desktop: given.desktop } : given;
+  const ownSection = refused ? undefined : givenSection;
 
-  const setSection = (next: SettingsSectionId) => {
-    if (section === undefined) setInner(next);
-    onSectionChange?.(next);
-  };
-
-  const activeSection = sections.find((s) => s.id === active) ?? sections[0]!;
-  let body = panes?.[activeSection.id];
-  if (body === undefined && activeSection.id === "appearance") {
-    body = (
-      <div className="ck-settings__field">
-        <div>
-          <h3 className="ck-settings__field-title">Color scheme</h3>
-          <p className="ck-settings__field-desc">System follows your operating system. Dark is the default.</p>
-        </div>
-        <SegmentedControl
-          label="Color scheme"
-          value={colorScheme}
-          options={COLOR_OPTIONS}
-          onChange={(next) => onColorSchemeChange?.(next)}
-        />
-      </div>
-    );
-  }
-  if (body === undefined) {
-    body = (
-      <div className="ck-settings__empty">
-        <Icon icon={activeSection.icon ?? Settings01Icon} size={20} />
-        <div>
-          <h3 className="ck-settings__field-title">{activeSection.label}</h3>
-          <p className="ck-settings__field-desc">{activeSection.summary}. This app has not wired a pane for this section yet.</p>
-        </div>
-      </div>
-    );
-  }
+  const all: Array<{ id: SettingsSectionId; label: string; icon: IconSvgElement; pane: ReactNode }> = [
+    {
+      id: "server",
+      label: "Server & Connection",
+      icon: ServerStack01Icon,
+      pane: (
+        <>
+          <ServerRows connection={connection} account={account} />
+          {panes.server}
+        </>
+      ),
+    },
+    ...(ownSection ? [{ id: "own" as const, ...ownSection }] : []),
+    { id: "agents", label: "Agents", icon: Plug01Icon, pane: panes.agents },
+    {
+      id: "appearance",
+      label: "Appearance",
+      icon: Sun03Icon,
+      pane: (
+        <SettingsRow title="Color scheme" description="System follows your computer.">
+          <SegmentedControl label="Color scheme" value={colorScheme} options={COLOR_OPTIONS} onChange={onColorSchemeChange} />
+        </SettingsRow>
+      ),
+    },
+    { id: "desktop", label: "Desktop & Alerts", icon: ComputerDesk01Icon, pane: panes.desktop },
+  ];
+  const sections = all.filter((s) => s.pane);
+  const open = sections.find((s) => s.id === (section ?? inner)) ?? sections[0]!;
 
   return (
-    <div className={["ck-settings", className].filter(Boolean).join(" ")} data-section={activeSection.id}>
-      <header className="ck-settings__head">
-        <h1 className="ck-settings__title">Settings</h1>
-        {headerActions}
-      </header>
+    <div className="ck-settings" data-section={open.id}>
+      <h1 className="ck-settings__title">Settings</h1>
       <div className="ck-settings__layout">
-        {railActions || footerExtra ? (
-          <div className="ck-settings__side">
-            {railActions ? <div className="ck-settings__rail-actions">{railActions}</div> : null}
-            <Tabs
-              label="Settings sections"
-              className="ck-settings__tabs"
-              value={activeSection.id}
-              onChange={setSection}
-              tabs={sections.map((s) => ({ value: s.id, label: s.label, icon: <Icon icon={s.icon ?? Settings01Icon} size={16} /> }))}
-            />
-            {footerExtra ? <div className="ck-settings__footer-extra">{footerExtra}</div> : null}
-          </div>
-        ) : (
-          <Tabs
-            label="Settings sections"
-            className="ck-settings__tabs"
-            value={activeSection.id}
-            onChange={setSection}
-            tabs={sections.map((s) => ({ value: s.id, label: s.label, icon: <Icon icon={s.icon ?? Settings01Icon} size={16} /> }))}
-          />
-        )}
-        <section className="ck-settings__pane" aria-label={activeSection.label} data-section={activeSection.id}>
-          <div className="ck-settings__pane-head">
-            <h2 className="ck-settings__pane-title">{activeSection.label}</h2>
-            {activeSection.id === "desktop" ? <Badge tone="neutral">Desktop shell only</Badge> : null}
-          </div>
-          {body}
+        <Tabs
+          label="Settings sections"
+          className="ck-settings__tabs"
+          orientation={narrow ? "horizontal" : "vertical"}
+          value={open.id}
+          onChange={(next) => {
+            setInner(next);
+            onSectionChange?.(next);
+          }}
+          tabs={sections.map((s) => ({ value: s.id, label: s.label, icon: <Icon icon={s.icon} /> }))}
+        />
+        <section className="ck-settings__pane" aria-label={open.label}>
+          <h2 className="ck-settings__pane-title">{open.label}</h2>
+          {open.pane}
         </section>
       </div>
     </div>
   );
 }
 
-/** A small labelled row, for host-owned panes to reuse. */
-export function SettingsRow({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
+/** One row of a section, for what an app adds. */
+export function SettingsRow({ title, description, children }: { title: string; description?: ReactNode; children?: ReactNode }) {
   return (
     <div className="ck-settings__field">
-      <div>
+      <div className="ck-settings__field-text">
         <h3 className="ck-settings__field-title">{title}</h3>
         {description ? <p className="ck-settings__field-desc">{description}</p> : null}
       </div>
       {children ? <div className="ck-settings__field-control">{children}</div> : null}
     </div>
-  );
-}
-
-/**
- * A clean seam for the Agent section: tabs for Streamable HTTP MCP (today)
- * with Hooks and ACP slots that hosts can fill without a layout change.
- */
-export type AgentTransportTab = "mcp" | "hooks" | "acp";
-
-export function AgentTransportTabs({
-  agentTabs = ["mcp", "hooks", "acp"] as AgentTransportTab[],
-  value,
-  onChange,
-  panes,
-}: {
-  agentTabs?: AgentTransportTab[];
-  value: AgentTransportTab;
-  onChange: (next: AgentTransportTab) => void;
-  panes: Partial<Record<AgentTransportTab, ReactNode>>;
-}) {
-  const LABELS: Record<AgentTransportTab, string> = { mcp: "MCP", hooks: "Hooks", acp: "ACP" };
-  const active = agentTabs.includes(value) ? value : agentTabs[0];
-  return (
-    <div className="ck-agent-tabs">
-      <Tabs
-        label="Agent transport"
-        value={active ?? "mcp"}
-        onChange={(next) => onChange(next)}
-        tabs={agentTabs.map((t) => ({ value: t, label: LABELS[t] }))}
-      />
-      <div className="ck-agent-tabs__pane">{active ? panes[active] : null}</div>
-    </div>
-  );
-}
-
-/** The shared server latency / last read row. */
-export function ServerLatencyRow({ latencyMs, lastReadAt, onRefresh }: { latencyMs?: number; lastReadAt?: string; onRefresh?: () => void }) {
-  const hasLatency = typeof latencyMs === "number" && Number.isFinite(latencyMs);
-  return (
-    <div className="ck-latency">
-      <span className="ck-latency__value ck-num">{hasLatency ? `${Math.round(latencyMs)} ms` : "No reading yet"}</span>
-      <span className="ck-latency__label">
-        Latency{lastReadAt ? <> &middot; last read <span className="ck-mono">{lastReadAt}</span></> : <> &middot; no read yet</>}
-      </span>
-      {onRefresh ? (
-        <Button size="sm" variant="quiet" icon={CircleArrowReload01Icon} onClick={onRefresh}>
-          Measure
-        </Button>
-      ) : null}
-    </div>
-  );
-}
-
-export function LocalLanNotice() {
-  return (
-    <p className="ck-lan-notice" role="note">
-      <Icon icon={Search01Icon} size={14} />
-      Local LAN (unencrypted)
-    </p>
   );
 }

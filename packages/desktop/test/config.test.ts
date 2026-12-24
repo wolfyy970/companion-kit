@@ -64,9 +64,9 @@ test("legacy state dirs and keychain services resolve in order", () => {
   expect(resolveLegacyKeychainServices({})).toEqual([]);
 });
 
-test("trafficLightOffset defaults to { x: 10, y: 10 } and window size falls back", () => {
-  expect(resolveTrafficLightOffset(CONFIG)).toEqual({ x: 10, y: 10 });
-  expect(DEFAULT_TRAFFIC_LIGHT_OFFSET).toEqual({ x: 10, y: 10 });
+test("trafficLightOffset defaults to { x: 10, y: 4 } and window size falls back", () => {
+  expect(resolveTrafficLightOffset(CONFIG)).toEqual({ x: 10, y: 4 });
+  expect(DEFAULT_TRAFFIC_LIGHT_OFFSET).toEqual({ x: 10, y: 4 });
   expect(resolveTrafficLightOffset({ trafficLightOffset: { x: 20, y: 30 } })).toEqual({ x: 20, y: 30 });
   const size = resolveWindowSize({});
   expect(size.width).toBeGreaterThan(0);

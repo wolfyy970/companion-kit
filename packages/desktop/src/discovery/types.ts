@@ -16,6 +16,12 @@ export interface WellKnownMetadata {
   service: string;
   /** Schema version (1). */
   version: number;
+  /**
+   * The server's own id: random, made once and kept with its data, so that it stays the same whatever address leads to
+   * it. It keeps a server that the person already knows from being on the list twice. Anybody can read it and say it too,
+   * so it proves nothing, and by itself it takes no server off the list.
+   */
+  serverId?: string;
   /** Human-friendly instance label. */
   name: string;
   /** Preferred zero-IP hostname, e.g. "example.local". */
@@ -43,7 +49,7 @@ export interface WellKnownMetadata {
 export type WellKnownManifest = WellKnownMetadata;
 
 export interface DiscoveredServer {
-  /** Preferred base origin URL (hostname when reachable, else IPv4). */
+  /** The address that answered. */
   url: string;
   /** Full Streamable HTTP MCP URL. */
   mcpUrl: string;
@@ -51,7 +57,7 @@ export interface DiscoveredServer {
   llmsUrl: string;
   /** Human-friendly server name. */
   name: string;
-  /** Advertised or resolved hostname. */
+  /** The host that answered, never one that a server claims. */
   host: string;
   /** Resolved IPv4 address, or null if unresolved. */
   ip: string | null;
@@ -59,6 +65,8 @@ export interface DiscoveredServer {
   port: number;
   /** Optional machine label reported by the server. */
   machine?: string;
+  /** What the server says its own id is. */
+  serverId?: string;
   /** How this server was found. */
   source: DiscoverySource;
   /** Clean reminder string, e.g. "example.local (192.168.1.42:9100)". */
@@ -71,8 +79,29 @@ export interface DiscoveredServer {
   capabilities?: WellKnownCapabilities;
   model?: string | null;
   version?: number;
-  /** ETag from the last successful metadata fetch, when the server sent one. */
-  etag?: string | null;
+}
+
+/** One address that answered. */
+export interface Found {
+  id: string;
+  /** What it calls itself there, or "". Only a label. */
+  name: string;
+  /**
+   * The numbers, with the port, that the network gives this address; "here" for any of this computer's own. Only good
+   * for leaving out a bare number whose server is there under a name (`isUnderAName`): two addresses with the same
+   * number may be two servers, and a name may lead to several.
+   */
+  leadsTo: string[];
+  /** The id it gave there, if it gave one: see `WellKnownMetadata`. Two that say the same one needn't be one server. */
+  serverId?: string;
+}
+
+export interface SearchResult {
+  servers: Found[];
+  /** The network couldn't be searched, or not all of it. */
+  failed: boolean;
+  /** Because macOS doesn't let this app use the local network: see `macOSBlocksTheNetwork`. */
+  blocked?: boolean;
 }
 
 export interface DiscoveryConfig {
@@ -98,23 +127,14 @@ export interface DiscoveryConfig {
   defaultLlmsPath?: string;
   /** Probe timeout in ms (default 2000). */
   timeoutMs?: number;
-  /** Allow plaintext http on confirmed LAN hosts (default false). */
-  allowLanHttp?: boolean;
-  /** Hosts the user has explicitly confirmed as trusted LAN targets. */
-  confirmedLanHosts?: string[];
   /** Custom fetch implementation (tests). */
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   /** Custom IPv4 resolver (tests). */
   resolveIpImpl?: (host: string) => Promise<string | null>;
-  /** Custom curl-fallback implementation (tests). */
-  curlFallbackImpl?: (url: string, timeoutMs: number, init: RequestInit) => Promise<Response>;
-}
-
-export interface SwitchOffer {
-  /** The server the user is currently connected to. */
-  current: DiscoveredServer;
-  /** The better server that is available now. */
-  candidate: DiscoveredServer;
-  /** Human-readable reason shown in the non-disruptive banner. */
-  reason: string;
+  /** This computer's own addresses (tests). */
+  ownAddressesImpl?: () => string[];
+  /** Custom Bonjour browser (tests). */
+  bonjourImpl?: (type: string) => Promise<{ urls: string[]; failed: boolean; blocked?: boolean }>;
+  /** Whether macOS keeps the app from the network (tests). */
+  blockedImpl?: () => Promise<boolean>;
 }

@@ -24,7 +24,10 @@ describe("shortcut registry", () => {
   });
 
   it("formats labels per platform", () => {
-    expect(formatShortcut("Meta+K", "mac")).toBe("Cmd+K");
+    expect(formatShortcut("Meta+K", "mac")).toBe("⌘K");
+    expect(formatShortcut("Meta+,", "mac")).toBe("⌘,");
+    expect(formatShortcut("Escape", "mac")).toBe("Escape");
+    expect(SHORTCUT_BY_ID.commandPalette.label).toBe("⌘K");
     expect(formatShortcut("Meta+K", "other")).toBe("Ctrl+K");
   });
 

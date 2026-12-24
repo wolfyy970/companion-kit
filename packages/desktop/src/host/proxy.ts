@@ -1,11 +1,11 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import type { KeychainStore } from "./keychain.js";
+import type { Connection } from "../connection/index.js";
 
 /**
  * Profile B: loopback HTTP proxy.
  *
- * Security invariant 3: long-lived owner tokens live only in the Bun main
- * process / Keychain. The WebView receives a short-lived HttpOnly,
+ * Security invariant 3: access keys live only in the Bun main process and the
+ * Keychain, and the connection puts the right one on each request. The WebView receives a short-lived HttpOnly,
  * SameSite=Strict loopback session cookie via a one-time unlock code and
  * never sees a token in browser storage.
  */
@@ -83,8 +83,6 @@ function jsonResponse(payload: unknown, status = 200, extra?: Record<string, str
   });
 }
 
-export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
-
 /**
  * A desktop-only route handler. It runs only after the loopback host check, the
  * origin check and the session cookie gate pass, and its response is passed
@@ -111,19 +109,12 @@ export interface DesktopProxyCustomRoutes {
 }
 
 export interface DesktopProxyOptions {
-  keychain: KeychainStore;
-  /** Account name in the Keychain that holds the long-lived owner token. */
-  ownerTokenAccount: string;
-  /** Resolve the current upstream server base URL (e.g. http://host:port). */
-  getUpstreamBase: () => string | null;
-  /** Custom fetch (tests). Defaults to global fetch. */
-  fetchImpl?: FetchLike;
+  /** The server that is open. It sends each request with that server's own key. */
+  connection: Pick<Connection, "fetch" | "view">;
   unlockTtlMs?: number;
   now?: () => number;
   /** Optional static asset directory to serve the bundled SPA from. */
   staticWebDir?: string;
-  /** Called when the upstream returns 401 and the token is cleared. */
-  onAuthError?: () => void;
   /**
    * Desktop-only routes mounted behind the loopback cookie gate. Accepts either
    * the `DesktopProxyCustomRoutes` object or a single handler function.
@@ -139,7 +130,6 @@ export interface DesktopProxyOptions {
  */
 export class DesktopProxy {
   private readonly opts: DesktopProxyOptions;
-  private readonly fetchImpl: FetchLike;
   private readonly unlockTtlMs: number;
   private readonly now: () => number;
   private readonly sessionNonce = randomBytes(32).toString("hex");
@@ -151,7 +141,6 @@ export class DesktopProxy {
 
   constructor(options: DesktopProxyOptions) {
     this.opts = options;
-    this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
     this.unlockTtlMs = options.unlockTtlMs ?? UNLOCK_TTL_MS;
     this.now = options.now ?? (() => Date.now());
   }
@@ -172,6 +161,7 @@ export class DesktopProxy {
     const server = bunGlobal.serve({
       hostname: "127.0.0.1",
       port: 0,
+      idleTimeout: 0, // A quiet stream of events, or a slow answer, is not cut off here.
       fetch: (req: Request) => this.handle(req),
     });
     this.server = server;
@@ -304,27 +294,16 @@ export class DesktopProxy {
       return jsonResponse({ error: "origin header required" }, 403, STATIC_SECURITY_HEADERS);
     }
     if (req.method === "GET" && pathname === "/_desktop/session") {
-      return jsonResponse({ desktop: true, authenticated: Boolean(this.opts.getUpstreamBase()) });
+      return jsonResponse({ desktop: true, authenticated: this.opts.connection.view().open !== null });
     }
     return jsonResponse({ error: "not found" }, 404, STATIC_SECURITY_HEADERS);
   }
 
   private async proxyUpstream(req: Request, url: URL): Promise<Response> {
-    const upstreamBase = this.opts.getUpstreamBase();
-    if (!upstreamBase) {
+    const { connection } = this.opts;
+    if (!connection.view().open) {
       return jsonResponse({ error: "server not configured" }, 503, STATIC_SECURITY_HEADERS);
     }
-    let base: URL;
-    try {
-      base = new URL(upstreamBase);
-    } catch {
-      return jsonResponse({ error: "configured server URL is invalid" }, 500, STATIC_SECURITY_HEADERS);
-    }
-    if (base.protocol !== "http:" && base.protocol !== "https:") {
-      return jsonResponse({ error: "configured server URL is invalid" }, 500, STATIC_SECURITY_HEADERS);
-    }
-
-    const targetUrl = `${base.origin}${url.pathname}${url.search}`;
     const headers = new Headers(req.headers);
     // Never leak loopback cookies or client-provided Authorization headers upstream.
     headers.delete("cookie");
@@ -332,22 +311,15 @@ export class DesktopProxy {
     headers.delete("host");
     headers.delete("origin");
 
-    const token = await this.opts.keychain.getToken(this.opts.ownerTokenAccount);
-    if (token) headers.set("Authorization", `Bearer ${token}`);
-
-    const init: RequestInit = { method: req.method, headers, redirect: "manual" };
+    // Handed on as it came: unpacked, it would no longer be what its headers say.
+    const init: RequestInit & { decompress: boolean } = { method: req.method, headers, signal: req.signal, decompress: false };
     if (req.method !== "GET" && req.method !== "HEAD") init.body = req.body;
 
     let upstream: Response;
     try {
-      upstream = await this.fetchImpl(targetUrl, init);
+      upstream = await connection.fetch(`${url.pathname}${url.search}`, init);
     } catch {
       return jsonResponse({ error: "upstream unreachable" }, 502, STATIC_SECURITY_HEADERS);
-    }
-
-    if (upstream.status === 401) {
-      await this.opts.keychain.deleteToken(this.opts.ownerTokenAccount);
-      this.opts.onAuthError?.();
     }
 
     const respHeaders = new Headers(upstream.headers);

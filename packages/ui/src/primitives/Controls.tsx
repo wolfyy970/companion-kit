@@ -16,10 +16,12 @@ export interface SegmentedControlProps<T extends string> {
   size?: "sm" | "md";
   /** Stretch to the width of the container and share the width across options. */
   fullWidth?: boolean;
+  disabled?: boolean;
 }
 
-/** A quiet radio group drawn as buttons: --color-well track, --color-surface active. */
-export function SegmentedControl<T extends string>({ value, options, onChange, label, className, size = "md", fullWidth = false }: SegmentedControlProps<T>) {
+/** A quiet radio group drawn as buttons: --color-well track, --color-surface active. The arrow keys choose, as in any radio group. */
+export function SegmentedControl<T extends string>({ value, options, onChange, label, className, size = "md", fullWidth = false, disabled = false }: SegmentedControlProps<T>) {
+  const at = options.findIndex((o) => o.value === value);
   return (
     <div
       className={["ck-segmented", className].filter(Boolean).join(" ")}
@@ -28,7 +30,7 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
       data-size={size}
       data-full-width={fullWidth || undefined}
     >
-      {options.map((opt) => {
+      {options.map((opt, i) => {
         const active = opt.value === value;
         return (
           <button
@@ -38,8 +40,18 @@ export function SegmentedControl<T extends string>({ value, options, onChange, l
             aria-checked={active}
             className="ck-segmented__item"
             data-active={active || undefined}
+            disabled={disabled}
+            tabIndex={active || (at < 0 && i === 0) ? 0 : -1}
             onClick={() => {
               if (!active) onChange(opt.value);
+            }}
+            onKeyDown={(e) => {
+              const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+              if (!step) return;
+              e.preventDefault();
+              const to = (i + step + options.length) % options.length;
+              (e.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus();
+              onChange(options[to]!.value);
             }}
           >
             {opt.icon}
@@ -87,14 +99,17 @@ export interface TabsProps<T extends string> {
   tabs: ReadonlyArray<{ value: T; label: string; icon?: ReactNode }>;
   onChange: (value: T) => void;
   label: string;
+  /** "vertical" puts one under another. Up and Down then go through them, as Left and Right do in a row. */
+  orientation?: "horizontal" | "vertical";
   className?: string;
 }
 
-/** A tab strip: the active tab sits on --color-surface with a 2px accent underline. */
-export function Tabs<T extends string>({ value, tabs, onChange, label, className }: TabsProps<T>) {
+/** Tabs with a 2px accent line on the open one: under it in a row, before it in a column. */
+export function Tabs<T extends string>({ value, tabs, onChange, label, orientation = "horizontal", className }: TabsProps<T>) {
+  const [back, on] = orientation === "vertical" ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
   return (
-    <div className={["ck-tabs", className].filter(Boolean).join(" ")} role="tablist" aria-label={label}>
-      {tabs.map((tab) => {
+    <div className={["ck-tabs", className].filter(Boolean).join(" ")} role="tablist" aria-label={label} aria-orientation={orientation}>
+      {tabs.map((tab, i) => {
         const active = tab.value === value;
         return (
           <button
@@ -107,13 +122,12 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, className
             data-active={active || undefined}
             onClick={() => onChange(tab.value)}
             onKeyDown={(e) => {
-              const idx = tabs.findIndex((t) => t.value === value);
-              if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-                e.preventDefault();
-                const delta = e.key === "ArrowRight" ? 1 : -1;
-                const next = tabs[(idx + delta + tabs.length) % tabs.length];
-                if (next) onChange(next.value);
-              }
+              if (e.key !== back && e.key !== on) return;
+              e.preventDefault();
+              const next = (i + (e.key === on ? 1 : -1) + tabs.length) % tabs.length;
+              // The focus goes along, or it would stay on a tab that is no longer the open one.
+              (e.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
+              onChange(tabs[next]!.value);
             }}
           >
             {tab.icon}

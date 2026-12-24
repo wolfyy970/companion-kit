@@ -131,3 +131,11 @@ export function compareViolations(a: LintViolation, b: LintViolation): number {
   if (a.code !== b.code) return a.code < b.code ? -1 : 1;
   return a.message < b.message ? -1 : a.message > b.message ? 1 : 0;
 }
+
+/** True when the line, or the comment that ends just above it, allows this and says why. */
+export function allowed(lines: readonly string[], line: number, code: string): boolean {
+  const says = new RegExp(`companion-lint-allow ${code}:[ \\t]*[^\\s*/].*[^\\s*/]`);
+  if (says.test(lines[line - 1] ?? "")) return true;
+  for (let i = line - 2; i >= 0 && /^\s*(?:\/\/|\/\*|\*)|\*\/\s*$/.test(lines[i]!); i -= 1) if (says.test(lines[i]!)) return true;
+  return false;
+}

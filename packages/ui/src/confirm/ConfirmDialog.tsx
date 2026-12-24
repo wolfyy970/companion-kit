@@ -3,6 +3,7 @@ import { Dialog, DialogBackdrop, DialogContent } from "@ui-sdk/react/dialog";
 import { Alert02Icon } from "@hugeicons/core-free-icons";
 import { Icon } from "../primitives/Icon.js";
 import { Button } from "../primitives/Button.js";
+import { useOutOfSight } from "../primitives/out-of-sight.js";
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -47,6 +48,7 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [typed, setTyped] = useState("");
   const fieldId = useId();
+  const outOfSight = useOutOfSight();
 
   useEffect(() => {
     if (open) setTyped("");
@@ -73,10 +75,11 @@ export function ConfirmDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange} modal dismissible={!pending} closeOnOutsidePress={!pending}>
+    <Dialog open={open && !outOfSight} onOpenChange={handleOpenChange} modal dismissible={!pending} closeOnOutsidePress={!pending}>
       <DialogBackdrop className="ck-confirm-backdrop" data-pending={pending || undefined} />
       <DialogContent className="ck-confirm" data-tone={tone} data-confirm-action={actionId} data-pending={pending || undefined} onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        // It is still there for a moment after it was closed, with the focus in it.
+        if (e.key === "Escape" && open && !outOfSight) {
           e.preventDefault();
           e.stopPropagation();
           cancel();

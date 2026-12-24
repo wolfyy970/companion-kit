@@ -45,7 +45,7 @@ describe("words (time)", () => {
     expect(Number.isNaN(parseWhen(""))).toBe(true);
   });
 
-  it("formats a 12-hour clock and relative words", () => {
+  it("formats the clock and relative words", () => {
     const now = local(2026, 12, 22, 12, 5);
     expect(clock(local(2026, 12, 22, 0, 3))).toBe("12:03 AM");
     expect(clock(local(2026, 12, 22, 13, 3))).toBe("1:03 PM");
@@ -62,6 +62,7 @@ describe("words (time)", () => {
     const now = local(2026, 12, 22, 12, 5);
     expect(at(local(2026, 12, 22, 11, 34), now)).toBe("11:34 AM");
     expect(at(local(2026, 12, 21, 13, 3), now)).toBe("1:03 PM yesterday");
+    expect(at(local(2026, 12, 23, 14, 40), now)).toBe("2:40 PM tomorrow");
     expect(at(local(2026, 12, 20, 19, 22), now)).toBe("7:22 PM Dec 20");
     expect(dayLabel(local(2026, 12, 22, 8, 0), now)).toBe("Today");
     expect(dayLabel(local(2026, 12, 21, 23, 59), now)).toBe("Yesterday");
@@ -227,7 +228,7 @@ describe("message text", () => {
     const html = renderToStaticMarkup(<RichText text={"one\ntwo `du -sk` https://example.test/a?x=1. javascript:alert(1)"} />);
     expect(html).toContain("one<br/>two");
     expect(html).toContain("<code>du -sk</code>");
-    expect(html).toContain('<a href="https://example.test/a?x=1" target="_blank" rel="noopener noreferrer">');
+    expect(html).toContain('<a class="conv-link" href="https://example.test/a?x=1" target="_blank" rel="noopener noreferrer">');
     expect(html).not.toContain('href="javascript');
   });
 

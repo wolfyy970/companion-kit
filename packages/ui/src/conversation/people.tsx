@@ -1,7 +1,8 @@
 import type { Topic, Touch, Who } from "./types.js";
 import { ComputerDesk01Icon, UserIcon } from "@hugeicons/core-free-icons";
 import { Icon } from "../primitives/Icon.js";
-import { hueOf, initialsFor, parseWhen } from "./words.js";
+import { parseWhen } from "../time.js";
+import { hueOf, initialsFor } from "./words.js";
 
 /** Initials for every agent on a screen, worked out together so look-alike names differ. */
 export type Initials = ReadonlyMap<string, string>;

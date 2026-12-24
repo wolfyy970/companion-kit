@@ -1,33 +1,14 @@
-export {
-  SOURCE_LABEL,
-  SOURCE_RANK,
-  createLanDiscovery,
-  dedupeServers,
-  discoverServers,
-  discoverViaBonjour,
-  fetchWithCurlFallback,
-  formatDiscoveryBanner,
-  formatLocation,
-  normalizeServerInput,
-  rankOf,
-  resolveHostIpv4,
-  switchOffer,
-} from "./discovery.js";
+export { createLanDiscovery, formatLocation, isUnderAName, normalizeServerInput } from "./discovery.js";
+export { fetchWithCurlFallback } from "./lan-fetch.js";
+export { macOSBlocksTheNetwork } from "./local-network.js";
 export { advertiseBonjour, buildWellKnownManifest } from "./server-well-known.js";
-export {
-  evaluateLanHttp,
-  isLanHttpOrigin,
-  isLocalMdnsName,
-  isLoopbackHost,
-  isRfc1918Host,
-  lanHttpIndicator,
-  type LanHttpDecision,
-} from "./lan-http.js";
+export { isLanHttpOrigin, isLocalMdnsName, isLoopbackHost, isNear, isRfc1918Host } from "./lan-http.js";
 export type {
   DiscoveredServer,
   DiscoveryConfig,
   DiscoverySource,
-  SwitchOffer,
+  Found,
+  SearchResult,
   WellKnownCapabilities,
   WellKnownManifest,
   WellKnownMetadata,

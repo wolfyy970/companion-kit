@@ -84,6 +84,13 @@ describe("pro-boundary rule: imports and identifiers", () => {
     expect(hits.length).toBe(2);
   });
 
+  test("the shell may be imported from the kit by its name, and from nowhere else", () => {
+    const r = repo();
+    r.write("src/kit.tsx", 'import { AppShell, type AppShellProps } from "@companion/ui";\nexport const A = (p: AppShellProps<string>) => <AppShell {...p} />;\n');
+    r.write("src/other.tsx", 'import { AppShell } from "@other/ui";\n');
+    expect(byCode(lintRepo(r.root), "pro-component-identifier").map((v) => v.file)).toEqual(["src/other.tsx"]);
+  });
+
   test("flags string literals naming a pro component", () => {
     const r = repo();
     r.write("src/registry.ts", "export const name = \"command-menu\";\n");

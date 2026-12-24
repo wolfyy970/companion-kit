@@ -80,7 +80,39 @@ Companion Kit defines a Calm Dark Graphite Monochrome system with a single Signa
 
 ## Layout & Chrome
 
-- Left rail: `220px` fixed collapsible rail (`Cmd+\`), scrollable vertically so the bottom `Settings` row never clips.
-- Desktop titlebar: `40px` hidden-inset drag strip (`trafficLightOffset: { x: 10, y: 10 }`).
-- Mobile breakpoint (`<= 680px`): top bar with slide-over navigation drawer.
-- Right inspector drawer: `380px` collapsible detail pane (`Esc` to close).
+One shell for every app, from the first launch on. An app hands over facts and the kit decides how they look, so there is no slot in it for an app's own layout. `packages/ui/src/shell/types.ts` has every fact, and in a Mac app `shellConnection` makes the ones about the server. `MOVING.md` says what each app has to change.
+
+- Sidebar: `220px`, or `56px` collapsed (`Cmd+\`), and `92px` in a Mac window, where the three window buttons lie on it. At the top always the app's name, and under it what is open, if there can be more than one. Directly under that the state of the server (`ServerState`) with Refresh at its end, then Search (`SearchButton`, in the clothes of `Input`), with its shortcut in it: `⌘K` on a Mac, `Ctrl+K` elsewhere. Then three to five places in one flat list. Settings stands at the bottom, once, and stays in view.
+- A number beside a place is something that waits for the owner, and says what to do: "3 to review". Totals stand on the page. If those things have a place of their own, the number is a link of its own after the row's. Collapsed, it belongs to the row, and `Cmd+K` still leads there.
+- Number keys (`Cmd+1` to `9`, in the order of the places) are shown in the search and not in the sidebar.
+- The state in one line: a dot and "Live, read just now". Otherwise the state in words, with a glyph of its own shape: "Offline, read 8 min ago", "Live, read only". Which server it is stands on the bar when something is wrong, on hover, and in Settings. Collapsed, and in the top bar of a narrow window, the dot, Refresh and Search are icons, and the words are on hover.
+- A bar across the top only when something is wrong and there is something to do about it: "Try again", and "Choose another" where there can be another. It is the only place that says so. While all is well there is none, and while the app tries again by itself only the line in the sidebar says so.
+- Another server is never shown in place of the one that is open, and never offered. It is chosen on the first screen.
+- Offline, the page and the numbers stay. The bar and the line in the sidebar say how old they are, and the app goes on trying. Where nothing has been read yet, the page is one plain sentence that says so, and there are no numbers.
+- A refused access key hides what was read. In a Mac app the first screen is there in place of the whole app. In a browser the shell does it by itself: the page, the numbers, what is open, the search beyond the places, the inspector, and in Settings all but the server, signing out, light or dark and the desktop. The page says why.
+- Times are for people: "just now", "2 min ago", "9:41 AM", with the exact one on hover. `When` in `packages/ui/src/time.tsx` writes all of them.
+- Settings: server, the app's own section if it has one, agents (their keys and how to connect one), appearance, desktop. The rows for the server, signing out and light or dark are the kit's.
+- Mac window: a `40px` lane at the top moves it. The strip with the button that collapses the sidebar lies in the same `40px`. The shell fills the window by itself.
+- The Mac's three buttons lie over the page from `19` to `73px` across and `13` to `27px` down, level with that button: AppKit starts at 9, and `trafficLightOffset: { x: 10, y: 4 }` is added to that. An app doesn't set its own. Whatever reaches the window's top left corner starts below the lane: the sidebar, the top bar, the drawer, and the inspector in a narrow window. The preview draws the buttons there.
+- A Mac window runs without Electrobun's sandbox, or the lane doesn't move it. So no script but the app's own may run in it: `sandbox` in `packages/desktop/src/host/window.ts` says what that means for HTML from elsewhere.
+- Under a bar the page starts as far down as it does under the empty strip.
+- On a website the shell is as large as its place on the page. At `680px` of its own width, not the window's, the sidebar becomes a top bar with a drawer. While the page scrolls, the sidebar stays in view.
+- Inspector: the details of one picked thing, `380px` on the right, or the whole window where that is narrow. `Esc` closes it. The app gives its title and what is in it, and the shell draws the rest.
+- Text in badges and key boxes is centered on its capitals (`text-box`), because fonts differ in the room they leave around a line.
+
+## Opening an app
+
+- `FirstScreen` draws it and `createConnection` decides it. An app passes its name, its mark and the state, never layout or words of its own.
+- One card of `480px` that hangs from the top, so that what is found later moves nothing above it. Servers keep their place in the list. What would move something under the pointer or the focus waits, and says so.
+- A row is one address, with the name that address gave. It shows where a key would go: the host, the port when it isn't the usual one, and `https://` when it is.
+- The secret is always called "access key". Each thing that can go wrong has its own words, in `packages/ui/src/open/words.ts`, beside the server or the field it is about.
+- While its server is away the app stays, and its shell says so and how old it is. It goes when its key is refused, which one failed request does not decide.
+- While another server is chosen the app is out of sight and goes on, and "Back" leads to it as it was.
+
+## The page Agents
+
+- `Agents` draws all of it, under `panes.agents` in Settings. An app hands over what its server says, and has no words of its own on it but what read and write let an agent do.
+- What is copied stands in a `CopyBox`: the whole box copies, its button says so with a tick for two seconds, and nothing moves. A key is only ever dots. It is shown when the clipboard doesn't take it, and at no other time.
+- A row says what an agent works on, then who it is, then its access and when it was last there. Read stands before write. How far a change of keys has come is a sentence with a dot before it, green or amber, and never colored words or a colored row.
+- What can be done to a row is a quiet button at its end, and only there when it is of use: an agent that has the key has none, because it would be back.
+- Nothing can be changed while the server is away. The page stays to be read and says so, and the prompt can still be copied.

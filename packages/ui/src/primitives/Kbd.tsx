@@ -1,15 +1,15 @@
 import type { HTMLAttributes, ReactNode } from "react";
 
 export interface KbdProps extends HTMLAttributes<HTMLElement> {
-  /** A single shortcut such as "Cmd+K". When `keys` is given this is ignored. */
+  /** A single shortcut such as "⌘K". When `keys` is given this is ignored. */
   children?: ReactNode;
-  /** Split a shortcut into separate keycaps: ["Cmd", "K"]. */
+  /** Split a shortcut into separate keycaps: ["⌘", "K"]. */
   keys?: string[];
 }
 
 /**
  * A compact keyboard shortcut keycap chip. Accepts either a single string
- * ("Cmd+K") or a `keys` array to draw each key as its own cap.
+ * ("⌘K") or a `keys` array to draw each key as its own cap.
  */
 export function Kbd({ keys, className, children, ...rest }: KbdProps) {
   if (keys && keys.length > 0) {
