@@ -156,10 +156,11 @@ func (n *notes) who(r *http.Request) (access.Key, error) {
 // manyOwners makes the server think an owner is always left.
 type manyOwners struct{}
 
-func (manyOwners) Who(string) (access.Key, error)     { return access.Key{}, access.ErrNoKey }
-func (manyOwners) List() ([]access.Key, error)        { return nil, nil }
-func (manyOwners) Stop(string) error                  { return access.ErrNotFound }
-func (manyOwners) Owners(access.Querier) (int, error) { return 9, nil }
+func (manyOwners) Who(string) (access.Key, error)         { return access.Key{}, access.ErrNoKey }
+func (manyOwners) List() ([]access.Key, error)            { return nil, nil }
+func (manyOwners) Stop(string) error                      { return access.ErrNotFound }
+func (manyOwners) Owners(access.Querier) (int, error)     { return 9, nil }
+func (manyOwners) Works(access.Querier, access.Key) error { return access.ErrNoKey }
 
 func start(t *testing.T, fault string) accesscheck.Target {
 	t.Helper()

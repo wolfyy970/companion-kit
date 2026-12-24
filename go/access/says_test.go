@@ -2,6 +2,7 @@ package access
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -65,4 +66,72 @@ func TestARefusalSaysWhatItTakesAndWhatYouHave(t *testing.T) {
 	if !errors.Is(err, ErrNotAllowed) || !strings.HasPrefix(err.Error(), "This needs WRITE access. You have READ access to Notes.") {
 		t.Errorf("got %v", err)
 	}
+}
+
+// A key that is stopped while its call is under way is refused as one that never
+// was. What a call needs is only for a key that works.
+func TestAKeyStoppedMeanwhileIsRefusedAsAWrongOne(t *testing.T) {
+	for what, stopped := range map[string]func(w *world, o *older) (raw string, stop func()){
+		"a key from here": func(w *world, _ *older) (string, func()) {
+			k, raw, err := w.MakeKey(Owner, "", "Phone", "x")
+			w.must(err)
+			return raw, func() { w.must(w.RemoveKey(k.ID)) }
+		},
+		"an older key": func(_ *world, o *older) (string, func()) { return "old", func() { o.owners = 0 } },
+	} {
+		t.Run(what, func(t *testing.T) {
+			o := &older{owners: 1}
+			w := open(t, func(c *Config) { c.Older = o })
+			w.must(add(w, "shop", "Shop"))
+			mux := http.NewServeMux()
+			w.Handle(mux)
+			const ask = `{"access":"read","project":"shop","holder":"Codex"}`
+			wrong := post(mux, "nt_ow_never", "/v1/keys", strings.NewReader(ask))
+			raw, stop := stopped(w, o)
+			// The body is read after the key was let in, and before one is made.
+			got := post(mux, raw, "/v1/keys", &onRead{Reader: strings.NewReader(ask), do: stop})
+			if got.Code != http.StatusUnauthorized || got.Code != wrong.Code || got.Body.String() != wrong.Body.String() {
+				t.Errorf("got %d %s, want what a wrong key gets: %d %s", got.Code, got.Body, wrong.Code, wrong.Body)
+			}
+			keys, err := w.Keys()
+			w.must(err)
+			for _, k := range keys {
+				if k.Holder == "Codex" {
+					t.Errorf("%+v was made", k)
+				}
+			}
+		})
+	}
+}
+
+func TestAnOlderKeyIsToldWhyItIsRefused(t *testing.T) {
+	w := open(t, func(c *Config) { c.Older = &limited{} })
+	mux := http.NewServeMux()
+	w.Handle(mux)
+	got := post(mux, "old", "/v1/keys", strings.NewReader(`{}`))
+	if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "This needs OWNER access. You have access to Notes, with an older key.") {
+		t.Errorf("got %d %s", got.Code, got.Body)
+	}
+}
+
+func post(h http.Handler, raw, path string, body io.Reader) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", path, body)
+	r.Header.Set("Authorization", "Bearer "+raw)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec
+}
+
+// onRead does something once, just before it is first read.
+type onRead struct {
+	io.Reader
+	do func()
+}
+
+func (r *onRead) Read(p []byte) (int, error) {
+	if r.do != nil {
+		r.do()
+		r.do = nil
+	}
+	return r.Reader.Read(p)
 }
