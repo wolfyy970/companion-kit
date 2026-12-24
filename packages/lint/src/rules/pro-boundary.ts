@@ -150,12 +150,14 @@ function lintSource(
   // one of the configured component names (for example a kebab-case name converted to
   // PascalCase, optionally followed by a suffix such as "Board"). A file explicitly
   // listed in `allowedProPaths` is the canonical native replacement and keeps its name.
+  // What comes from the kit by name is the native replacement itself.
+  const fromKit = new Set([...masked.matchAll(/\bimport\s+(?:type\s+)?\{([^}]*)\}\s*from\s*["']@companion\/ui["']/g)].flatMap((i) => i[1]!.match(/[\w$]+/g) ?? []));
   for (const component of components) {
     const pascal = pascalCase(component);
     if (pascal.length < 3) continue;
     const identRe = new RegExp(`(?<![A-Za-z0-9_$])${escapeRegExp(pascal)}(?:[A-Za-z0-9_$]*)`, "g");
     while ((m = identRe.exec(masked)) !== null) {
-      if (isAllowedNativeFile) continue;
+      if (isAllowedNativeFile || fromKit.has(m[0])) continue;
       out.push(
         makeViolation(
           map,
