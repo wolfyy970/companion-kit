@@ -53,6 +53,11 @@ test("when the last server is away it is said, and it opens by itself when it is
   t.connection.start();
   await settle();
   expect(t.see()).toMatchObject({ at: "away", problem: "no-answer", server: { name: "Attic" }, answeredAt: "2026-12-24T09:41:00.000Z", open: null });
+  // It goes on trying without a sign of it: a button that comes and goes can't be pressed.
+  const seen = new Set<boolean>();
+  t.connection.watch((v) => seen.add(v.trying));
+  await t.time.pass(60_000);
+  expect([...seen]).toEqual([false]);
   t.net.at.set(A, server(["key-a"]));
   await t.time.pass(20_000);
   expect(t.see().at).toBe("in");
@@ -347,6 +352,10 @@ test("the list keeps its order while servers come and go", async () => {
   // Seen anew, the list holds only what is there.
   s.servers = [found(B, "basil")];
   for (let i = 0; i < 3; i++) await t.time.pass(10_000);
+  await t.connection.act({ do: "choose" });
+  expect(ids()).toEqual([A, B, C]);
+  t.net.at.set(B, server());
+  await t.connection.act({ do: "connect", server: B });
   await t.connection.act({ do: "choose" });
   expect(ids()).toEqual([B]);
 });
@@ -715,4 +724,56 @@ test("a request the app itself gave up on says nothing about the server", async 
   await settle();
   expect(t.net.asked.length).toBe(count);
   expect(t.see().at).toBe("in");
+});
+
+test("a server may say with a 200 that a key allows too little", async () => {
+  const t = setUp({ check: async (ask) => { const me = (await ask("/v1/me")) as { access?: string } | null; return me?.access === "owner" || (me?.access ? "too-little" : false); } });
+  t.net.at.set(A, (_, key) => (key ? json({ access: key === "mine" ? "owner" : "read" }) : json({}, 401)));
+  await t.connection.start();
+  await t.connection.act({ do: "address", address: A });
+  await t.connection.act({ do: "key", server: A, key: "theirs" });
+  expect(t.see()).toMatchObject({ at: "key", problem: "too-little" });
+  expect(t.keys.size).toBe(0);
+  await t.connection.act({ do: "key", server: A, key: "mine" });
+  expect(t.see().at).toBe("in");
+});
+
+test("a locked Keychain isn't knocked at again and again", async () => {
+  let knocks = 0;
+  const t = setUp({ last: last() });
+  const c = createConnection({ ...t.options, keys: { ...t.options.keys, get: async () => { knocks++; throw new Error("locked"); } } });
+  t.net.at.set(A, server(["key-a"]));
+  await c.start();
+  await t.time.pass(600_000);
+  expect([c.view().problem, knocks]).toEqual(["keychain", 1]);
+});
+
+test("what can't be sent as a key is a wrong one, and is not sent", async () => {
+  const t = setUp();
+  t.net.at.set(A, server(["key-a"]));
+  await t.connection.start();
+  await t.connection.act({ do: "address", address: A });
+  for (const key of ["\u043a\u043b\u044e\u0447", "two\nlines"]) {
+    await t.connection.act({ do: "key", server: A, key });
+    expect(t.see()).toMatchObject({ at: "key", problem: "wrong-key" });
+  }
+  expect(t.net.asked.filter((a) => a.key).map((a) => a.key)).toEqual([]);
+});
+
+test("a window that can't be told doesn't keep the others from hearing", async () => {
+  const t = setUp();
+  const quiet = console.error;
+  console.error = () => {};
+  const seen: string[] = [];
+  let first = true;
+  t.connection.watch(() => {
+    if (!first) throw new Error("closed");
+    first = false;
+  });
+  t.connection.watch((v) => seen.push(v.at));
+  t.net.at.set(A, server());
+  await t.connection.start();
+  await t.connection.act({ do: "address", address: A });
+  console.error = quiet;
+  expect(seen.at(-1)).toBe("in");
 });

@@ -67,9 +67,10 @@ export interface ConnectionOptions {
   before?: () => Promise<Before | null>;
   /**
    * True when this is the app's server and it lets us in. Ask for something it guards, and look at what comes back.
-   * It is asked without a key first, so a server that wants none is never sent one.
+   * A refusal needs no word. "too-little" is for a server that says with a 200 that the key allows less than the app
+   * needs. It is asked without a key first, so a server that wants none is never sent one.
    */
-  check: (ask: Ask) => Promise<boolean>;
+  check: (ask: Ask) => Promise<boolean | "too-little">;
   /** Looks on the network, and at the addresses given: `search` of the kit's discovery. */
   search: (hints: string[], heard: (servers: Found[]) => void) => Promise<SearchResult>;
   /** What the app can open by itself. */
@@ -189,7 +190,13 @@ export function createConnection(o: ConnectionOptions) {
   function tell(): void {
     if (closed) return;
     const so = view();
-    for (const watcher of watching) watcher(so);
+    for (const watcher of watching) {
+      try {
+        watcher(so);
+      } catch (error) {
+        console.error("A window couldn't be told:", error); // The others still are.
+      }
+    }
   }
 
   function view(): OpenView {
@@ -288,7 +295,9 @@ export function createConnection(o: ConnectionOptions) {
     const off = time.after(ASK_FOR_MS, () => late.abort());
     try {
       const ask = askServer({ send, origin, authorization: header, signal: AbortSignal.any([signal, late.signal]) });
-      return (await o.check(ask)) ? null : "not-it";
+      const answer = await o.check(ask);
+      if (answer === "too-little") return header ? answer : "needs-key";
+      return answer ? null : "not-it";
     } catch (error) {
       return error instanceof NotOpened ? error.why : "not-it"; // The app's check fell over what it was given.
     } finally {
@@ -318,11 +327,12 @@ export function createConnection(o: ConnectionOptions) {
 
   /**
    * Tries a server: without a key, and only if it wants one, with the one typed for it or kept for it. `from` is where
-   * the person is meanwhile: with "in", what is open stays in use unless this says otherwise.
+   * the person is meanwhile: with "in", what is open stays in use unless this says otherwise. What is tried `byItself`
+   * doesn't show until it comes to something.
    */
-  async function open(target: Target, typed: string | null, from: OpenView["at"]): Promise<void> {
+  async function open(target: Target, typed: string | null, from: OpenView["at"], byItself = false): Promise<void> {
     const { server, way } = target;
-    const mine = begin({ at: from, server, trying: true, ...(from === "away" && !way ? {} : { problem: null }) });
+    const mine = begin({ at: from, server, trying: !byItself, ...(from === "away" && !way ? {} : { problem: null }) });
     const { signal } = calledOff;
     const over = () => mine !== turn;
 
@@ -428,7 +438,7 @@ export function createConnection(o: ConnectionOptions) {
     failures = from === "away" ? failures + 1 : 0;
     become({ at: "away", trying: false, problem: why, said, question: undefined });
     const wait = AGAIN_AFTER_MS[Math.min(failures, AGAIN_AFTER_MS.length - 1)]!;
-    if (!target.way && why !== "keychain") offTimer = time.after(wait, () => void open(target, null, "away"));
+    if (!target.way && why !== "keychain") offTimer = time.after(wait, () => void open(target, null, "away", true));
   }
 
   function forget(): void {
@@ -474,7 +484,7 @@ export function createConnection(o: ConnectionOptions) {
       }
       case "choose":
         // Coming back from a key, the list is as it was. Otherwise it starts with what was there lately.
-        if (now.at !== "key") rows = rows.filter((row) => row.missed < 2);
+        if (now.at !== "key" && now.at !== "choosing") rows = rows.filter((row) => row.missed < 2);
         if (!rows.length) search = "looking";
         return void begin({ at: "choosing", server: null, trying: false, problem: null });
       case "back": {
