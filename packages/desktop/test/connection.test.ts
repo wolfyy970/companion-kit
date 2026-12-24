@@ -1120,6 +1120,15 @@ test("a server that goes while the app asks nothing is noticed, and how old the 
   t.net.at.set(A, server(["key-a"]));
   await t.time.pass(20_000);
   expect(t.see()).toMatchObject({ at: "in", open });
+  // The time counts from the last word, whenever that was.
+  await t.time.pass(1000);
+  await t.connection.fetch("/v1/notes");
+  t.net.at.delete(A);
+  await t.time.pass(16_000);
+  expect(t.see().at).toBe("away");
+  t.net.at.set(A, server(["key-a"]));
+  await t.time.pass(20_000);
+  expect(t.see().at).toBe("in");
   // One that takes the question and says nothing, as one does whose computer sleeps.
   t.net.at.set(A, () => new Promise(() => {}));
   await t.time.pass(25_000);

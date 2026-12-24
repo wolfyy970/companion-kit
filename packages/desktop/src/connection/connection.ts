@@ -554,7 +554,8 @@ export function createConnection(o: ConnectionOptions) {
    */
   function listenFor(was: Opened): void {
     offQuiet();
-    offQuiet = time.after(QUIET_FOR_MS, () => void quiet(was));
+    const since = Math.abs(time.now() - was.heardAt);
+    offQuiet = time.after(since < QUIET_FOR_MS ? QUIET_FOR_MS - since : QUIET_FOR_MS, () => void quiet(was));
   }
 
   async function quiet(was: Opened): Promise<void> {
