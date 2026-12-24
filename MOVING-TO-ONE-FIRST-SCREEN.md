@@ -36,6 +36,21 @@ Window: `<FirstScreen app mark view onAction>{the app}</FirstScreen>`. The app f
 are never read, so an old key can't reach a server chosen later. They stay where they are: going back to the version
 before still works.
 
+What holds in every app, so none has to see to it:
+
+- **A row is one address.** Its name is what that address answered, it shows where a key would go, and a key typed there
+  goes there and nowhere else. A server with two names is two rows, each with a key of its own. A bare number or
+  localhost is left out while a name on the list leads to the same number and port, unless it was used last or has a key.
+- **A 401 reaches the app as it is**, and the request is not sent again. The connection then asks `check` once with the
+  same key. Only when that is refused does the key go and the screen ask for another. After a check, 401s lead to the
+  next one 30 seconds later at the earliest, so a route that always says 401 costs no more than that. `check` has to ask
+  for something that every key the app takes may read, or a good key is forgotten.
+- **An address that was kept goes by the rule for one that is typed.** A slash or a path at the end is fine. Plain http
+  to somewhere outside the network, a name and password in the address, or something that isn't one is not opened, and
+  nothing is sent to it. The person sees which address it was and why, in the field where it can be corrected. What was
+  kept stays until something else has worked.
+- **A key from `before` only fills a gap.** One that is kept under the address already, or that has worked since, wins.
+
 ## Atlas
 
 - **Deletes:** from `atlas-service.ts` the session, discovery, sign-in, sign-out, switching, offers and `request`;
@@ -54,11 +69,14 @@ before still works.
   and no longer opened by itself.
 - **Passes in:** `authorization: (key) => "Basic " + btoa("desktop:" + key)`. `check`: `/api/board` has a `queued` array.
   "Board password" becomes "access key" everywhere.
-- **Carries over:** `serverUrl` (also from the `ci-board-desktop` folder, which `loadSettings` reads) with
-  `board-password` (also from the `dev.betabeta.ci-board` service). If `fix/password-stays-with-its-server` is merged
-  first, the key is the one under the address, else `board-password` and only when `sharedPasswordServer` is that address.
-- **Can't be put right:** `origin/main` saves a server when it is picked, before the password has worked there. If that
-  was the last thing done, the old password belongs to another server, and is sent to this one once, as it is today.
+- **Carries over:** since v0.4.2 a password is kept under the address it was entered for, which is where `keychainKeys`
+  looks, so those need nothing. `before` gives `serverUrl` (also from the `ci-board-desktop` folder, which `loadSettings`
+  reads). The one password from before that, `board-password` (also from the `dev.betabeta.ci-board` service), goes along
+  as its key only when `sharedPasswordServer` is that address. When the setting isn't there at all, v0.4.2 never ran, and
+  `serverUrl` counts as that server, as v0.4.2 has it.
+- **Can't be put right:** before v0.4.2 a server was saved when it was picked, before the password had worked there. For
+  someone who comes from such a version and did that last, the old password is sent to that server once, as v0.4.2 does.
+  From v0.4.2 on, a server is only saved with a password that is its own.
 
 ## Watchtower
 
@@ -99,6 +117,8 @@ An app meets these when it takes the new version, and not before:
   `onAuthError` (Watchtower, MailKit). The type `FetchLike` is gone (MailKit).
 - `HubSupervisor` is gone with `parseEnvFile`, `resolveSecretFiles`, `buildProcessEnv` and `probePort`. No app runs it.
   Watchtower imports its type `ProcessSpawner` and has to write that line itself.
+- `discover` leaves out a bare number or localhost by the rule above, and no longer joins two names of one server: they
+  are two entries.
 - `DiscoveredServer.host`, `ip` and `port` are those of the address that answered. `probe` stays at the address it was
   given. `etag` is gone.
 

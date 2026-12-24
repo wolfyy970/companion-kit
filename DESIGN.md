@@ -89,5 +89,6 @@ Companion Kit defines a Calm Dark Graphite Monochrome system with a single Signa
 
 - `FirstScreen` draws it and `createConnection` decides it. An app passes its name, its mark and the state, never layout or words of its own.
 - One card of `480px` that hangs from the top, so that what is found later moves nothing above it. Servers keep their place in the list. What would move something under the pointer or the focus waits, and says so.
+- A row is one address, with the name that address gave. It shows where a key would go: the host, the port when it isn't the usual one, and `https://` when it is.
 - The secret is always called "access key". Each thing that can go wrong has its own words, in `packages/ui/src/open/words.ts`, beside the server or the field it is about.
-- What was last known stays, under a strip that says how old it is, while its server is away. It goes at once when its key is refused.
+- What was last known stays, under a strip that says how old it is, while its server is away. It goes when its key is refused, which one failed request does not decide.
