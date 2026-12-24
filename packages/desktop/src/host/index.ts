@@ -129,23 +129,7 @@ export {
   type DesktopProxyCustomRoutes,
   type DesktopProxyOptions,
   type DesktopProxyRouteHandler,
-  type FetchLike,
 } from "./proxy.js";
-
-export {
-  HubSupervisor,
-  buildProcessEnv,
-  parseEnvFile,
-  probePort,
-  resolveSecretFiles,
-  type ExecResult,
-  type HubSupervisorOptions,
-  type ManagedProcess,
-  type PortProbe,
-  type ProcessSpawner,
-  type SidecarProcessConfig,
-  type SupervisorState,
-} from "./hub-supervisor.js";
 
 export {
   RpcSession,
