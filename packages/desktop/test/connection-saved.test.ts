@@ -311,11 +311,11 @@ test("a way in that the app no longer has stays saved, and can't be switched to"
   expect(t.see().saved?.map((s) => s.id)).toEqual([A, "mac"]);
   // A fresh launch without the way installed: it is on the saved list, and nothing opens it.
   const next = setUp({ saved: t.store.saved, last: t.store.last });
-  next.net.at.set(A, server());
+  next.net.at.set(A, server(["key-a"]));
   await next.connection.start();
   await settle();
   expect(next.see().saved?.map((s) => s.id)).toEqual([A, "mac"]);
-  expect(next.see().at).toBe("choosing");
+  expect(next.see()).toMatchObject({ at: "in", open: { server: { id: A } } });
   await next.connection.act({ do: "switch", id: "mac" });
   expect(next.see().saved?.map((s) => s.id)).toEqual([A, "mac"]);
   expect(next.see().open).toBeNull();
