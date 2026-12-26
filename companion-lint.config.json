@@ -39,6 +39,7 @@
     "packages/ui/src/preview/PreviewHarness.tsx",
     "packages/ui/test/interaction.test.tsx",
     "packages/ui/test/shell.test.tsx",
+    "packages/ui/test/switcher.test.tsx",
     "packages/ui/test/ssr.test.tsx",
     "packages/ui/test/types.tsx"
   ],
