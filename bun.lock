@@ -15,7 +15,7 @@
     },
     "packages/desktop": {
       "name": "@companion/desktop",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "devDependencies": {
         "@types/bun": "^1.2.13",
         "@types/node": "^22.0.0",
@@ -30,7 +30,7 @@
     },
     "packages/lint": {
       "name": "@companion/lint",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "bin": {
         "companion-lint": "./dist/cli.js",
       },
@@ -42,7 +42,7 @@
     },
     "packages/ui": {
       "name": "@companion/ui",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "devDependencies": {
         "@hugeicons/core-free-icons": "^1.1.11",
         "@hugeicons/react": "^1.1.11",
