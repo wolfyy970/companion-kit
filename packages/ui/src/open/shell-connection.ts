@@ -19,6 +19,7 @@ export function shellConnection({ app, view, onAction }: Opening): ShellConnecti
     // A request that failed is no reason to say anything: the connection looks at the server first, and then says it.
     state: away ? "offline" : "live",
     serverLabel: server.name,
+    serverId: server.id,
     ...(server.address !== server.name ? { address: server.address } : {}),
     unencrypted: canBeReadAlong(server.id),
     ...(view.answeredAt ? { lastReadAt: view.answeredAt } : {}),

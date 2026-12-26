@@ -301,22 +301,55 @@ test("a way in that the app no longer has stays saved, and can't be switched to"
   const way: Way = { id: "mac", label: "Use this Mac", about: "Keep notes on this Mac.", open: async () => ({ address: HERE, key: "made-here" }) };
   const t = setUp({ ways: [way] });
   t.net.at.set(HERE, server());
-  t.net.at.set(A, server());
+  t.net.at.set(A, server(["key-a"]));
   await t.connection.start();
   await t.connection.act({ do: "way", way: "mac" });
   await t.connection.act({ do: "choose" });
   await t.connection.act({ do: "address", address: A });
-  expect(t.see().saved?.map((s) => s.id)).toEqual(["mac", A]);
+  // A server that was only asked for is on the list once it has worked.
+  await openWithKey(t, A, "key-a");
+  expect(t.see().saved?.map((s) => s.id)).toEqual([A, "mac"]);
   // A fresh launch without the way installed: it is on the saved list, and nothing opens it.
   const next = setUp({ saved: t.store.saved, last: t.store.last });
   next.net.at.set(A, server());
   await next.connection.start();
   await settle();
-  expect(next.see().saved?.map((s) => s.id)).toEqual(["mac", A]);
+  expect(next.see().saved?.map((s) => s.id)).toEqual([A, "mac"]);
   expect(next.see().at).toBe("choosing");
   await next.connection.act({ do: "switch", id: "mac" });
-  expect(next.see().saved?.map((s) => s.id)).toEqual(["mac", A]);
+  expect(next.see().saved?.map((s) => s.id)).toEqual([A, "mac"]);
   expect(next.see().open).toBeNull();
+});
+
+test("forgetting the open server keeps the rest of the saved list in settings.json", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ck-saved-"));
+  try {
+    const store = settingsStore(dir);
+    const saved: SavedConnection[] = [
+      { kind: "server", id: A, name: "attic" },
+      { kind: "server", id: B, name: "basil" },
+      { kind: "way", id: "mac", name: "This Mac" },
+    ];
+    store.save({ server: { id: A, name: "attic" }, at: "2026-12-24T09:41:00.000Z" }, saved);
+    // The open one is forgotten, and there is nothing to go back to next launch.
+    store.save(null, saved.slice(1));
+    const written = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+    expect(written.connection).toEqual({ saved: saved.slice(1) });
+    // What it kept has no server and no way: the list comes back, and nothing opens by itself.
+    const kept = store.load();
+    expect(kept).toEqual({ saved: saved.slice(1) });
+    expect(kept?.server).toBeUndefined();
+    const t = setUp({ store });
+    await t.connection.start();
+    await settle();
+    expect(t.see()).toMatchObject({ at: "choosing", server: null });
+    expect(t.see().saved?.map((s) => s.id)).toEqual([B, "mac"]);
+    // And with nothing left at all, there is nothing to go back to.
+    store.save(null, []);
+    expect(store.load()).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("an old settings.json that has `connection` with a legacy way keeps working after a rename and save", async () => {

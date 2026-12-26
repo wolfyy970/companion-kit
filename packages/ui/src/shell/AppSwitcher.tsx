@@ -1,34 +1,68 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowDown01Icon, ArrowUpDownIcon, CheckmarkCircle02Icon, ComputerIcon, Delete02Icon, PencilEdit01Icon, ServerStack01Icon, Tick01Icon } from "@hugeicons/core-free-icons";
-import type { ShellConnection, ShellSaved } from "./types.js";
-import { Icon } from "../primitives/Icon.js";
+import { ArrowDown01Icon, ArrowUpDownIcon, CheckmarkCircle02Icon, ComputerIcon, Delete02Icon, Folder01Icon, PencilEdit01Icon, ServerStack01Icon, Tick01Icon } from "@hugeicons/core-free-icons";
+import type { ShellConnection, ShellSwitcher, ShellSwitcherItem } from "./types.js";
+import { Icon, type IconSvgElement } from "../primitives/Icon.js";
 import { useOutOfSight } from "../primitives/out-of-sight.js";
 
-/** What it takes for the switcher to be there: saved connections, and a way to open one. */
-export const switcherOf = (connection: Pick<ShellConnection, "saved" | "onSwitch">): ReadonlyArray<ShellSaved> | undefined =>
-  connection.saved && connection.saved.length > 0 && connection.onSwitch ? connection.saved : undefined;
+/** What a saved connection's forget button says it does, without the name. */
+const savedForgetLabel = (name: string) => `Remove ${name} from saved connections`;
+
+/** The icon beside a row: the one that is open is checked, and the rest say what they are. */
+export const switcherIcon = (kind: ShellSwitcherItem["kind"]): IconSvgElement => {
+  switch (kind) {
+    case "way":
+      return ComputerIcon;
+    case "all":
+      return Folder01Icon;
+    case "item":
+      return CheckmarkCircle02Icon;
+    default:
+      return ServerStack01Icon;
+  }
+};
+
+/**
+ * The switcher the connection's saved connections make, when the app passed none of its own. It is there when there
+ * are saved connections and a way to open one: then the app's name is a switcher.
+ */
+export function switcherOf(connection: Pick<ShellConnection, "saved" | "onSwitch" | "serverId" | "onChangeServer" | "onRename" | "onForget">): ShellSwitcher | undefined {
+  const saved = connection.saved;
+  if (!saved || saved.length === 0 || !connection.onSwitch) return undefined;
+  return {
+    activeId: connection.serverId,
+    items: saved.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      ...(entry.address && entry.address !== entry.name ? { detail: entry.address } : {}),
+      kind: entry.kind === "way" ? ("way" as const) : ("server" as const),
+    })),
+    onSelect: connection.onSwitch,
+    onAdd: connection.onChangeServer,
+    addLabel: "Open another…",
+    addDetail: "Find a server or enter an address",
+    onRename: connection.onRename,
+    onForget: connection.onForget,
+    forgetLabel: savedForgetLabel,
+  };
+}
 
 export interface AppSwitcherProps {
-  /** The app's own name: the switcher says so, and it is the app that is switched, not the server. */
+  /** The app's own name: the switcher says so, and it is the app that is switched, not what is open in it. */
   app: string;
-  /** The name of the server that is open now, as the shell shows it. */
+  /** What the switcher switches between. */
+  switcher: ShellSwitcher;
+  /** The name of what is open now, as the shell shows it: beside the app's name, and on hover. */
   current?: string | undefined;
-  saved: ReadonlyArray<ShellSaved>;
-  onSwitch: (id: string) => void;
-  onRename?: (id: string, name: string) => void;
-  onForget?: (id: string) => void;
-  /** "Open another…": the first screen, where another is chosen. */
-  onChangeServer?: (() => void) | undefined;
   /** Where the button is: beside the brand in the sidebar, or the top bar in a narrow window. */
   className?: string;
 }
 
 /**
- * The App Switcher: one press on the app's name opens the list of saved connections, and one press on a row opens
- * that one. The one that is open is checked. It is a menu, so the keyboard goes to it when it opens, moves with the
- * arrows, and Escape or a press outside closes it. Nothing switches by itself: only a press switches.
+ * The App Switcher: one press on the arrows opens the list, and one press on a row opens that one. The one that is
+ * open is checked. It is a menu, so the keyboard goes to it when it opens, moves with the arrows, and Escape or a press
+ * outside closes it. Nothing switches by itself: only a press switches.
  */
-export function AppSwitcher({ app, current, saved, onSwitch, onRename, onForget, onChangeServer, className }: AppSwitcherProps) {
+export function AppSwitcher({ app, switcher, current, className }: AppSwitcherProps) {
   const outOfSight = useOutOfSight();
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -38,6 +72,11 @@ export function AppSwitcher({ app, current, saved, onSwitch, onRename, onForget,
   const menu = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const listId = useId();
+
+  const { items, activeId, onSelect, onAdd, onRename, onForget } = switcher;
+  const forgetWords = switcher.forgetLabel ?? savedForgetLabel;
+  // By id when the app says which is open; by name only when it doesn't.
+  const isHere = (item: ShellSwitcherItem) => (activeId !== undefined ? item.id === activeId : current !== undefined && item.name === current);
 
   const close = (back = true) => {
     setOpen(false);
@@ -106,16 +145,16 @@ export function AppSwitcher({ app, current, saved, onSwitch, onRename, onForget,
 
   const pick = (id: string) => {
     close(false);
-    onSwitch(id);
+    onSelect(id);
   };
 
-  const keepName = (entry: ShellSaved) => {
+  const keepName = (item: ShellSwitcherItem) => {
     const name = draft.trim();
     setRenaming(null);
-    if (name && name !== entry.name) onRename?.(entry.id, name);
+    if (name && name !== item.name) onRename?.(item.id, name);
     // The focus goes back to that row, which is where it was and is still there.
     requestAnimationFrame(() => {
-      const same = [...(menu.current?.querySelectorAll<HTMLElement>("[data-switcher-row]") ?? [])].find((row) => row.getAttribute("data-id") === entry.id);
+      const same = [...(menu.current?.querySelectorAll<HTMLElement>("[data-switcher-row]") ?? [])].find((row) => row.getAttribute("data-id") === item.id);
       same?.focus();
     });
   };
@@ -133,30 +172,30 @@ export function AppSwitcher({ app, current, saved, onSwitch, onRename, onForget,
         title={current ? `${app} · ${current}` : app}
         onClick={() => setOpen((v) => !v)}
       >
-        <ArrowUpDownIcon size={14} className="ck-switcher__glyph" />
+        <Icon icon={ArrowUpDownIcon} size={14} className="ck-switcher__glyph" />
       </button>
       {open ? (
         <div className="ck-switcher__menu" id={listId} ref={menu} role="menu" aria-label={`Switch ${app}`}>
           <div className="ck-switcher__head" aria-hidden="true">
-            Switch {app}
+            {switcher.label ?? `Switch ${app}`}
           </div>
-          {saved.map((entry) => {
-            const here = entry.name === current;
-            const icon = entry.kind === "way" ? ComputerIcon : ServerStack01Icon;
-            if (renaming === entry.id) {
+          {items.map((item) => {
+            const here = isHere(item);
+            const icon = switcherIcon(item.kind);
+            if (renaming === item.id) {
               return (
                 <form
-                  key={entry.id}
+                  key={item.id}
                   className="ck-switcher__rename"
                   onSubmit={(e) => {
                     e.preventDefault();
-                    keepName(entry);
+                    keepName(item);
                   }}
                 >
                   <input
                     ref={field}
                     className="ck-input ck-switcher__field"
-                    aria-label={`Name for ${entry.name}`}
+                    aria-label={`Name for ${item.name}`}
                     value={draft}
                     maxLength={60}
                     onChange={(e) => setDraft(e.target.value)}
@@ -175,63 +214,67 @@ export function AppSwitcher({ app, current, saved, onSwitch, onRename, onForget,
               );
             }
             return (
-              <div key={entry.id} className="ck-switcher__row" data-current={here || undefined}>
-                <div
-                  role="menuitemradio"
-                  tabIndex={-1}
-                  aria-checked={here}
-                  data-switcher-row=""
-                  data-id={entry.id}
-                  className="ck-switcher__item"
-                  onClick={() => (here ? close() : pick(entry.id))}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      if (here) close();
-                      else pick(entry.id);
-                    }
-                  }}
-                >
-                  <span className="ck-switcher__icon">
-                    <Icon icon={here ? CheckmarkCircle02Icon : icon} size={16} />
-                  </span>
-                  <span className="ck-switcher__names">
-                    <span className="ck-switcher__name">{entry.name}</span>
-                    {entry.address && entry.address !== entry.name ? <span className="ck-switcher__address ck-mono">{entry.address}</span> : null}
-                  </span>
-                  {here ? <span className="ck-visually-hidden">, open now</span> : null}
+              <div key={item.id} className="ck-switcher__entry">
+                <div className="ck-switcher__row" data-current={here || undefined}>
+                  <div
+                    role="menuitemradio"
+                    tabIndex={-1}
+                    aria-checked={here}
+                    data-switcher-row=""
+                    data-id={item.id}
+                    className="ck-switcher__item"
+                    onClick={() => (here ? close() : pick(item.id))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        if (here) close();
+                        else pick(item.id);
+                      }
+                    }}
+                  >
+                    <span className="ck-switcher__icon">
+                      <Icon icon={here ? CheckmarkCircle02Icon : icon} size={16} />
+                    </span>
+                    <span className="ck-switcher__names">
+                      <span className="ck-switcher__name">{item.name}</span>
+                      {item.detail ? <span className="ck-switcher__address ck-mono">{item.detail}</span> : null}
+                    </span>
+                    {item.badge ? <span className="ck-switcher__badge">{item.badge}</span> : null}
+                    {here ? <span className="ck-visually-hidden">, open now</span> : null}
+                  </div>
+                  {(onRename || onForget) && (
+                    <span className="ck-switcher__acts">
+                      {onRename ? (
+                        <button
+                          type="button"
+                          className="ck-iconbtn ck-iconbtn--sm ck-switcher__act"
+                          aria-label={`Rename ${item.name}`}
+                          onClick={() => {
+                            setDraft(item.name);
+                            setRenaming(item.id);
+                          }}
+                        >
+                          <Icon icon={PencilEdit01Icon} size={14} />
+                        </button>
+                      ) : null}
+                      {onForget ? (
+                        <button
+                          type="button"
+                          className="ck-iconbtn ck-iconbtn--sm ck-switcher__act"
+                          aria-label={forgetWords(item.name)}
+                          onClick={() => onForget(item.id)}
+                        >
+                          <Icon icon={Delete02Icon} size={14} />
+                        </button>
+                      ) : null}
+                    </span>
+                  )}
                 </div>
-                {(onRename || onForget) && (
-                  <span className="ck-switcher__acts">
-                    {onRename ? (
-                      <button
-                        type="button"
-                        className="ck-iconbtn ck-iconbtn--sm ck-switcher__act"
-                        aria-label={`Rename ${entry.name}`}
-                        onClick={() => {
-                          setDraft(entry.name);
-                          setRenaming(entry.id);
-                        }}
-                      >
-                        <Icon icon={PencilEdit01Icon} size={14} />
-                      </button>
-                    ) : null}
-                    {onForget ? (
-                      <button
-                        type="button"
-                        className="ck-iconbtn ck-iconbtn--sm ck-switcher__act"
-                        aria-label={`Remove ${entry.name} from saved connections`}
-                        onClick={() => onForget(entry.id)}
-                      >
-                        <Icon icon={Delete02Icon} size={14} />
-                      </button>
-                    ) : null}
-                  </span>
-                )}
+                {item.dividerAfter ? <div className="ck-switcher__divider" role="separator" /> : null}
               </div>
             );
           })}
-          {onChangeServer ? (
+          {onAdd ? (
             <div className="ck-switcher__foot">
               <button
                 type="button"
@@ -240,15 +283,15 @@ export function AppSwitcher({ app, current, saved, onSwitch, onRename, onForget,
                 data-switcher-row=""
                 onClick={() => {
                   close(false);
-                  onChangeServer();
+                  onAdd();
                 }}
               >
                 <span className="ck-switcher__icon">
                   <Icon icon={ArrowDown01Icon} size={16} />
                 </span>
                 <span className="ck-switcher__names">
-                  <span className="ck-switcher__name">Open another…</span>
-                  <span className="ck-switcher__address">Find a server or enter an address</span>
+                  <span className="ck-switcher__name">{switcher.addLabel ?? "Open another…"}</span>
+                  {switcher.addDetail ? <span className="ck-switcher__address">{switcher.addDetail}</span> : null}
                 </span>
               </button>
             </div>

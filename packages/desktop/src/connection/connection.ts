@@ -858,7 +858,7 @@ export function createConnection(o: ConnectionOptions) {
       const mine = turn;
       const before = kept === undefined ? ((await o.before?.().catch(() => null)) ?? null) : null;
       if (mine !== turn || closed) return;
-      const from = kept ?? before?.last ?? null;
+      const from = kept && (kept.server?.id || kept.way) ? kept : before?.last ?? null;
       loadKept(kept ?? null, kept === undefined && from ? from : null);
       if (from?.server?.id.trim()) {
         // Whoever kept it, it goes by the rule for one that is typed. It stays kept until something else has worked.

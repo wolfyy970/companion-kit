@@ -40,11 +40,16 @@ export function settingsStore(stateDir: string, legacyStateDirs: string[] = []):
       const kept = Array.isArray(saved) ? saved.map(readSaved).filter((entry): entry is SavedConnection => entry !== null) : undefined;
       const list = kept && kept.length ? { saved: kept } : {};
       if (typeof way === "string") return { way, ...when, ...list };
-      if (typeof server?.id !== "string") return null;
+      if (typeof server?.id !== "string") {
+        // Nothing was open last, or what was is gone. The saved list stays: forgetting the open one leaves the rest.
+        return kept && kept.length ? { saved: kept } : null;
+      }
       return { server: { id: server.id, name: String(server.name ?? "") }, ...when, ...list };
     },
     save: (last, saved) => {
-      const next: LastServer | null = last && saved && saved.length ? { ...last, saved: [...saved] } : last;
+      const list = saved && saved.length ? [...saved] : undefined;
+      // Never `null` when there is still a saved list: forgetting the open one must not wipe the others.
+      const next: LastServer | null = last ? { ...last, ...(list ? { saved: list } : {}) } : list ? { saved: list } : null;
       updateSettings(stateDir, { connection: next }, legacyStateDirs);
     },
   };

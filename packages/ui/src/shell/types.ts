@@ -73,6 +73,44 @@ export interface ShellSaved {
 }
 
 /**
+ * One thing a switcher switches to. A server, a way in, or anything else the app groups its work under, such as a
+ * project. The shell only draws it: what a row is is the app's to say.
+ */
+export interface ShellSwitcherItem {
+  id: string;
+  name: string;
+  /** A second line under the name: where it is, or what it is. */
+  detail?: string;
+  /** Which icon stands beside it: a server, a way in, a group of everything, or a plain thing. */
+  kind?: "server" | "way" | "all" | "item";
+  /** A quiet count or word at the right of the row, such as how many wait there. */
+  badge?: string;
+  /** A hairline under this row, to set it apart from what follows. */
+  dividerAfter?: boolean;
+}
+
+/**
+ * What the App Switcher switches between, when it isn't the connection's saved servers: a Mac app's saved connections
+ * are filled in from `connection.saved` (see `ShellConnection`), and an app with a list of its own passes this.
+ */
+export interface ShellSwitcher {
+  /** The heading of the menu: "Switch to", "Switch project". */
+  label?: string;
+  /** The id of the row that is open now. Two rows may have the same name; the id tells them apart. */
+  activeId?: string;
+  items: ReadonlyArray<ShellSwitcherItem>;
+  onSelect: (id: string) => void;
+  /** A row at the foot of the menu for one more: "Open another…". */
+  onAdd?: () => void;
+  addLabel?: string;
+  addDetail?: string;
+  onRename?: (id: string, name: string) => void;
+  onForget?: (id: string) => void;
+  /** What a row's forget button says it does: "Remove basil from saved connections". */
+  forgetLabel?: (name: string) => string;
+}
+
+/**
  * Where the app reads from. The same object goes to `AppShell` and to `SettingsShell`. A Mac app gets it from
  * `shellConnection`, and an app in a browser makes it from what came of its own requests.
  */
@@ -80,6 +118,8 @@ export interface ShellConnection {
   state: ConnectionState;
   /** The server as a person knows it: "basil". It is on the bar when something is wrong, on hover, and in Settings. */
   serverLabel?: string;
+  /** Which saved connection is the one that is open, by its id. Two saved connections can have the same name. */
+  serverId?: string;
   /** The app may look and change nothing. */
   readOnly?: boolean;
   /** The last good read, ISO 8601: "Live, read just now". Absent, nothing has been read yet. */

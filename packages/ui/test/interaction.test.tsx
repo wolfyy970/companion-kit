@@ -352,7 +352,33 @@ describe("AppShell in the DOM", () => {
       expect(all('[role="option"]').map((o) => o.textContent).join("\n")).not.toContain("Switch to");
       close();
     });
+
+    it("is still there, and still says Switch to, when the connection names the open one by id", async () => {
+      // Two saved connections with the same name: the id says which one is open, not the name.
+      const twins = [
+        { id: "http://one.lan:4400", name: "notes", address: "one.lan", kind: "server" as const },
+        { id: "http://two.lan:4400", name: "notes", address: "two.lan", kind: "server" as const },
+      ];
+      const did: string[] = [];
+      const { all, named, close } = open({
+        connection: { state: "live", serverLabel: "notes", serverId: "http://two.lan:4400", saved: twins, onSwitch: (id: string) => did.push(`switch:${id}`) },
+      });
+      act(() => named("Kit: notes. Switch connection").click());
+      const rows = all('[role="menuitemradio"]');
+      expect(rows.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+      // A press on the other one with the same name switches: it is not "the one that is open".
+      act(() => rows[0]!.click());
+      expect(did).toEqual(["switch:http://one.lan:4400"]);
+      key(win, "k", { metaKey: true });
+      const labels = all('[role="option"] .ck-palette__label').map((o) => o.textContent);
+      // Only the one that is open is left out; the one with its name stays.
+      expect(labels.filter((l) => l === "Switch to notes")).toHaveLength(1);
+      await act(async () => all('[role="option"]').find((o) => o.textContent?.startsWith("Switch to notes"))!.click());
+      expect(did).toEqual(["switch:http://one.lan:4400", "switch:http://one.lan:4400"]);
+      close();
+    });
   });
+
 
   it("becomes a drawer when the shell itself is narrow, and gives the focus back", () => {
     const { did, all, named, close } = open({}, 375);
@@ -434,6 +460,94 @@ describe("AppShell in the DOM", () => {
       close();
     });
   });
+});
+
+describe("AppShell with a switcher of its own", () => {
+    // Watchtower: one server, many projects. Nothing to add, rename or forget: the shell only draws the list.
+    const projects = [
+      { id: "all", name: "All projects", kind: "all" as const, dividerAfter: true },
+      { id: "p-7", name: "Nightly backups", detail: "/srv/backups", kind: "item" as const, badge: "3" },
+      { id: "p-9", name: "Release", kind: "item" as const, badge: "12" },
+    ];
+    const withSwitcher = (did: string[], switcher: Record<string, unknown> = {}) =>
+      open({
+        connection: { state: "live", serverLabel: "basil" },
+        switcher: { activeId: "p-7", items: projects, onSelect: (id: string) => did.push(`go:${id}`), ...switcher },
+      });
+
+    it("is a menu of its own items: no way to add, rename or forget, and a clean word where the app's is", () => {
+      const did: string[] = [];
+      const { all, named, close } = withSwitcher(did, { label: "Switch project" });
+      const trigger = named("Kit: basil. Switch connection");
+      act(() => trigger.click());
+      expect(all(".ck-switcher__head")[0]!.textContent).toBe("Switch project");
+      const rows = all('[role="menuitemradio"]');
+      expect(rows.map((r) => r.querySelector(".ck-switcher__name")!.textContent)).toEqual(["All projects", "Nightly backups", "Release"]);
+      expect(rows.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
+      // The count stands at the right of the row, as it was given.
+      expect(rows.map((r) => r.querySelector(".ck-switcher__badge")?.textContent)).toEqual([undefined, "3", "12"]);
+      // A hairline after the first row only.
+      expect(all(".ck-switcher__divider")).toHaveLength(1);
+      expect(all(".ck-switcher__row")[0]!.querySelector(".ck-switcher__divider")).toBeTruthy();
+      // Nothing of another app: no Open another…, no rename, no forget, and not the words of a saved connection.
+      expect(all(".ck-switcher__other")).toHaveLength(0);
+      expect(all(".ck-switcher__acts")).toHaveLength(0);
+      expect(win.document.body.textContent ?? "").not.toContain("saved connection");
+      expect(all(".ck-switcher__foot")).toHaveLength(0);
+      // One press switches, and closes.
+      act(() => rows[2]!.click());
+      expect(did).toEqual(["go:p-9"]);
+      expect(all('[role="menu"]')).toHaveLength(0);
+      // The one that is open only closes the menu.
+      act(() => trigger.click());
+      act(() => all('[role="menuitemradio"]')[1]!.click());
+      expect(did).toEqual(["go:p-9"]);
+      close();
+    });
+
+    it("has Switch to … in Cmd+K for every item but the one that is open, and the badge is found too", async () => {
+      const did: string[] = [];
+      const { all, close } = withSwitcher(did);
+      key(win, "k", { metaKey: true });
+      const labels = all('[role="option"] .ck-palette__label').map((o) => o.textContent);
+      expect(labels).toContain("Switch to All projects");
+      expect(labels).toContain("Switch to Release");
+      expect(labels).not.toContain("Switch to Nightly backups");
+      const all_projects = all('[role="option"]').find((o) => o.textContent?.startsWith("Switch to All projects"))!;
+      await act(async () => all_projects.click());
+      expect(did).toContain("go:all");
+      close();
+    });
+
+    it("tells two items of the same name apart by their id", () => {
+      const did: string[] = [];
+      const same = [
+        { id: "a", name: "Notes", kind: "item" as const },
+        { id: "b", name: "Notes", kind: "item" as const },
+      ];
+      const { all, named, close } = withSwitcher(did, { items: same, activeId: "b" });
+      act(() => named("Kit: basil. Switch connection").click());
+      const rows = all('[role="menuitemradio"]');
+      expect(rows.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+      act(() => rows[0]!.click());
+      expect(did).toEqual(["go:a"]);
+      key(win, "k", { metaKey: true });
+      const options = all('[role="option"]').filter((o) => o.textContent?.startsWith("Switch to Notes"));
+      expect(options).toHaveLength(1);
+      close();
+    });
+
+    it("goes with the connection's saved list when the access key is refused, and takes its commands with it", () => {
+      const did: string[] = [];
+      const { all, close } = open({
+        connection: { state: "unauthorized" },
+        switcher: { activeId: "p-7", items: projects, onSelect: (id: string) => did.push(`go:${id}`) },
+      });
+      expect(all(".ck-switcher")).toHaveLength(0);
+      key(win, "k", { metaKey: true });
+      expect(all('[role="option"]').map((o) => o.textContent).join("\n")).not.toContain("Switch to");
+      close();
+    });
 });
 
 describe("AppShell in the first screen", () => {
