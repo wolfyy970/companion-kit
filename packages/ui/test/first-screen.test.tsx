@@ -195,6 +195,49 @@ describe("choosing a server", () => {
   });
 });
 
+describe("saved connections", () => {
+  const saved = [
+    { id: "http://attic.local:4400", name: "The attic", address: "attic.local", kind: "server" as const },
+    { id: "mac", name: "This Mac", address: "This Mac", kind: "way" as const },
+  ];
+
+  it("are offered on the choosing screen, one press opens one again", async () => {
+    const s = await show({ search: "done", saved });
+    expect(s.text()).toContain("Saved connections");
+    expect(s.rows().slice(0, 2)).toEqual(["The attic", "This Mac"]);
+    await s.press("Open This Mac");
+    expect(s.actions).toEqual([{ do: "switch", id: "mac" }]);
+    await s.press("Open The attic");
+    expect(s.actions).toEqual([{ do: "switch", id: "mac" }, { do: "switch", id: "http://attic.local:4400" }]);
+  });
+
+  it("are not there when none is kept, nor on the screens that are not the list", async () => {
+    const none = await show({ search: "done" });
+    expect(none.text()).not.toContain("Saved connections");
+    none.button("Enter an address");
+    const key = await show({ at: "key", server: attic, back: true, saved });
+    expect(key.text()).not.toContain("Saved connections");
+    const away = await show({ at: "away", server: attic, problem: "no-answer", saved });
+    expect(away.text()).not.toContain("Saved connections");
+  });
+
+  it("go through shellConnection as saved, with the callbacks for switch, rename and forget", async () => {
+    const actions: OpenAction[] = [];
+    const opening = { app: "Notes", view: { ...base, at: "in" as const, server: attic, open: { server: attic, turn: 1 }, saved } as OpenView, onAction: (a: OpenAction) => actions.push(a) };
+    const shell = shellConnection(opening);
+    expect(shell.saved).toEqual([
+      { id: "http://attic.local:4400", name: "The attic", address: "attic.local", kind: "server" },
+      { id: "mac", name: "This Mac", kind: "way" },
+    ]);
+    shell.onSwitch!("mac");
+    shell.onRename!("http://attic.local:4400", "Attic notes");
+    shell.onForget!("mac");
+    expect(actions).toEqual([{ do: "switch", id: "mac" }, { do: "rename", id: "http://attic.local:4400", name: "Attic notes" }, { do: "forget", id: "mac" }]);
+    // Nothing saved: no switcher at all.
+    expect(shellConnection({ app: "Notes", view: { ...base, at: "in", server: attic, open: { server: attic, turn: 1 }, saved: [] } as OpenView, onAction: () => undefined }).saved).toBeUndefined();
+  });
+});
+
 describe("the access key", () => {
   it("is asked for beside the server it is for, and sent with its name", async () => {
     const s = await show({ at: "key", server: attic, back: true });

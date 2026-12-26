@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import {
   Cancel01Icon,
+  ComputerIcon,
   Key01Icon,
   Menu01Icon,
   RefreshIcon,
+  ServerStack01Icon,
   Settings01Icon,
   SidebarLeftIcon,
 } from "@hugeicons/core-free-icons";
+import { AppSwitcher, switcherOf } from "./AppSwitcher.js";
 import { Inspector } from "./Inspector.js";
 import { NarrowContext, useNarrow } from "./narrow.js";
 import type { ShellBrand, ShellConnection, ShellInspector, ShellPlace, WaitingForOwner } from "./types.js";
@@ -104,8 +107,11 @@ function Row({ place, active, collapsed, onSelect }: { place: ShellPlace; active
  */
 function withoutWhatWasRead<Id extends string>(props: AppShellProps<Id>): AppShellProps<Id> {
   const { brand, places, activeId, connection, settings, children } = props;
+  // What was read goes: the saved connections too, and the switcher with them.
+  const { saved: _saved, onSwitch: _onSwitch, onRename: _onRename, onForget: _onForget, ...alone } = connection;
   return {
     ...props,
+    connection: alone,
     brand: { ...brand, open: undefined },
     places: places.map((p) => ({ ...p, waiting: undefined })),
     settings: { ...settings, waiting: undefined },
@@ -244,21 +250,53 @@ function Frame<Id extends string>({
       if (!waiting?.leadsTo) return [place];
       return [place, { id: `waiting:${p.id}`, group: "Go to", label: waitingWords(waiting), detail: p.label, icon: <Icon icon={p.icon} />, onSelect: waiting.leadsTo.onSelect }];
     });
+    // Saved connections, in the order they were used last, and never the one that is open.
+    const saved = switcherOf(connection) ?? [];
+    const current = connection.serverLabel;
+    const onSwitch = connection.onSwitch;
+    const switches: CommandItem[] =
+      onSwitch && saved.length
+        ? saved
+            .filter((entry) => entry.name !== current)
+            .map((entry) => ({
+              id: `switch:${entry.id}`,
+              group: "Switch",
+              label: `Switch to ${entry.name}`,
+              ...(entry.address && entry.address !== entry.name ? { detail: entry.address } : {}),
+              icon: <Icon icon={entry.kind === "way" ? ComputerIcon : ServerStack01Icon} />,
+              keywords: ["switch", "connection", "server", entry.address ?? ""],
+              onSelect: () => onSwitch(entry.id),
+            }))
+        : [];
     return [
       ...go,
       { id: "place:settings", group: "Go to", label: "Settings", icon: <Icon icon={Settings01Icon} />, shortcut: "Meta+,", onSelect: openSettings },
       ...(commands ?? []),
+      ...switches,
       ...(onRefresh ? [{ id: "shell:refresh", group: "Window", label: "Refresh", icon: <Icon icon={RefreshIcon} />, shortcut: "Meta+R", onSelect: onRefresh }] : []),
       { id: "shell:sidebar", group: "Window", label: collapsed ? "Expand the sidebar" : "Collapse the sidebar", icon: <Icon icon={SidebarLeftIcon} />, shortcut: "Meta+\\", onSelect: toggleRail },
     ];
-  }, [collapsed, commands, onRefresh, openSettings, places, select, toggleRail]);
+  }, [collapsed, commands, connection, onRefresh, openSettings, places, select, toggleRail]);
 
   const refresh = onRefresh ? <IconButton label="Refresh" icon={RefreshIcon} size="sm" onClick={onRefresh} /> : null;
   const shortcut = formatShortcut("Meta+K", platform);
   const search = <SearchButton iconOnly={collapsed} shortcut={shortcut} onClick={openSearch} />;
+  // Saved connections, when the app has any and a way to open one: then the app's name is a switcher.
+  const saved = switcherOf(connection);
+  const switcher = saved ? (
+    <AppSwitcher
+      app={brand.name}
+      current={connection.serverLabel}
+      saved={saved}
+      onSwitch={connection.onSwitch!}
+      onRename={connection.onRename}
+      onForget={connection.onForget}
+      onChangeServer={connection.onChangeServer}
+    />
+  ) : null;
   const rail = (
     <nav id="ck-rail" className="ck-rail" data-collapsed={collapsed || undefined} aria-label="Main">
-      <div className="ck-rail__brand">
+      <div className="ck-rail__brand" data-switcher={switcher ? true : undefined}>
         <span className="ck-rail__mark" aria-hidden="true">
           {brand.mark}
         </span>
@@ -266,6 +304,7 @@ function Frame<Id extends string>({
           <span className="ck-rail__brand-name">{brand.name}</span>
           {brand.open ? <span className="ck-rail__brand-open">{brand.open}</span> : null}
         </span>
+        {switcher && !collapsed ? switcher : null}
         {narrow ? <IconButton label="Close navigation" icon={Cancel01Icon} size="sm" onClick={() => setDrawerOpen(false)} /> : null}
       </div>
       <div className="ck-rail__status">
@@ -316,6 +355,7 @@ function Frame<Id extends string>({
               {brand.mark}
             </span>
             <span className="ck-rail__brand-name">{brand.name}</span>
+            {switcher ? <span className="ck-topbar__switch">{switcher}</span> : null}
             <ServerState connection={connection} iconOnly />
             {refresh}
             <SearchButton iconOnly shortcut={shortcut} onClick={openSearch} />

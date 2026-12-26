@@ -60,6 +60,18 @@ export interface ShellBrand {
  */
 export type ConnectionState = "live" | "reconnecting" | "offline" | "unauthorized" | "unknown";
 
+/** A server or a way in that worked before, as the App Switcher shows it. Never a key. */
+export interface ShellSaved {
+  /** The server's address, or the way in's id. What `onSwitch` and `onForget` name it by. */
+  id: string;
+  /** What it is called: the app's name for it, or what the server called itself. */
+  name: string;
+  /** Where it is, when it is a remote server: its host, with the port when it isn't the usual one. */
+  address?: string;
+  /** A remote server or a way in that the app opens itself, such as data on this Mac. */
+  kind?: "server" | "way";
+}
+
 /**
  * Where the app reads from. The same object goes to `AppShell` and to `SettingsShell`. A Mac app gets it from
  * `shellConnection`, and an app in a browser makes it from what came of its own requests.
@@ -80,6 +92,17 @@ export interface ShellConnection {
   trying?: boolean;
   /** Go and choose another server. Without it the app has only this one. */
   onChangeServer?: () => void;
+  /**
+   * Saved connections to switch between with one press, most recently used first. Absent or empty: no switcher, the
+   * app has only this one.
+   */
+  saved?: ReadonlyArray<ShellSaved>;
+  /** Open a saved connection, by its id. Only what a person does: nothing switches by itself. */
+  onSwitch?: (id: string) => void;
+  /** Give a saved connection another name. */
+  onRename?: (id: string, name: string) => void;
+  /** Forget a saved connection, and the key of that server only. */
+  onForget?: (id: string) => void;
   /** Shown in Settings only. */
   address?: string;
   /** Shown in Settings only. */

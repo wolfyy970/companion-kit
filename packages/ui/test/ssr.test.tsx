@@ -27,6 +27,46 @@ describe("SSR safety (no window during render)", () => {
     expect(renderToStaticMarkup(shell())).toBe(html);
   });
 
+  it("AppShell renders a switcher button with saved connections, closed, without window", () => {
+    const html = renderToStaticMarkup(
+      <AppShell
+        brand={{ name: "Kit", mark: null }}
+        places={[{ id: "overview", label: "Overview", icon: DashboardSquare01Icon }]}
+        activeId="overview"
+        onSelect={() => undefined}
+        connection={{
+          state: "live",
+          serverLabel: "attic",
+          saved: [
+            { id: "http://attic.local:4400", name: "attic", address: "attic.local", kind: "server" },
+            { id: "mac", name: "This Mac", kind: "way" },
+          ],
+          onSwitch: () => undefined,
+          onChangeServer: () => undefined,
+        }}
+      >
+        <p>Body</p>
+      </AppShell>,
+    );
+    expect(html).toContain("ck-switcher__button");
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("Kit: attic. Switch connection");
+    // Closed: no menu, no list of saved connections in the page.
+    expect(html).not.toContain('role="menu"');
+    expect(renderToStaticMarkup(
+      <AppShell
+        brand={{ name: "Kit", mark: null }}
+        places={[{ id: "overview", label: "Overview", icon: DashboardSquare01Icon }]}
+        activeId="overview"
+        onSelect={() => undefined}
+        connection={{ state: "live", serverLabel: "attic", saved: [], onSwitch: () => undefined }}
+      >
+        <p>Body</p>
+      </AppShell>,
+    )).not.toContain("ck-switcher");
+  });
+
   it("PreviewHarness renders cleanly without window and defaults to the populated scenario", () => {
     const html = renderToStaticMarkup(<PreviewHarness />);
     expect(html).toContain("ck-preview");

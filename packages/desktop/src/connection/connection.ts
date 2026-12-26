@@ -3,7 +3,7 @@ import { fetchWithCurlFallback } from "../discovery/lan-fetch.js";
 import type { Found, SearchResult } from "../discovery/types.js";
 import { readAddress, serverAt, unusedAddress } from "./address.js";
 import { askServer, NotOpened, onServer, until, type Ask, type Send } from "./ask.js";
-import type { OpenAction, OpenView, Problem, Question, ServerView } from "./types.js";
+import type { OpenAction, OpenView, Problem, Question, SavedServer, ServerView } from "./types.js";
 
 /** The keys, each under the address it was entered for. */
 export interface ConnectionKeys {
@@ -35,8 +35,20 @@ export interface Way {
   open(o: { existing: boolean; ask: (question: Question) => Promise<{ answer: string; text?: string }>; say: (text: string) => void; signal: AbortSignal }): Promise<{
     address: string;
     key: string | null;
+    /** What it is called in the window and in the saved connections. "This Mac" when it says nothing. */
+    name?: string;
   } | null>;
   close?: () => Promise<void> | void;
+}
+
+/** A server or a way in that worked before, as the list of saved connections keeps it. Never a key. */
+export interface SavedConnection {
+  /** A remote server at an address, or a way in by the way's own id. */
+  kind: "server" | "way";
+  /** The server's address, or the way's id. What actions name it by. */
+  id: string;
+  /** What it is called. Only a label, as in `ServerView`. */
+  name: string;
 }
 
 /** What to go back to at the next launch: a server or a way in. It is only ever something that has worked. */
@@ -45,6 +57,8 @@ export interface LastServer {
   way?: string;
   /** When it last answered. */
   at?: string;
+  /** Everything that worked before, in the order it was last used. Absent means only what is in `last`. */
+  saved?: SavedConnection[];
 }
 
 /** What an app kept before it had this: the server, or the way in, that was open last, and the key it was open with. */
@@ -62,8 +76,12 @@ export interface ConnectionTime {
 export interface ConnectionOptions {
   /** The port when a person leaves it off. */
   defaultPort: number;
-  /** Where the last server is kept. Undefined when nothing ever was: then the app is asked what it had `before`. */
-  store: { load(): LastServer | null | undefined; save(last: LastServer | null): void };
+  /**
+   * Where the last server and the saved connections are kept. Undefined when nothing ever was: then the app is asked
+   * what it had `before`. `saved` goes with `last` when the store keeps it; absent, the saved connections live in
+   * memory only.
+   */
+  store: { load(): LastServer | null | undefined; save(last: LastServer | null, saved?: readonly SavedConnection[]): void };
   keys: ConnectionKeys;
   before?: () => Promise<Before | null>;
   /**
@@ -90,6 +108,7 @@ interface Target {
 
 /** A server and the key that goes with it, read once and never apart. */
 interface Opened extends Target {
+  /** The address it actually reads from; a way in may lead somewhere other than its id. */
   address: string;
   authorization: string | null;
   key: string | null;
@@ -138,6 +157,8 @@ const SEARCH_FOR_MS = 12_000;
 /** The pause after a search: short while there is nothing to choose from. */
 const SEARCH_AGAIN_MS = { empty: 3000, found: 8000 };
 const AGAIN_AFTER_MS = [2000, 3000, 5000, 8000, 15_000];
+/** The longest a saved connection's name may be. */
+export const SAVED_NAME_MAX = 60;
 
 const realTime: ConnectionTime = {
   now: () => Date.now(),
@@ -164,6 +185,8 @@ export function createConnection(o: ConnectionOptions) {
   let changing: Promise<unknown> = Promise.resolve();
   /** How many typed keys were taken for an address. A refusal is only about the key as it was when this was read. */
   const typedAt = new Map<string, number>();
+  /** Saved connections, most recently used first. Each has worked at least once. Never a key. */
+  let saved: SavedConnection[] = [];
   const watching = new Set<(view: OpenView) => void>();
   let toldAt = -Infinity;
   let closed = false;
@@ -237,6 +260,7 @@ export function createConnection(o: ConnectionOptions) {
       ...(usedLast && last?.at ? { answeredAt: last.at } : {}),
       open: opened && { server: opened.server, turn: opened.turn },
       back: now.at === "key" || now.at === "asking" || (now.at === "choosing" && lastTarget() !== null),
+      saved: saved.map((entry) => savedView(entry)),
       found: rows.map((row) => ({ ...listed(row), ...(row.missed > 1 ? { quiet: true as const } : {}) })),
       search,
       ways: ways.map(({ id, label, about, button }) =>
@@ -247,13 +271,81 @@ export function createConnection(o: ConnectionOptions) {
 
   const listed = ({ server }: Row): ServerView => serverAt(server.id, o.defaultPort, server.name);
 
-  const wayTarget = (way: Way): Target => ({ way, server: { id: way.id, name: "This Mac", address: "This Mac" } });
+  /** What a way in is called until it says otherwise. */
+  const wayName = (way: Way): string => way.label;
+
+  const wayTarget = (way: Way, name?: string): Target => ({ way, server: { id: way.id, name: name ?? wayName(way), address: name ?? wayName(way) } });
+
+  /** A saved connection as the window sees it: its name, and for a remote server where it is. A way in's address is its name. */
+  const savedView = (entry: SavedConnection): SavedServer =>
+    entry.kind === "way"
+      ? { id: entry.id, name: entry.name, address: entry.name, kind: "way" }
+      : { ...serverAt(entry.id, o.defaultPort, entry.name), kind: "server" };
+
+  /** What in the window this target is, as a saved connection: its id is what actions name it by. */
+  function savedEntryOf(target: Target): SavedConnection {
+    if (target.way) return { kind: "way", id: target.way.id, name: target.server.name };
+    return { kind: "server", id: target.server.id, name: serverAt(target.server.id, o.defaultPort, target.server.name).name };
+  }
 
   /** What was open last, as something to open. */
   function lastTarget(): Target | null {
     if (last?.server) return { server: serverAt(last.server.id, o.defaultPort, last.server.name) };
     const way = last && ways.find((w) => w.id === last!.way);
-    return way ? wayTarget(way) : null;
+    return way ? wayTarget(way, saved.find((entry) => entry.kind === "way" && entry.id === way.id)?.name) : null;
+  }
+
+  /** A saved connection as something to open. A way in that the app no longer has is nothing to open. */
+  function savedTarget(entry: SavedConnection): Target | null {
+    if (entry.kind === "way") {
+      const way = ways.find((w) => w.id === entry.id);
+      return way ? wayTarget(way, entry.name) : null;
+    }
+    const read = readAddress(entry.id, o.defaultPort);
+    return "problem" in read ? null : { server: serverAt(read.id, o.defaultPort, entry.name) };
+  }
+
+  /** Takes a connection that worked to the front of the saved list. Never a key. */
+  function keep(entry: SavedConnection): void {
+    const same = (other: SavedConnection) => other.kind === entry.kind && other.id === entry.id;
+    saved = [entry, ...saved.filter((other) => !same(other))];
+  }
+
+  /** Saves with the list; a store that only knows `last` keeps working with what it takes. */
+  function keepSaved(): void {
+    if (held) return;
+    try {
+      o.store.save(last, saved);
+    } catch {
+      /* The next change is another try. */
+    }
+  }
+
+  /**
+   * What the store kept before this connection: the saved list, and what was open last. A store that only ever kept
+   * `last` still works: then the saved list starts with that one, once the store has something.
+   */
+  function loadKept(kept: LastServer | null, from: LastServer | null): void {
+    if (kept) {
+      const there = Array.isArray(kept.saved) ? kept.saved : null;
+      if (there) {
+        const seen = new Set<string>();
+        saved = [];
+        for (const entry of there) {
+          if (!entry || typeof entry.id !== "string" || typeof entry.name !== "string") continue;
+          const kind = entry.kind === "way" ? "way" : "server";
+          const key = `${kind}\n${entry.id}`;
+          if (seen.has(key) || !entry.name.trim()) continue;
+          seen.add(key);
+          saved.push({ kind, id: entry.id, name: entry.name });
+        }
+        return;
+      }
+    }
+    // A store from before saved connections: what was open last is the one that worked.
+    if (!from) return;
+    if (from.server?.id && typeof from.server.name === "string" && from.server.name.trim()) saved = [{ kind: "server", id: from.server.id, name: from.server.name }];
+    else if (typeof from.way === "string" && ways.some((w) => w.id === from.way)) saved = [{ kind: "way", id: from.way, name: ways.find((w) => w.id === from.way)!.label }];
   }
 
   /** Which ways in have data already. */
@@ -421,17 +513,24 @@ export function createConnection(o: ConnectionOptions) {
     let address = server.id;
     let key = typed;
     let header: string | null = null;
+    /** What the open server is called, when a way in says. */
+    let named: string | undefined;
     if (way) {
       try {
         const place = await enter(way, last?.way === way.id, signal);
         if (over()) return void (await closeUnused(way));
         if (!place) return act({ do: "choose" });
         ({ address, key } = place);
+        const name = typeof place.name === "string" ? place.name.trim().slice(0, SAVED_NAME_MAX) : "";
+        if (name) named = name;
       } catch (error) {
         if (over()) return void (await closeUnused(way));
         return notNow(target, from, "way", error instanceof Error ? error.message : String(error));
       }
     }
+    // A way in that says what it is called is shown by that name, here and wherever it is saved.
+    const shown: ServerView = way ? wayTarget(way, named).server : server;
+    target = { ...target, server: shown };
 
     let why = await lets(address, null, signal);
     if (over()) return;
@@ -463,17 +562,21 @@ export function createConnection(o: ConnectionOptions) {
     }
     await keepHeld();
     if (over()) return;
-    // The same server with the same key: whatever is under way with it goes on.
-    if (opened?.address !== address || opened.key !== key) {
+    // The same server with the same key: whatever is under way with it goes on. But it starts a new turn, so the app
+    // starts anew: the DOM is not carried over from one opening to the next, also when it is the same server.
+    if (opened?.address !== address || opened.key !== key || opened.way !== way) {
       const before = opened;
       forget();
-      opened = { ...target, address, key, authorization: header, turn: mine, over: new AbortController(), checkedAt: -Infinity, taken: takenAt(address), away: null, heardAt: time.now() };
-      if (before?.way) void closeUnused(before.way);
+      opened = { address, key, authorization: header, turn: mine, over: new AbortController(), checkedAt: -Infinity, taken: takenAt(address), away: null, heardAt: time.now(), ...target };
+      if (before?.way && before.way !== way) void closeUnused(before.way);
+    } else {
+      opened = { ...opened, ...target, turn: mine, over: calledOff };
     }
     opened.away = null;
     opened.heardAt = time.now();
     listenFor(opened);
-    last = { ...(way ? { way: way.id } : { server: { id: server.id, name: server.name } }), at: stamp() };
+    last = { ...(way ? { way: way.id } : { server: { id: shown.id, name: shown.name } }), at: stamp() };
+    keep(savedEntryOf(target));
     remember();
     become({ at: "in", trying: false, problem: null, said: undefined, question: undefined });
   }
@@ -488,12 +591,7 @@ export function createConnection(o: ConnectionOptions) {
 
   /** Only the next launch would miss it, so a disk that refuses stops nothing. */
   function remember(): void {
-    if (held) return;
-    try {
-      o.store.save(last);
-    } catch {
-      /* The next change is another try. */
-    }
+    keepSaved();
   }
 
   /** The key kept for an address, or else the one from before that couldn't be kept yet. */
@@ -673,7 +771,66 @@ export function createConnection(o: ConnectionOptions) {
         begin({ at: "choosing", server: null, trying: false, problem: null });
         if (was && !was.way) await change(() => o.keys.delete(was.address));
         if (was?.way) await closeUnused(was.way);
+        return;
       }
+      case "switch":
+        return switchTo(action.id);
+      case "rename":
+        return rename(action.id, action.name);
+      case "forget":
+        return forgetSaved(action.id, action.deleteKey !== false);
+    }
+  }
+
+  /** Opens a saved connection by its id, as a person asked. Nothing else ever switches. */
+  async function switchTo(id: string): Promise<void> {
+    const entry = saved.find((other) => other.id === id);
+    if (!entry) return;
+    const target = savedTarget(entry);
+    // A way in that the app no longer has: it can't be opened, and it stays where it is.
+    if (!target) return;
+    const from = opened ? (opened.away ? "away" : "in") : now.at === "choosing" ? "choosing" : "opening";
+    return open(target, null, from);
+  }
+
+  /** Gives a saved connection another name: trimmed, not empty, and not too long. */
+  function rename(id: string, name: string): void {
+    const entry = saved.find((other) => other.id === id);
+    const next = typeof name === "string" ? name.trim().slice(0, SAVED_NAME_MAX).trim() : "";
+    if (!entry || !next || next === entry.name) return;
+    keep({ ...entry, name: next });
+    // What is open goes by the new name too, in the window and in what is kept as the last one.
+    const named = (server: ServerView): ServerView => (entry.kind === "way" ? { ...server, name: next, address: next } : { ...server, name: next });
+    const isOpen = opened?.server.id === entry.id;
+    if (opened && isOpen) opened.server = named(opened.server);
+    if (last?.server?.id === entry.id) last = { ...last, server: { id: entry.id, name: next } };
+    remember();
+    if (isOpen && now.at === "in" && now.server) become({ server: named(now.server) });
+    else tell();
+  }
+
+  /** Removes a saved connection, and the key of that server only. Never another server's key. */
+  async function forgetSaved(id: string, deleteKey: boolean): Promise<void> {
+    const entry = saved.find((other) => other.id === id);
+    if (!entry) return;
+    saved = saved.filter((other) => other.id !== id);
+    if (entry.kind === "server" && deleteKey) keyed.delete(entry.id);
+    const was = opened && opened.server.id === id ? opened : null;
+    if (was) {
+      forget();
+      // It was the last one too: what was open last is gone with it.
+      if (last?.server?.id === id || last?.way === id) last = null;
+      if (was.way) void closeUnused(was.way);
+    } else if (last?.server?.id === id || (entry.kind === "way" && last?.way === id)) {
+      // What was open last is gone now: the next launch asks the app, or opens what is next on the saved list.
+      last = null;
+    }
+    remember();
+    if (was) begin({ at: "choosing", server: null, trying: false, problem: null });
+    else tell();
+    if (entry.kind === "server" && deleteKey) {
+      if (held?.address === entry.id) held = null;
+      await change(() => o.keys.delete(entry.id)).catch(() => {});
     }
   }
 
@@ -695,6 +852,7 @@ export function createConnection(o: ConnectionOptions) {
       const before = kept === undefined ? ((await o.before?.().catch(() => null)) ?? null) : null;
       if (mine !== turn || closed) return;
       const from = kept ?? before?.last ?? null;
+      loadKept(kept ?? null, kept === undefined && from ? from : null);
       if (from?.server?.id.trim()) {
         // Whoever kept it, it goes by the rule for one that is typed. It stays kept until something else has worked.
         const read = readAddress(from.server.id, o.defaultPort);

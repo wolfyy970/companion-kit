@@ -1,4 +1,4 @@
-import type { ShellConnection } from "../shell/types.js";
+import type { ShellConnection, ShellSaved } from "../shell/types.js";
 import type { Opening } from "./FirstScreen.js";
 import type { OpenView } from "./types.js";
 import { awayWords, problemWords } from "./words.js";
@@ -14,6 +14,7 @@ export function shellConnection({ app, view, onAction }: Opening): ShellConnecti
   const server = view?.open?.server;
   if (!view || !server) return { state: "unknown" };
   const away = view.at === "away";
+  const saved = savedOf(view);
   return {
     // A request that failed is no reason to say anything: the connection looks at the server first, and then says it.
     state: away ? "offline" : "live",
@@ -22,9 +23,20 @@ export function shellConnection({ app, view, onAction }: Opening): ShellConnecti
     unencrypted: canBeReadAlong(server.id),
     ...(view.answeredAt ? { lastReadAt: view.answeredAt } : {}),
     ...(away ? { problem: problemOf(view, app), trying: view.trying } : {}),
+    ...(saved.length ? { saved, onSwitch: (id: string) => onAction({ do: "switch", id }), onRename: (id: string, name: string) => onAction({ do: "rename", id, name }), onForget: (id: string) => onAction({ do: "forget", id }) } : {}),
     onReconnect: () => onAction({ do: "again" }),
     onChangeServer: () => onAction({ do: "choose" }),
   };
+}
+
+/** What the switcher shows: what the connection keeps, and nothing of a way in's address that only repeats its name. */
+function savedOf(view: OpenView): ShellSaved[] {
+  return (view.saved ?? []).map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    ...(entry.kind === "way" ? { kind: "way" as const } : { kind: "server" as const }),
+    ...(entry.address && entry.address !== entry.name ? { address: entry.address } : {}),
+  }));
 }
 
 /** Nothing for a server that only doesn't answer: the shell has the words for that. */

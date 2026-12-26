@@ -186,6 +186,198 @@
   font-size: 11.5px;
 }
 
+/* ---------- app switcher: saved connections, one press away ----------
+ * The app's name stays the app's. Beside it a small button with two arrows opens the list of saved connections: the
+ * one that is open is checked, and one press on another opens that one. A menu, so it is only over the page, and
+ * only a press switches. */
+.ck-switcher {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+}
+
+.ck-switcher__button {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.ck-switcher__button:hover,
+.ck-switcher__button[aria-expanded="true"] {
+  background: var(--color-well);
+  color: var(--color-ink);
+}
+
+.ck-switcher__button:focus-visible,
+.ck-switcher__item:focus-visible,
+.ck-switcher__act:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.ck-switcher__menu {
+  position: absolute;
+  top: calc(100% + var(--space-xs));
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 264px;
+  padding: var(--space-xs);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  border: 1px solid var(--color-hairline);
+  box-shadow: var(--shadow-modal);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+
+.ck-switcher__head {
+  padding: var(--space-xs) var(--space-sm) var(--space-xxs);
+  color: var(--color-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ck-switcher__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xxs);
+  border-radius: var(--radius-md);
+}
+
+.ck-switcher__row:hover {
+  background: var(--color-well);
+}
+
+.ck-switcher__item {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ck-switcher__row:hover .ck-switcher__item,
+.ck-switcher__item:focus-visible {
+  color: var(--color-ink);
+}
+
+.ck-switcher__row[data-current] .ck-switcher__item {
+  color: var(--color-ink);
+}
+
+.ck-switcher__icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--color-muted);
+}
+
+.ck-switcher__row[data-current] .ck-switcher__icon {
+  color: var(--color-accent);
+}
+
+.ck-switcher__names {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+
+.ck-switcher__name,
+.ck-switcher__address {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ck-switcher__name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.ck-switcher__address {
+  color: var(--color-muted);
+  font-size: 11.5px;
+}
+
+.ck-switcher__acts {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: var(--space-xxs);
+}
+
+.ck-switcher__act {
+  opacity: 0;
+}
+
+.ck-switcher__row:hover .ck-switcher__act,
+.ck-switcher__row:focus-within .ck-switcher__act {
+  opacity: 1;
+}
+
+.ck-switcher__rename {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-xxs) 0;
+}
+
+.ck-switcher__field {
+  height: 28px;
+  font-size: 13px;
+}
+
+.ck-switcher__foot {
+  margin-top: var(--space-xxs);
+  padding-top: var(--space-xxs);
+  border-top: 1px solid var(--color-hairline);
+}
+
+.ck-switcher__other .ck-switcher__name {
+  font-weight: 400;
+  color: var(--color-muted);
+}
+
+.ck-switcher__other:hover .ck-switcher__name {
+  color: var(--color-ink);
+}
+
+/* In the top bar of a narrow window it is a button like the others, and the menu drops from the bar. */
+.ck-topbar__switch .ck-switcher__button {
+  width: 40px;
+  height: 40px;
+}
+
+.ck-topbar__switch .ck-switcher__menu {
+  right: 0;
+  left: auto;
+}
+
 /* The sign stands under the middle of the icons, and the words begin where the labels do. */
 .ck-rail__status {
   flex: none;

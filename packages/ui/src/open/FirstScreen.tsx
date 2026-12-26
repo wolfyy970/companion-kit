@@ -229,6 +229,7 @@ function Choosing({ app, view, onAction }: Part) {
 
   return (
     <>
+      {view.saved?.length ? <Saved view={view} onAction={onAction} pressed={pressed} busy={busy} problem={problem} worked={worked} /> : null}
       <section aria-labelledby="ck-first-network">
         <div className="ck-first__line">
           <h2 id="ck-first-network">On your network</h2>
@@ -305,6 +306,37 @@ function Choosing({ app, view, onAction }: Part) {
       </div>
       <Heard app={app} shown={now} more={more} />
     </>
+  );
+}
+
+/** The connections that worked before, most recent first: one press opens one again. */
+function Saved({ view, onAction, pressed, busy, problem, worked }: { view: OpenView; onAction: Part["onAction"]; pressed?: string; busy: (id: string) => boolean; problem: (id: string, name?: string) => ReactNode; worked: Ref<HTMLButtonElement> | undefined }) {
+  const saved = view.saved ?? [];
+  if (!saved.length) return null;
+  return (
+    <section aria-labelledby="ck-first-saved">
+      <div className="ck-first__line">
+        <h2 id="ck-first-saved">Saved connections</h2>
+      </div>
+      <ul className="ck-first__list">
+        {saved.map((entry) => (
+          <li key={entry.id}>
+            <ServerCard server={entry}>
+              <Button
+                ref={pressed === entry.id ? worked : undefined}
+                variant="secondary"
+                pending={busy(entry.id)}
+                aria-label={`Open ${entry.name}`}
+                onClick={() => onAction({ do: "switch", id: entry.id })}
+              >
+                Open
+              </Button>
+            </ServerCard>
+            {problem(entry.id)}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

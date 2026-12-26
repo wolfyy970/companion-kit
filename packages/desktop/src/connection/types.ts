@@ -18,6 +18,15 @@ export interface FoundServer extends ServerView {
   quiet?: true;
 }
 
+/**
+ * A server or a way in that worked before, kept to come back to with one press. The secret is never part of it: a
+ * remote server's key stays in the Keychain, under its address, and a way in's key is only ever held in memory.
+ */
+export interface SavedServer extends ServerView {
+  /** A remote server (its id is an address) or a way in (its id is the way's). */
+  kind: "server" | "way";
+}
+
 /** A way in that the app opens itself, such as data on this Mac. */
 export interface WayView {
   id: string;
@@ -74,6 +83,11 @@ export interface OpenView {
   open: { server: ServerView; turn: number } | null;
   /** There is something to go back to. */
   back: boolean;
+  /**
+   * Saved connections, most recently used first, and never two with the same id. The one that is open is the first.
+   * Each is something that has worked, so it can be switched to later. Null or absent means none is kept.
+   */
+  saved?: SavedServer[];
   /** What is on the network. The order never changes while it is shown. */
   found: FoundServer[];
   /** "blocked": macOS doesn't let the app use the local network. The person has to allow it in System Settings. */
@@ -91,4 +105,10 @@ export type OpenAction =
   | { do: "again" }
   | { do: "choose" }
   | { do: "back" }
-  | { do: "sign-out" };
+  | { do: "sign-out" }
+  /** Opens a saved connection by its id, with a new turn. Only what a person does: nothing switches by itself. */
+  | { do: "switch"; id: string }
+  /** Gives a saved connection another name, trimmed and not too long. */
+  | { do: "rename"; id: string; name: string }
+  /** Removes a saved connection. A remote server's key goes with it unless `deleteKey` is false. */
+  | { do: "forget"; id: string; deleteKey?: boolean };
