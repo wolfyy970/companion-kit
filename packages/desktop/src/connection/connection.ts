@@ -271,8 +271,8 @@ export function createConnection(o: ConnectionOptions) {
 
   const listed = ({ server }: Row): ServerView => serverAt(server.id, o.defaultPort, server.name);
 
-  /** What a way in is called until it says otherwise. */
-  const wayName = (way: Way): string => way.label;
+  /** What a way in is called until it says otherwise, as it always was. */
+  const wayName = (_way: Way): string => "This Mac";
 
   const wayTarget = (way: Way, name?: string): Target => ({ way, server: { id: way.id, name: name ?? wayName(way), address: name ?? wayName(way) } });
 
@@ -345,7 +345,10 @@ export function createConnection(o: ConnectionOptions) {
     // A store from before saved connections: what was open last is the one that worked.
     if (!from) return;
     if (from.server?.id && typeof from.server.name === "string" && from.server.name.trim()) saved = [{ kind: "server", id: from.server.id, name: from.server.name }];
-    else if (typeof from.way === "string" && ways.some((w) => w.id === from.way)) saved = [{ kind: "way", id: from.way, name: ways.find((w) => w.id === from.way)!.label }];
+    else {
+      const way = typeof from.way === "string" ? ways.find((w) => w.id === from.way) : undefined;
+      if (way) saved = [{ kind: "way", id: way.id, name: wayName(way) }];
+    }
   }
 
   /** Which ways in have data already. */

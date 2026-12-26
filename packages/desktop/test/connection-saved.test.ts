@@ -103,14 +103,14 @@ test("a way in that says what it is called goes by that name, in the window and 
   expect(next.see()).toMatchObject({ at: "in", open: { server: { name: "This Mac's notes" } } });
 });
 
-test("a way in that doesn't say keeps its own label as its name, instead of always This Mac", async () => {
+test("a way in that doesn't say keeps the name it always had, This Mac", async () => {
   const way: Way = { id: "mac", label: "Use this Mac", about: "Keep notes on this Mac.", open: async () => ({ address: HERE, key: "made-here" }) };
   const t = setUp({ ways: [way] });
   t.net.at.set(HERE, server());
   await t.connection.start();
   await t.connection.act({ do: "way", way: "mac" });
-  expect(t.see().open?.server.name).toBe("Use this Mac");
-  expect(t.see().saved).toEqual([{ id: "mac", name: "Use this Mac", address: "Use this Mac", kind: "way" }]);
+  expect(t.see().open?.server.name).toBe("This Mac");
+  expect(t.see().saved).toEqual([{ id: "mac", name: "This Mac", address: "This Mac", kind: "way" }]);
 });
 
 test("a legacy settings.json with only `connection` still loads, and its one connection is the saved list", async () => {
@@ -146,7 +146,7 @@ test("a way in saved before saved lists existed still loads from the old way", a
     t.net.at.set(HERE, server());
     await t.connection.start();
     await settle();
-    expect(t.see()).toMatchObject({ at: "in", saved: [{ id: "mac", name: "Use this Mac", kind: "way" }] });
+    expect(t.see()).toMatchObject({ at: "in", saved: [{ id: "mac", name: "This Mac", kind: "way" }] });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
