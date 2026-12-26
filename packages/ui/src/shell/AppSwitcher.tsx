@@ -109,15 +109,17 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
 
   if (outOfSight) return null;
 
-  const rows = [...(menu.current?.querySelectorAll<HTMLElement>("[data-switcher-row]") ?? [])];
+  const menuRows = () => [...(menu.current?.querySelectorAll<HTMLElement>("[data-switcher-row]") ?? [])];
   const move = (by: 1 | -1) => {
+    const rows = menuRows();
     if (!rows.length) return;
     const at = rows.indexOf(document.activeElement as HTMLElement);
-    const next = rows[(at + by + rows.length) % rows.length]!;
+    const next = at === -1 ? (by === 1 ? rows[0]! : rows.at(-1)!) : rows[(at + by + rows.length) % rows.length]!;
     next.focus();
   };
 
   const onKey = (e: KeyboardEvent) => {
+    if (!open) return;
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
@@ -126,6 +128,8 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
         return;
       }
       close();
+    } else if (renaming) {
+      return;
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
       move(1);
@@ -134,10 +138,10 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
       move(-1);
     } else if (e.key === "Home") {
       e.preventDefault();
-      rows[0]?.focus();
+      menuRows()[0]?.focus();
     } else if (e.key === "End") {
       e.preventDefault();
-      rows.at(-1)?.focus();
+      menuRows().at(-1)?.focus();
     } else if (e.key === "Tab") {
       close(false);
     }

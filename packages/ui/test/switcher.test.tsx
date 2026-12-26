@@ -121,7 +121,7 @@ function press(target: EventTarget, k: string, init: Record<string, unknown> = {
 }
 
 describe("AppShell with a switcher of its own", () => {
-  // Watchtower: one server, many projects. Nothing to add, rename or forget: the shell only draws the list.
+  // One server, many projects. Nothing to add, rename or forget: the shell only draws the list.
   const projects = [
     { id: "all", name: "All projects", kind: "all" as const, dividerAfter: true },
     { id: "p-7", name: "Nightly backups", detail: "/srv/backups", kind: "item" as const, badge: "3" },

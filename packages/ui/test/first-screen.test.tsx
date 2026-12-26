@@ -214,7 +214,7 @@ describe("saved connections", () => {
   it("are not there when none is kept, nor on the screens that are not the list", async () => {
     const none = await show({ search: "done" });
     expect(none.text()).not.toContain("Saved connections");
-    none.button("Enter an address");
+    expect(none.field("Enter an address")).toBeTruthy();
     const key = await show({ at: "key", server: attic, back: true, saved });
     expect(key.text()).not.toContain("Saved connections");
     const away = await show({ at: "away", server: attic, problem: "no-answer", saved });
