@@ -177,9 +177,9 @@ test("going back to a server that was away says that it is away until it has ans
   off();
   // And once it has answered, nothing is left of that.
   await t.connection.act({ do: "choose" });
-  void t.connection.act({ do: "back" });
-  expect(t.see()).toMatchObject({ at: "in", problem: null });
+  await t.connection.act({ do: "back" });
   await settle();
+  expect(t.see()).toMatchObject({ at: "in", problem: null });
   expect(t.see()).toMatchObject({ at: "in", trying: false, open });
 });
 
