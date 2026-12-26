@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
 import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -92,13 +92,35 @@ const host = () => {
   return div;
 };
 
-function render(node: React.ReactNode): { root: Root; container: HTMLElement } {
+const mounted = new Set<Root>();
+
+function cleanup() {
+  for (const root of [...mounted]) {
+    mounted.delete(root);
+    act(() => root.unmount());
+  }
   win.document.body.innerHTML = "";
+}
+
+function render(node: React.ReactNode): { root: Root; container: HTMLElement } {
+  cleanup();
   const container = host();
-  const root = mount(container);
+  const raw = mount(container);
+  const root: Root = {
+    render: (children) => raw.render(children),
+    unmount: () => {
+      if (!mounted.delete(root)) return;
+      raw.unmount();
+    },
+  };
+  mounted.add(root);
   act(() => root.render(node));
   return { root, container };
 }
+
+afterEach(() => {
+  cleanup();
+});
 
 function key(target: EventTarget, k: string, init: Record<string, unknown> = {}) {
   act(() => {
@@ -198,6 +220,193 @@ describe("AppShell in the DOM", () => {
     for (const part of ["3 to review", "Nightly backup"]) expect(said).not.toContain(part);
     close();
   });
+
+  describe("with saved connections", () => {
+    const saved = [
+      { id: "http://attic.local:4400", name: "attic", address: "attic.local", kind: "server" as const },
+      { id: "http://basil.lan:4400", name: "basil", address: "basil.lan", kind: "server" as const },
+      { id: "mac", name: "This Mac", kind: "way" as const },
+    ];
+    const withSaved = (did: string[], more: Record<string, unknown> = {}) =>
+      open({
+        connection: {
+          state: "live",
+          serverLabel: "attic",
+          saved,
+          onSwitch: (id: string) => did.push(`switch:${id}`),
+          onRename: (id: string, name: string) => did.push(`rename:${id}:${name}`),
+          onForget: (id: string) => did.push(`forget:${id}`),
+          onChangeServer: () => did.push("change"),
+        },
+        ...more,
+      });
+
+    it("is a button beside the app's name that opens the list; the one that is open is checked and nothing switches by itself", () => {
+      const did: string[] = [];
+      const { all, named, close } = withSaved(did);
+      const trigger = named("Kit: attic. Switch connection");
+      expect(trigger).toBeTruthy();
+      expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(all('[role="menu"]')).toHaveLength(0);
+      expect(did).toEqual([]);
+      act(() => trigger.click());
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      const rows = all('[role="menuitemradio"]');
+      expect(rows.map((r) => r.querySelector(".ck-switcher__name")!.textContent)).toEqual(["attic", "basil", "This Mac"]);
+      expect(rows.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
+      expect(rows.find((r) => r.getAttribute("aria-checked") === "true")!.textContent).toContain("attic");
+      expect(rows[1]!.textContent).toContain("basil.lan");
+      expect(all(".ck-switcher__other").map((r) => r.textContent).some((t) => t?.includes("Open another…"))).toBe(true);
+      // A press on the open one only closes the menu.
+      act(() => rows[0]!.click());
+      expect(did).toEqual([]);
+      expect(all('[role="menu"]')).toHaveLength(0);
+      close();
+    });
+
+    it("switches with one press on a row, with the menu's own Enter, and with Open another… at the bottom", () => {
+      const did: string[] = [];
+      const { all, named, close } = withSaved(did);
+      act(() => named("Kit: attic. Switch connection").click());
+      act(() => all('[role="menuitemradio"]')[1]!.click());
+      expect(did).toEqual(["switch:http://basil.lan:4400"]);
+      expect(all('[role="menu"]')).toHaveLength(0);
+      act(() => named("Kit: attic. Switch connection").click());
+      key(all('[role="menuitemradio"]')[2]!, "Enter");
+      expect(did).toEqual(["switch:http://basil.lan:4400", "switch:mac"]);
+      act(() => named("Kit: attic. Switch connection").click());
+      act(() => all(".ck-switcher__other")[0]!.click());
+      expect(did.at(-1)).toBe("change");
+      expect(all('[role="menu"]')).toHaveLength(0);
+      close();
+    });
+
+    it("is a menu for the keyboard: arrows move through the rows and Escape closes it and gives the focus back", () => {
+      const did: string[] = [];
+      const { all, named, close } = withSaved(did);
+      const trigger = named("Kit: attic. Switch connection");
+      act(() => trigger.click());
+      const menu = all('[role="menu"]')[0]!;
+      const rows = () => all('[role="menuitemradio"], .ck-switcher__other');
+      // The first row that can be used (not the one already open) has the focus.
+      expect(win.document.activeElement as unknown as HTMLElement).toBe(rows()[1]);
+      key(menu, "ArrowDown");
+      expect(win.document.activeElement as unknown as HTMLElement).toBe(rows()[2]);
+      key(menu, "ArrowDown");
+      expect(win.document.activeElement as unknown as HTMLElement).toBe(rows()[3]);
+      key(menu, "ArrowUp");
+      expect(win.document.activeElement as unknown as HTMLElement).toBe(rows()[2]);
+      key(menu, "Escape");
+      expect(all('[role="menu"]')).toHaveLength(0);
+      expect(win.document.activeElement as unknown as HTMLElement).toBe(trigger);
+      expect(did).toEqual([]);
+      // Enter on the row that has the focus opens it.
+      act(() => trigger.click());
+      key(rows()[1]!, "Enter");
+      expect(did).toEqual(["switch:http://basil.lan:4400"]);
+      close();
+    });
+
+    it("closes on a press outside it, and not on a press inside it", () => {
+      const did: string[] = [];
+      const { all, named, close } = withSaved(did);
+      act(() => named("Kit: attic. Switch connection").click());
+      expect(all('[role="menu"]')).toHaveLength(1);
+      act(() => {
+        all(".ck-switcher__head")[0]!.dispatchEvent(new win.MouseEvent("mousedown", { bubbles: true }) as unknown as Event);
+      });
+      expect(all('[role="menu"]')).toHaveLength(1);
+      act(() => {
+        win.document.body.dispatchEvent(new win.MouseEvent("mousedown", { bubbles: true }) as unknown as Event);
+      });
+      expect(all('[role="menu"]')).toHaveLength(0);
+      expect(did).toEqual([]);
+      close();
+    });
+
+    it("renames and forgets a saved connection from its row, and each says what it is about", () => {
+      const did: string[] = [];
+      const { all, named, close } = withSaved(did);
+      act(() => named("Kit: attic. Switch connection").click());
+      expect(named("Rename basil")).toBeTruthy();
+      expect(named("Remove This Mac from saved connections")).toBeTruthy();
+      act(() => named("Rename basil").click());
+      const field = all(".ck-switcher__field")[0] as unknown as HTMLInputElement;
+      expect(field.value).toBe("basil");
+      const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+      act(() => {
+        setter.call(field, "  Basil's notes  ");
+        field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+      });
+      act(() => field.form!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event));
+      expect(did).toEqual(["rename:http://basil.lan:4400:Basil's notes"]);
+      expect(all(".ck-switcher__field")).toHaveLength(0);
+      // First click asks inline before removing the connection and its key.
+      act(() => named("Remove This Mac from saved connections").click());
+      expect(did).toEqual(["rename:http://basil.lan:4400:Basil's notes"]);
+      expect(all(".ck-switcher__confirm-text")[0]!.textContent).toBe("Remove This Mac and its key?");
+      act(() => named("Remove").click());
+      expect(did).toEqual(["rename:http://basil.lan:4400:Basil's notes", "forget:mac"]);
+      // The menu goes with a switch; the rename or forget are only asked, the list is the app's to change.
+      expect(all('[role="menu"]')).toHaveLength(1);
+      close();
+    });
+
+    it("has Switch to … in Cmd+K for every saved connection but the one that is open", async () => {
+      const did: string[] = [];
+      const { all, close } = withSaved(did);
+      key(win, "k", { metaKey: true });
+      const labels = all('[role="option"] .ck-palette__label').map((o) => o.textContent);
+      expect(labels).toContain("Switch to basil");
+      expect(labels).toContain("Switch to This Mac");
+      expect(labels).not.toContain("Switch to attic");
+      const option = all('[role="option"]').find((o) => o.textContent?.startsWith("Switch to basil"))!;
+      expect(option.textContent).toContain("basil.lan");
+      await act(async () => option.click());
+      await act(async () => {});
+      expect(did).toContain("switch:http://basil.lan:4400");
+      close();
+    });
+
+    it("is gone when the access key is refused: what was read goes, and the saved list with it", () => {
+      const did: string[] = [];
+      const { all, close } = open({
+        connection: { state: "unauthorized", serverLabel: "attic", saved, onSwitch: (id: string) => did.push(`switch:${id}`) },
+      });
+      expect(all(".ck-switcher")).toHaveLength(0);
+      key(win, "k", { metaKey: true });
+      expect(all('[role="option"]').map((o) => o.textContent).join("\n")).not.toContain("Switch to");
+      close();
+    });
+
+    it("is still there, and still says Switch to, when the connection names the open one by id", async () => {
+      // Two saved connections with the same name: the id says which one is open, not the name.
+      const twins = [
+        { id: "http://one.lan:4400", name: "notes", address: "one.lan", kind: "server" as const },
+        { id: "http://two.lan:4400", name: "notes", address: "two.lan", kind: "server" as const },
+      ];
+      const did: string[] = [];
+      const { all, named, close } = open({
+        connection: { state: "live", serverLabel: "notes", serverId: "http://two.lan:4400", saved: twins, onSwitch: (id: string) => did.push(`switch:${id}`) },
+      });
+      act(() => named("Kit: notes. Switch connection").click());
+      const rows = all('[role="menuitemradio"]');
+      expect(rows.map((r) => r.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+      // A press on the other one with the same name switches: it is not "the one that is open".
+      act(() => rows[0]!.click());
+      expect(did).toEqual(["switch:http://one.lan:4400"]);
+      key(win, "k", { metaKey: true });
+      const labels = all('[role="option"] .ck-palette__label').map((o) => o.textContent);
+      // Only the one that is open is left out; the one with its name stays.
+      expect(labels.filter((l) => l === "Switch to notes")).toHaveLength(1);
+      await act(async () => all('[role="option"]').find((o) => o.textContent?.startsWith("Switch to notes"))!.click());
+      await act(async () => {});
+      expect(did).toEqual(["switch:http://one.lan:4400", "switch:http://one.lan:4400"]);
+      close();
+    });
+  });
+
 
   it("becomes a drawer when the shell itself is narrow, and gives the focus back", () => {
     const { did, all, named, close } = open({}, 375);
