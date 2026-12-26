@@ -260,7 +260,10 @@ export function createConnection(o: ConnectionOptions) {
       ...(usedLast && last?.at ? { answeredAt: last.at } : {}),
       open: opened && { server: opened.server, turn: opened.turn },
       back: now.at === "key" || now.at === "asking" || (now.at === "choosing" && lastTarget() !== null),
-      saved: saved.map((entry) => savedView(entry)),
+      saved: saved.flatMap((entry) => {
+        const view = savedView(entry);
+        return view ? [view] : [];
+      }),
       found: rows.map((row) => ({ ...listed(row), ...(row.missed > 1 ? { quiet: true as const } : {}) })),
       search,
       ways: ways.map(({ id, label, about, button }) =>
@@ -277,10 +280,12 @@ export function createConnection(o: ConnectionOptions) {
   const wayTarget = (way: Way, name?: string): Target => ({ way, server: { id: way.id, name: name ?? wayName(way), address: name ?? wayName(way) } });
 
   /** A saved connection as the window sees it: its name, and for a remote server where it is. A way in's address is its name. */
-  const savedView = (entry: SavedConnection): SavedServer =>
-    entry.kind === "way"
-      ? { id: entry.id, name: entry.name, address: entry.name, kind: "way" }
-      : { ...serverAt(entry.id, o.defaultPort, entry.name), kind: "server" };
+  const savedView = (entry: SavedConnection): SavedServer | null => {
+    if (entry.kind === "way") return { id: entry.id, name: entry.name, address: entry.name, kind: "way" };
+    // An address that can't be used is nothing to show, and nothing to open: it stays in the store, and off the view.
+    if ("problem" in readAddress(entry.id, o.defaultPort)) return null;
+    return { ...serverAt(entry.id, o.defaultPort, entry.name), kind: "server" };
+  };
 
   /** What in the window this target is, as a saved connection: its id is what actions name it by. */
   function savedEntryOf(target: Target): SavedConnection {
