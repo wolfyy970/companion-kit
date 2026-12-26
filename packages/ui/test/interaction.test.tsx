@@ -342,7 +342,11 @@ describe("AppShell in the DOM", () => {
       act(() => field.form!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event));
       expect(did).toEqual(["rename:http://basil.lan:4400:Basil's notes"]);
       expect(all(".ck-switcher__field")).toHaveLength(0);
+      // First click asks inline before removing the connection and its key.
       act(() => named("Remove This Mac from saved connections").click());
+      expect(did).toEqual(["rename:http://basil.lan:4400:Basil's notes"]);
+      expect(all(".ck-switcher__confirm-text")[0]!.textContent).toBe("Remove This Mac and its key?");
+      act(() => named("Remove").click());
       expect(did).toEqual(["rename:http://basil.lan:4400:Basil's notes", "forget:mac"]);
       // The menu goes with a switch; the rename or forget are only asked, the list is the app's to change.
       expect(all('[role="menu"]')).toHaveLength(1);

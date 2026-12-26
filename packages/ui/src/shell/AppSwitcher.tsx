@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowDown01Icon, ArrowUpDownIcon, CheckmarkCircle02Icon, ComputerIcon, Delete02Icon, Folder01Icon, PencilEdit01Icon, ServerStack01Icon, Tick01Icon } from "@hugeicons/core-free-icons";
 import type { ShellConnection, ShellSwitcher, ShellSwitcherItem } from "./types.js";
+import { Button } from "../primitives/Button.js";
 import { Icon, type IconSvgElement } from "../primitives/Icon.js";
 import { useOutOfSight } from "../primitives/out-of-sight.js";
 
@@ -66,21 +67,26 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
   const outOfSight = useOutOfSight();
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
+  const cancelConfirm = useRef<HTMLButtonElement>(null);
   const listId = useId();
 
   const { items, activeId, onSelect, onAdd, onRename, onForget } = switcher;
   const forgetWords = switcher.forgetLabel ?? savedForgetLabel;
   // By id when the app says which is open; by name only when it doesn't.
   const isHere = (item: ShellSwitcherItem) => (activeId !== undefined ? item.id === activeId : current !== undefined && item.name === current);
+  const activeRename = renaming && items.some((item) => item.id === renaming) ? renaming : null;
+  const activeConfirm = confirming && items.some((item) => item.id === confirming) ? confirming : null;
 
   const close = (back = true) => {
     setOpen(false);
     setRenaming(null);
+    setConfirming(null);
     if (back && typeof document !== "undefined") button.current?.focus();
   };
 
@@ -91,6 +97,7 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
       if (root.current && e.target instanceof Node && root.current.contains(e.target)) return;
       setOpen(false);
       setRenaming(null);
+      setConfirming(null);
     };
     document.addEventListener("mousedown", away);
     return () => document.removeEventListener("mousedown", away);
@@ -98,18 +105,32 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
 
   // The first row that can be used. With a key: the rows are the only things that take it.
   useEffect(() => {
-    if (!open || outOfSight || renaming || typeof document === "undefined") return;
+    if (!open || outOfSight || activeRename || activeConfirm || typeof document === "undefined") return;
     const rows = [...(menu.current?.querySelectorAll<HTMLElement>("[data-switcher-row]") ?? [])];
     (rows.find((row) => row.getAttribute("aria-checked") !== "true") ?? rows[0])?.focus();
-  }, [open, outOfSight, renaming]);
+  }, [open, outOfSight, activeRename, activeConfirm]);
 
   useEffect(() => {
-    if (renaming) field.current?.select();
-  }, [renaming]);
+    if (activeRename) field.current?.select();
+  }, [activeRename]);
+
+  useEffect(() => {
+    if (activeConfirm) cancelConfirm.current?.focus();
+  }, [activeConfirm]);
 
   if (outOfSight) return null;
 
   const menuRows = () => [...(menu.current?.querySelectorAll<HTMLElement>("[data-switcher-row]") ?? [])];
+  const focusRow = (id: string) => {
+    requestAnimationFrame(() => {
+      const same = [...(menu.current?.querySelectorAll<HTMLElement>("[data-switcher-row]") ?? [])].find((row) => row.getAttribute("data-id") === id);
+      same?.focus();
+    });
+  };
+  const cancelRemove = (id: string) => {
+    setConfirming(null);
+    focusRow(id);
+  };
   const move = (by: 1 | -1) => {
     const rows = menuRows();
     if (!rows.length) return;
@@ -123,12 +144,19 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      if (renaming) {
+      if (activeRename) {
         setRenaming(null);
         return;
       }
+      if (activeConfirm) {
+        cancelRemove(activeConfirm);
+        return;
+      }
       close();
-    } else if (renaming) {
+    } else if (activeRename) {
+      return;
+    } else if (activeConfirm) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End") e.preventDefault();
       return;
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
@@ -157,10 +185,7 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
     setRenaming(null);
     if (name && name !== item.name) onRename?.(item.id, name);
     // The focus goes back to that row, which is where it was and is still there.
-    requestAnimationFrame(() => {
-      const same = [...(menu.current?.querySelectorAll<HTMLElement>("[data-switcher-row]") ?? [])].find((row) => row.getAttribute("data-id") === item.id);
-      same?.focus();
-    });
+    focusRow(item.id);
   };
 
   return (
@@ -174,7 +199,7 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
         aria-controls={open ? listId : undefined}
         aria-label={`${app}${current ? `: ${current}` : ""}. Switch connection`}
         title={current ? `${app} · ${current}` : app}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => (open ? close(false) : setOpen(true))}
       >
         <Icon icon={ArrowUpDownIcon} size={14} className="ck-switcher__glyph" />
       </button>
@@ -186,7 +211,7 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
           {items.map((item) => {
             const here = isHere(item);
             const icon = switcherIcon(item.kind);
-            if (renaming === item.id) {
+            if (activeRename === item.id) {
               return (
                 <form
                   key={item.id}
@@ -215,6 +240,31 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
                     <Icon icon={Tick01Icon} size={14} />
                   </button>
                 </form>
+              );
+            }
+            if (activeConfirm === item.id) {
+              return (
+                <div key={item.id} className="ck-switcher__entry">
+                  <div className="ck-switcher__confirm" role="group" aria-label={`Remove ${item.name} and its key?`}>
+                    <span className="ck-switcher__confirm-text">Remove {item.name} and its key?</span>
+                    <div className="ck-switcher__confirm-acts">
+                      <Button ref={cancelConfirm} variant="quiet" size="sm" onClick={() => cancelRemove(item.id)}>
+                        Cancel
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => {
+                          setConfirming(null);
+                          onForget?.(item.id);
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  </div>
+                  {item.dividerAfter ? <div className="ck-switcher__divider" role="separator" /> : null}
+                </div>
               );
             }
             return (
@@ -254,6 +304,7 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
                           className="ck-iconbtn ck-iconbtn--sm ck-switcher__act"
                           aria-label={`Rename ${item.name}`}
                           onClick={() => {
+                            setConfirming(null);
                             setDraft(item.name);
                             setRenaming(item.id);
                           }}
@@ -266,7 +317,10 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
                           type="button"
                           className="ck-iconbtn ck-iconbtn--sm ck-switcher__act"
                           aria-label={forgetWords(item.name)}
-                          onClick={() => onForget(item.id)}
+                          onClick={() => {
+                            setRenaming(null);
+                            setConfirming(item.id);
+                          }}
                         >
                           <Icon icon={Delete02Icon} size={14} />
                         </button>

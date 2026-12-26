@@ -211,6 +211,83 @@ describe("AppShell with a switcher of its own", () => {
     expect(all('[role="option"]').map((o) => o.textContent).join("\n")).not.toContain("Switch to");
     close();
   });
+
+  it("asks inline before removing a saved connection and its key, cancels on Cancel/Escape/rename/close, and calls onForget once on Remove", () => {
+    const did: string[] = [];
+    const saved = [
+      { id: "http://attic.local:4400", name: "Attic", address: "attic.local", kind: "server" as const },
+      { id: "http://basil.lan:4400", name: "Basil", address: "basil.lan", kind: "server" as const },
+    ];
+    const { all, named, close } = open({
+      connection: {
+        state: "live",
+        serverLabel: "Attic",
+        serverId: "http://attic.local:4400",
+        saved,
+        onSwitch: (id: string) => did.push(`switch:${id}`),
+        onRename: (id: string, name: string) => did.push(`rename:${id}:${name}`),
+        onForget: (id: string) => did.push(`forget:${id}`),
+      },
+    });
+    const trigger = named("Kit: Attic. Switch connection");
+    act(() => trigger.click());
+
+    // 1. First click on the bin button does NOT call onForget, and shows the inline prompt with Remove and Cancel.
+    act(() => named("Remove Basil from saved connections").click());
+    expect(did).toEqual([]);
+    expect(all(".ck-switcher__confirm")).toHaveLength(1);
+    expect(all(".ck-switcher__confirm-text")[0]!.textContent).toBe("Remove Basil and its key?");
+    expect(named("Remove")).toBeTruthy();
+    expect(named("Cancel")).toBeTruthy();
+    // Focus starts on Cancel (the safe choice) and ArrowDown/ArrowUp do not steal focus or trigger clicks.
+    expect(win.document.activeElement as unknown as HTMLElement).toBe(named("Cancel"));
+    const menu = all('[role="menu"]')[0]!;
+    key(menu, "ArrowDown");
+    key(menu, "ArrowUp");
+    expect(win.document.activeElement as unknown as HTMLElement).toBe(named("Cancel"));
+    expect(did).toEqual([]);
+
+    // 2a. Clicking Cancel dismisses the prompt and never calls onForget.
+    act(() => named("Cancel").click());
+    expect(all(".ck-switcher__confirm")).toHaveLength(0);
+    expect(did).toEqual([]);
+    expect(all('[role="menu"]')).toHaveLength(1);
+
+    // 2b. Pressing Escape dismisses the prompt, keeps the menu open, and never calls onForget.
+    act(() => named("Remove Basil from saved connections").click());
+    expect(all(".ck-switcher__confirm")).toHaveLength(1);
+    key(named("Cancel"), "Escape");
+    expect(all(".ck-switcher__confirm")).toHaveLength(0);
+    expect(all('[role="menu"]')).toHaveLength(1);
+    expect(did).toEqual([]);
+
+    // 2c. Clicking pencil/rename on another row cancels inline confirmation safely.
+    act(() => named("Remove Basil from saved connections").click());
+    expect(all(".ck-switcher__confirm")).toHaveLength(1);
+    act(() => named("Rename Attic").click());
+    expect(all(".ck-switcher__confirm")).toHaveLength(0);
+    expect(all(".ck-switcher__field")).toHaveLength(1);
+    expect(did).toEqual([]);
+    key(all(".ck-switcher__field")[0]!, "Escape");
+    expect(all(".ck-switcher__field")).toHaveLength(0);
+
+    // 2d. Closing the menu cancels inline confirmation safely.
+    act(() => named("Remove Basil from saved connections").click());
+    expect(all(".ck-switcher__confirm")).toHaveLength(1);
+    act(() => trigger.click());
+    expect(all('[role="menu"]')).toHaveLength(0);
+    act(() => trigger.click());
+    expect(all(".ck-switcher__confirm")).toHaveLength(0);
+    expect(did).toEqual([]);
+
+    // 3. Clicking Remove calls onForget(item.id) once.
+    act(() => named("Remove Basil from saved connections").click());
+    expect(all(".ck-switcher__confirm-text")[0]!.textContent).toBe("Remove Basil and its key?");
+    act(() => named("Remove").click());
+    expect(all(".ck-switcher__confirm")).toHaveLength(0);
+    expect(did).toEqual(["forget:http://basil.lan:4400"]);
+    close();
+  });
 });
 
 afterAll(() => {

@@ -805,12 +805,13 @@ export function createConnection(o: ConnectionOptions) {
     return open(target, null, from);
   }
 
-  /** Gives a saved connection another name: trimmed, not empty, and not too long. */
+  /** Gives a saved connection another name, in place: trimmed, not empty, and not too long. */
   function rename(id: string, name: string): void {
-    const entry = saved.find((other) => other.id === id);
+    const at = saved.findIndex((other) => other.id === id);
+    const entry = at === -1 ? undefined : saved[at];
     const next = typeof name === "string" ? name.trim().slice(0, SAVED_NAME_MAX).trim() : "";
     if (!entry || !next || next === entry.name) return;
-    keep({ ...entry, name: next });
+    saved = saved.map((other, i) => (i === at ? { ...other, name: next } : other));
     // What is open goes by the new name too, in the window and in what is kept as the last one.
     const named = (server: ServerView): ServerView => (entry.kind === "way" ? { ...server, name: next, address: next } : { ...server, name: next });
     const isOpen = opened?.server.id === entry.id;

@@ -243,6 +243,49 @@ test("renaming a saved connection trims it, keeps it in bounds, and follows what
   expect(t.see().saved?.map((s) => s.name)).toEqual(["x".repeat(SAVED_NAME_MAX)]);
 });
 
+test("renaming a saved server that is not open updates it in place without reordering live state or settings.json", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ck-saved-rename-"));
+  try {
+    const store = settingsStore(dir);
+    const t = setUp({ store });
+    t.net.at.set(A, server(["key-a"]));
+    t.net.at.set(B, server(["key-b"]));
+    await t.connection.start();
+    await openWithKey(t, B, "key-b");
+    await t.connection.act({ do: "choose" });
+    await openWithKey(t, A, "key-a");
+    // A is open at index 0; B is saved (not open) at index 1.
+    expect(t.see().open?.server.id).toBe(A);
+    expect(t.see().saved?.map((s) => ({ id: s.id, name: s.name }))).toEqual([
+      { id: A, name: "attic" },
+      { id: B, name: "basil" },
+    ]);
+
+    await t.connection.act({ do: "rename", id: B, name: "Basil Office" });
+
+    // 1. The second server's name changed.
+    // 2. Order did NOT change: open server stays at index 0, renamed server stays at index 1.
+    expect(t.see().open?.server).toMatchObject({ id: A, name: "attic" });
+    expect(t.see().saved?.map((s) => ({ id: s.id, name: s.name }))).toEqual([
+      { id: A, name: "attic" },
+      { id: B, name: "Basil Office" },
+    ]);
+    // Persisted settings.json keeps the exact same order and updated name.
+    const written = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+    expect(written.connection.server).toEqual({ id: A, name: "attic" });
+    expect(written.connection.saved).toEqual([
+      { kind: "server", id: A, name: "attic" },
+      { kind: "server", id: B, name: "Basil Office" },
+    ]);
+    expect(store.load()?.saved).toEqual([
+      { kind: "server", id: A, name: "attic" },
+      { kind: "server", id: B, name: "Basil Office" },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("forgetting a saved server deletes its key and only its key, and leaves the others as they were", async () => {
   const t = setUp({ keys: { [A]: "key-a", [B]: "key-b" } });
   t.net.at.set(A, server(["key-a"]));

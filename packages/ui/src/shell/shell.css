@@ -377,6 +377,29 @@
   font-size: 13px;
 }
 
+.ck-switcher__confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+  padding: var(--space-sm);
+  border-radius: var(--radius-md);
+  background: var(--color-well);
+}
+
+.ck-switcher__confirm-text {
+  color: var(--color-ink);
+  font-size: 12.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.ck-switcher__confirm-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+}
+
 .ck-switcher__foot {
   margin-top: var(--space-xxs);
   padding-top: var(--space-xxs);
