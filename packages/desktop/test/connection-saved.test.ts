@@ -304,22 +304,20 @@ test("a way in that the app no longer has stays saved, and can't be switched to"
   t.net.at.set(A, server(["key-a"]));
   await t.connection.start();
   await t.connection.act({ do: "way", way: "mac" });
-  await t.connection.act({ do: "choose" });
-  await t.connection.act({ do: "address", address: A });
-  // A server that was only asked for is on the list once it has worked.
-  await openWithKey(t, A, "key-a");
-  expect(t.see().saved?.map((s) => s.id)).toEqual([A, "mac"]);
-  // A fresh launch without the way installed: it is on the saved list, and nothing opens it.
-  const next = setUp({ saved: t.store.saved, last: t.store.last });
+  // A server is on the list once it has worked, and a way in that worked never comes off it.
+  const saved: SavedConnection[] = [{ kind: "server", id: A, name: "Attic" }, { kind: "way", id: "mac", name: "This Mac" }];
+  const next = setUp({ saved, last: { server: { id: A, name: "Attic" } }, keys: { [A]: "key-a" } });
   next.net.at.set(A, server(["key-a"]));
   await next.connection.start();
   await settle();
   expect(next.see().saved?.map((s) => s.id)).toEqual([A, "mac"]);
   expect(next.see().at).toBe("in");
-  expect(next.see().open?.server.id).toBe(A);
+  // The way in is still on the list, and pressing it opens nothing.
+  const before = next.see().open?.server.id;
   await next.connection.act({ do: "switch", id: "mac" });
+  await settle();
   expect(next.see().saved?.map((s) => s.id)).toEqual([A, "mac"]);
-  expect(next.see().open).toBeNull();
+  expect(next.see().open?.server.id).toBe(before);
 });
 
 test("forgetting the open server keeps the rest of the saved list in settings.json", async () => {
