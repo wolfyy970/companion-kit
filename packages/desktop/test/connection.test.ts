@@ -180,7 +180,9 @@ test("going back to a server that was away says that it is away until it has ans
   await t.connection.act({ do: "back" });
   await settle();
   expect(t.see()).toMatchObject({ at: "in", problem: null });
-  expect(t.see()).toMatchObject({ at: "in", trying: false, open });
+  // Opened again is a turn of its own: the app under it starts anew.
+  expect(t.see()).toMatchObject({ at: "in", trying: false, open: { server: open?.server } });
+  expect(t.see().open?.turn).not.toBe(open?.turn);
 });
 
 test("a server that was heard to be away while another was chosen isn't said to be live after Back", async () => {
