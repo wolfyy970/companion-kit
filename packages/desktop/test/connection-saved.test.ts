@@ -48,6 +48,7 @@ function setUp(o: { last?: LastServer | null | undefined; saved?: SavedConnectio
     search: async () => ({ servers: [], failed: false }),
     fetch: net.fetch,
     time,
+    ...(ways ? { ways } : {}),
     ...more,
   };
   const connection = createConnection(options);
@@ -166,7 +167,7 @@ test("switching opens a saved server with a turn of its own, and never opens one
   expect(t.see()).toMatchObject({ at: "in", open: { server: { id: A } } });
   // The turn is new, so the app starts anew and nothing of the one before is left in it.
   expect(t.see().open!.turn).toBeGreaterThan(before);
-  expect(t.net.sentTo("key-a")).toEqual([A, A]);
+  expect(t.net.sentTo("key-a")).toEqual([A]);
   expect(t.net.sentTo("key-b")).toEqual([B]);
   // Switching again to the server that is open also starts a new turn.
   const same = t.see().open!.turn;

@@ -201,8 +201,7 @@ export function AppSwitcher({ app, current, saved, onSwitch, onRename, onForget,
                   </span>
                   {here ? <span className="ck-visually-hidden">, open now</span> : null}
                 </div>
-                {(
-
+                {(onRename || onForget) && (
                   <span className="ck-switcher__acts">
                     {onRename ? (
                       <button
@@ -222,10 +221,7 @@ export function AppSwitcher({ app, current, saved, onSwitch, onRename, onForget,
                         type="button"
                         className="ck-iconbtn ck-iconbtn--sm ck-switcher__act"
                         aria-label={`Remove ${entry.name} from saved connections`}
-                        onClick={() => {
-                          setGone(entry.id);
-                          onForget(entry.id);
-                        }}
+                        onClick={() => onForget(entry.id)}
                       >
                         <Icon icon={Delete02Icon} size={14} />
                       </button>

@@ -482,7 +482,7 @@ export function createConnection(o: ConnectionOptions) {
   }
 
   /** Opens a way in. It may say what it is doing, or have something to ask first. */
-  async function enter(way: Way, again: boolean, signal: AbortSignal): Promise<{ address: string; key: string | null } | null> {
+  async function enter(way: Way, again: boolean, signal: AbortSignal): Promise<{ address: string; key: string | null; name?: string } | null> {
     entering = way;
     const show = (next: Partial<Now>) => {
       signal.throwIfAborted();
@@ -508,6 +508,8 @@ export function createConnection(o: ConnectionOptions) {
    */
   async function open(target: Target, typed: string | null, from: OpenView["at"], byItself = false): Promise<void> {
     const { server, way } = target;
+    /** Looking at what is open already, not an opening: it goes on with its turn. */
+    const again = target === opened;
     const wrong = from === "away" ? (opened?.away ?? { problem: now.problem }) : { problem: null };
     const mine = begin({ at: from, server, trying: !byItself, ...wrong });
     const { signal } = calledOff;
@@ -565,15 +567,16 @@ export function createConnection(o: ConnectionOptions) {
     }
     await keepHeld();
     if (over()) return;
-    // The same server with the same key: whatever is under way with it goes on. But it starts a new turn, so the app
-    // starts anew: the DOM is not carried over from one opening to the next, also when it is the same server.
+    // The same server with the same key: whatever was under way with it goes on. A look at what is open keeps its
+    // turn. Anything else is an opening of its own, also of the same server (a switch): it starts a new turn, so the
+    // app starts anew and nothing of the one before is carried over.
     if (opened?.address !== address || opened.key !== key || opened.way !== way) {
       const before = opened;
       forget();
       opened = { address, key, authorization: header, turn: mine, over: new AbortController(), checkedAt: -Infinity, taken: takenAt(address), away: null, heardAt: time.now(), ...target };
       if (before?.way && before.way !== way) void closeUnused(before.way);
-    } else {
-      opened = { ...opened, ...target, turn: mine, over: calledOff };
+    } else if (!again) {
+      opened = { ...opened, ...target, turn: mine, over: calledOff, authorization: header };
     }
     opened.away = null;
     opened.heardAt = time.now();
