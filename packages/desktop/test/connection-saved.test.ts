@@ -24,6 +24,7 @@ function memoryStore(start: LastServer | null | undefined = null) {
   const store = {
     last: start,
     saved: [] as SavedConnection[],
+    load: () => (store.last ? { ...store.last, ...(store.saved.length ? { saved: [...store.saved] } : {}) } : store.last),
     save(last: LastServer | null, saved?: readonly SavedConnection[]) {
       store.last = last;
       if (saved) store.saved = [...saved];
