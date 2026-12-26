@@ -269,6 +269,39 @@ describe("shell.css in a Mac window", () => {
   it("fills the window by itself, whatever height the page around it has", () => {
     expect(declaration(block(shellCss, ".ck-shell[data-desktop-chrome]"), "position")).toBe("fixed");
   });
+
+  it("layers the open switcher menu above page content (1..30) and strictly below drawers, toasts, palette and dialogs", () => {
+    const layer = (selector: string) => Number(declaration(standaloneBlock(shellCss, selector), "z-index"));
+    // Closed rail stays below the desktop titlebar drag lane.
+    expect(layer(".ck-rail")).toBeLessThan(layer(".ck-titlebar"));
+    // Open rail, narrow topbar, and switcher menu all clear page content z-indexes (1..30) and topstrip.
+    const openRail = layer(".ck-rail:has(.ck-switcher__menu)");
+    const topbar = layer(".ck-topbar");
+    const menu = layer(".ck-switcher__menu");
+    for (const z of [openRail, topbar, menu]) {
+      expect(z).toBeGreaterThan(30);
+      expect(z).toBeGreaterThan(layer(".ck-topstrip"));
+      expect(z).toBeLessThan(layer(".ck-drawer-backdrop"));
+      expect(z).toBeLessThan(layer(".ck-drawer"));
+      expect(z).toBeLessThan(layer(".ck-toast-region"));
+      expect(z).toBeLessThan(layer(".ck-dialog-layer"));
+      expect(z).toBeLessThan(layer(".ck-dialog"));
+      expect(z).toBeLessThan(layer(".ck-palette"));
+    }
+  });
+
+  it("truncates brand name and open label cleanly inside the narrow top bar", () => {
+    expect(declaration(block(shellCss, ".ck-topbar__brand-text"), "min-width")).toBe("0");
+    expect(declaration(block(shellCss, ".ck-topbar__brand-text"), "flex")).toBe("1");
+    expect(declaration(block(shellCss, ".ck-rail__brand-text"), "min-width")).toBe("0");
+    const brandNameRules = shellCss.match(/\.ck-rail__brand-name[\s\S]*?\{[^}]*\}/g)?.join("\n") ?? "";
+    const brandOpenRules = shellCss.match(/\.ck-rail__brand-open[\s\S]*?\{[^}]*\}/g)?.join("\n") ?? "";
+    for (const rules of [brandNameRules, brandOpenRules]) {
+      expect(declaration(rules, "overflow")).toBe("hidden");
+      expect(declaration(rules, "text-overflow")).toBe("ellipsis");
+      expect(declaration(rules, "white-space")).toBe("nowrap");
+    }
+  });
 });
 
 describe("real Tailwind v4 compile", () => {

@@ -108,6 +108,7 @@
   flex: none;
   position: sticky;
   top: 0;
+  z-index: 15;
   display: flex;
   flex-direction: column;
   width: var(--rail-width);
@@ -115,6 +116,12 @@
   background: var(--color-rail);
   border-right: 1px solid var(--color-hairline);
   transition: width 160ms ease;
+}
+
+/* While the switcher menu is open, lift the rail above page content and the top strip,
+ * keeping it strictly below the drawer (40/50), narrow inspector (60), toasts (70) and modals (80/81). */
+.ck-rail:has(.ck-switcher__menu) {
+  z-index: 35;
 }
 
 .ck-rail[data-collapsed] {
@@ -225,7 +232,7 @@
   position: absolute;
   top: calc(100% + var(--space-xs));
   left: 0;
-  z-index: 30;
+  z-index: 35;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -693,7 +700,7 @@
   flex: none;
   position: sticky;
   top: 0;
-  z-index: 10;
+  z-index: 35;
   display: flex;
   align-items: center;
   gap: var(--space-xs);
@@ -703,12 +710,16 @@
   border-bottom: 1px solid var(--color-hairline);
 }
 
-.ck-topbar .ck-rail__brand-name {
+.ck-topbar__brand-text {
   flex: 1;
+  min-width: 0;
   margin-left: var(--space-xs);
+  justify-content: center;
+  line-height: 1.2;
 }
 
 .ck-topbar .ck-iconbtn {
+  flex: none;
   width: 40px;
   height: 40px;
 }

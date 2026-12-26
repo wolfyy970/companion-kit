@@ -5,6 +5,8 @@
 import type { ReactNode } from "react";
 import type { IconSvgElement } from "../primitives/Icon.js";
 
+export type { IconSvgElement };
+
 /**
  * Something that waits for the owner to act. Not a total: how many things there are stands
  * on the page. `todo` is what makes the difference, because a total has nothing to put there.
@@ -83,10 +85,16 @@ export interface ShellSwitcherItem {
   detail?: string;
   /** Which icon stands beside it: a server, a way in, a group of everything, or a plain thing. */
   kind?: "server" | "way" | "all" | "item";
+  /** Optional custom icon for this row, overriding the default icon for `kind`. */
+  icon?: IconSvgElement;
   /** A quiet count or word at the right of the row, such as how many wait there. */
   badge?: string;
   /** A hairline under this row, to set it apart from what follows. */
   dividerAfter?: boolean;
+  /** Whether this row can be renamed when `switcher.onRename` is set. Defaults to true. */
+  canRename?: boolean;
+  /** Whether this row can be removed when `switcher.onForget` is set. Defaults to true. */
+  canForget?: boolean;
 }
 
 /**

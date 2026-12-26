@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowDown01Icon, ArrowUpDownIcon, CheckmarkCircle02Icon, ComputerIcon, Delete02Icon, Folder01Icon, PencilEdit01Icon, ServerStack01Icon, Tick01Icon } from "@hugeicons/core-free-icons";
+import { ArrowDown01Icon, ArrowUpDownIcon, ComputerIcon, Delete02Icon, Folder01Icon, Layers01Icon, PencilEdit01Icon, ServerStack01Icon, Tick01Icon } from "@hugeicons/core-free-icons";
 import type { ShellConnection, ShellSwitcher, ShellSwitcherItem } from "./types.js";
 import { Button } from "../primitives/Button.js";
 import { Icon, type IconSvgElement } from "../primitives/Icon.js";
@@ -16,7 +16,7 @@ export const switcherIcon = (kind: ShellSwitcherItem["kind"]): IconSvgElement =>
     case "all":
       return Folder01Icon;
     case "item":
-      return CheckmarkCircle02Icon;
+      return Layers01Icon;
     default:
       return ServerStack01Icon;
   }
@@ -80,8 +80,10 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
   const forgetWords = switcher.forgetLabel ?? savedForgetLabel;
   // By id when the app says which is open; by name only when it doesn't.
   const isHere = (item: ShellSwitcherItem) => (activeId !== undefined ? item.id === activeId : current !== undefined && item.name === current);
-  const activeRename = renaming && items.some((item) => item.id === renaming) ? renaming : null;
-  const activeConfirm = confirming && items.some((item) => item.id === confirming) ? confirming : null;
+  const rowCanRename = (item: ShellSwitcherItem) => Boolean(onRename) && item.canRename !== false;
+  const rowCanForget = (item: ShellSwitcherItem) => Boolean(onForget) && item.canForget !== false;
+  const activeRename = renaming && items.some((item) => item.id === renaming && rowCanRename(item)) ? renaming : null;
+  const activeConfirm = confirming && items.some((item) => item.id === confirming && rowCanForget(item)) ? confirming : null;
 
   const close = (back = true) => {
     setOpen(false);
@@ -183,10 +185,17 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
   const keepName = (item: ShellSwitcherItem) => {
     const name = draft.trim();
     setRenaming(null);
-    if (name && name !== item.name) onRename?.(item.id, name);
+    if (name && name !== item.name && rowCanRename(item)) onRename?.(item.id, name);
     // The focus goes back to that row, which is where it was and is still there.
     focusRow(item.id);
   };
+
+  const openLabel = current ?? (activeId !== undefined ? items.find((item) => item.id === activeId)?.name : undefined);
+  const triggerLabel = switcher.label
+    ? openLabel
+      ? `${switcher.label}, ${openLabel} is open`
+      : switcher.label
+    : `${app}${openLabel ? `: ${openLabel}` : ""}. Switch connection`;
 
   return (
     <div className={`ck-switcher${className ? ` ${className}` : ""}`} ref={root} onKeyDown={onKey}>
@@ -197,8 +206,8 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        aria-label={`${app}${current ? `: ${current}` : ""}. Switch connection`}
-        title={current ? `${app} · ${current}` : app}
+        aria-label={triggerLabel}
+        title={openLabel ? `${app} · ${openLabel}` : app}
         onClick={() => (open ? close(false) : setOpen(true))}
       >
         <Icon icon={ArrowUpDownIcon} size={14} className="ck-switcher__glyph" />
@@ -210,7 +219,9 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
           </div>
           {items.map((item) => {
             const here = isHere(item);
-            const icon = switcherIcon(item.kind);
+            const icon = item.icon ?? switcherIcon(item.kind);
+            const showRename = rowCanRename(item);
+            const showForget = rowCanForget(item);
             if (activeRename === item.id) {
               return (
                 <form
@@ -287,7 +298,7 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
                     }}
                   >
                     <span className="ck-switcher__icon">
-                      <Icon icon={here ? CheckmarkCircle02Icon : icon} size={16} />
+                      <Icon icon={here ? Tick01Icon : icon} size={16} />
                     </span>
                     <span className="ck-switcher__names">
                       <span className="ck-switcher__name">{item.name}</span>
@@ -296,9 +307,9 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
                     {item.badge ? <span className="ck-switcher__badge">{item.badge}</span> : null}
                     {here ? <span className="ck-visually-hidden">, open now</span> : null}
                   </div>
-                  {(onRename || onForget) && (
+                  {(showRename || showForget) && (
                     <span className="ck-switcher__acts">
-                      {onRename ? (
+                      {showRename ? (
                         <button
                           type="button"
                           className="ck-iconbtn ck-iconbtn--sm ck-switcher__act"
@@ -312,7 +323,7 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
                           <Icon icon={PencilEdit01Icon} size={14} />
                         </button>
                       ) : null}
-                      {onForget ? (
+                      {showForget ? (
                         <button
                           type="button"
                           className="ck-iconbtn ck-iconbtn--sm ck-switcher__act"

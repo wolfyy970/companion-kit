@@ -270,7 +270,7 @@ function Frame<Id extends string>({
             group: "Switch",
             label: `Switch to ${item.name}`,
             ...(item.detail ? { detail: item.detail } : {}),
-            icon: <Icon icon={switcherIcon(item.kind)} />,
+            icon: <Icon icon={item.icon ?? switcherIcon(item.kind)} />,
             keywords: ["switch", "connection", "server", item.detail ?? "", item.badge ?? ""],
             onSelect: () => switchMenu.onSelect(item.id),
           }))
@@ -285,11 +285,12 @@ function Frame<Id extends string>({
     ];
   }, [collapsed, commands, connection, menu, onRefresh, openSettings, places, select, toggleRail]);
 
+  const openName = brand.open ?? (menu?.activeId !== undefined ? menu.items.find((i) => i.id === menu.activeId)?.name : undefined);
   const refresh = onRefresh ? <IconButton label="Refresh" icon={RefreshIcon} size="sm" onClick={onRefresh} /> : null;
   const shortcut = formatShortcut("Meta+K", platform);
   const search = <SearchButton iconOnly={collapsed} shortcut={shortcut} onClick={openSearch} />;
   // The app switcher, when there is something to switch between: beside the app's name.
-  const switcher = menu ? <AppSwitcher app={brand.name} switcher={menu} current={connection.serverLabel} /> : null;
+  const switcher = menu ? <AppSwitcher app={brand.name} switcher={menu} current={openName ?? connection.serverLabel} /> : null;
   const rail = (
     <nav id="ck-rail" className="ck-rail" data-collapsed={collapsed || undefined} aria-label="Main">
       <div className="ck-rail__brand" data-switcher={switcher ? true : undefined}>
@@ -350,7 +351,10 @@ function Frame<Id extends string>({
             <span className="ck-rail__mark" aria-hidden="true">
               {brand.mark}
             </span>
-            <span className="ck-rail__brand-name">{brand.name}</span>
+            <span className="ck-topbar__brand-text ck-rail__brand-text">
+              <span className="ck-rail__brand-name">{brand.name}</span>
+              {openName ? <span className="ck-rail__brand-open">{openName}</span> : null}
+            </span>
             {switcher ? <span className="ck-topbar__switch">{switcher}</span> : null}
             <ServerState connection={connection} iconOnly />
             {refresh}
