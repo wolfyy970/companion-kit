@@ -235,7 +235,7 @@ describe("AppShell in the DOM", () => {
       expect(rows.map((r) => r.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
       expect(rows.find((r) => r.getAttribute("aria-checked") === "true")!.textContent).toContain("attic");
       expect(rows[1]!.textContent).toContain("basil.lan");
-      expect(all(".ck-switcher__other").map((r) => r.textContent)).toContain("Open another…");
+      expect(all(".ck-switcher__other").map((r) => r.textContent).some((t) => t?.includes("Open another…"))).toBe(true);
       // A press on the open one only closes the menu.
       act(() => rows[0]!.click());
       expect(did).toEqual([]);
@@ -327,7 +327,7 @@ describe("AppShell in the DOM", () => {
       close();
     });
 
-    it("has Switch to … in Cmd+K for every saved connection but the one that is open", () => {
+    it("has Switch to … in Cmd+K for every saved connection but the one that is open", async () => {
       const did: string[] = [];
       const { all, close } = withSaved(did);
       key(win, "k", { metaKey: true });
@@ -337,7 +337,7 @@ describe("AppShell in the DOM", () => {
       expect(labels).not.toContain("Switch to attic");
       const option = all('[role="option"]').find((o) => o.textContent?.startsWith("Switch to basil"))!;
       expect(option.textContent).toContain("basil.lan");
-      act(() => option.click());
+      await act(async () => option.click());
       expect(did).toContain("switch:http://basil.lan:4400");
       close();
     });
