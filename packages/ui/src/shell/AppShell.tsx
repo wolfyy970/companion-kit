@@ -253,9 +253,8 @@ function Frame<Id extends string>({
     // Saved connections, in the order they were used last, and never the one that is open.
     const saved = switcherOf(connection) ?? [];
     const current = connection.serverLabel;
-    const onSwitch = connection.onSwitch;
     const switches: CommandItem[] =
-      onSwitch && saved.length
+      connection.onSwitch && saved.length
         ? saved
             .filter((entry) => entry.name !== current)
             .map((entry) => ({
@@ -265,7 +264,7 @@ function Frame<Id extends string>({
               ...(entry.address && entry.address !== entry.name ? { detail: entry.address } : {}),
               icon: <Icon icon={entry.kind === "way" ? ComputerIcon : ServerStack01Icon} />,
               keywords: ["switch", "connection", "server", entry.address ?? ""],
-              onSelect: () => onSwitch(entry.id),
+              onSelect: () => connection.onSwitch?.(entry.id),
             }))
         : [];
     return [
