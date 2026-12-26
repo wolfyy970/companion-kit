@@ -533,9 +533,10 @@ export function createConnection(o: ConnectionOptions) {
         return notNow(target, from, "way", error instanceof Error ? error.message : String(error));
       }
     }
-    // A way in that says what it is called is shown by that name, here and wherever it is saved.
+    // A way in that says what it is called is shown by that name, here and wherever it is saved. Nothing else changes
+    // the target: looking at what is open passes the same one again, and it must stay the same.
     const shown: ServerView = way ? wayTarget(way, named).server : server;
-    target = { ...target, server: shown };
+    if (way && named) target = { ...target, server: shown };
 
     let why = await lets(address, null, signal);
     if (over()) return;

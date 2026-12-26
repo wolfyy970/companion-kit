@@ -98,8 +98,9 @@ test("a way in that says what it is called goes by that name, in the window and 
   // At the next launch it is still called that, from what the saved list keeps.
   const next = setUp({ last: t.store.last, saved: t.store.saved, ways: [way] });
   next.net.at.set(HERE, server(["made-here"]));
-  await next.connection.start();
+  const starting = next.connection.start();
   expect(next.see()).toMatchObject({ at: "opening", server: { name: "This Mac's notes" } });
+  await starting;
   await settle();
   expect(next.see()).toMatchObject({ at: "in", open: { server: { name: "This Mac's notes" } } });
 });
@@ -300,17 +301,22 @@ test("a way in that the app no longer has stays saved, and can't be switched to"
   const way: Way = { id: "mac", label: "Use this Mac", about: "Keep notes on this Mac.", open: async () => ({ address: HERE, key: "made-here" }) };
   const t = setUp({ ways: [way] });
   t.net.at.set(HERE, server());
+  t.net.at.set(A, server());
   await t.connection.start();
   await t.connection.act({ do: "way", way: "mac" });
   await t.connection.act({ do: "choose" });
   await t.connection.act({ do: "address", address: A });
+  expect(t.see().saved?.map((s) => s.id)).toEqual(["mac", A]);
   // A fresh launch without the way installed: it is on the saved list, and nothing opens it.
   const next = setUp({ saved: t.store.saved, last: t.store.last });
+  next.net.at.set(A, server());
   await next.connection.start();
   await settle();
   expect(next.see().saved?.map((s) => s.id)).toEqual(["mac", A]);
+  expect(next.see().at).toBe("choosing");
   await next.connection.act({ do: "switch", id: "mac" });
   expect(next.see().saved?.map((s) => s.id)).toEqual(["mac", A]);
+  expect(next.see().open).toBeNull();
 });
 
 test("an old settings.json that has `connection` with a legacy way keeps working after a rename and save", async () => {
