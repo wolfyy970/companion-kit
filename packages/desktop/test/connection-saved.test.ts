@@ -315,7 +315,8 @@ test("a way in that the app no longer has stays saved, and can't be switched to"
   await next.connection.start();
   await settle();
   expect(next.see().saved?.map((s) => s.id)).toEqual([A, "mac"]);
-  expect(next.see()).toMatchObject({ at: "in", open: { server: { id: A } } });
+  expect(next.see().at).toBe("in");
+  expect(next.see().open?.server.id).toBe(A);
   await next.connection.act({ do: "switch", id: "mac" });
   expect(next.see().saved?.map((s) => s.id)).toEqual([A, "mac"]);
   expect(next.see().open).toBeNull();
