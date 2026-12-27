@@ -84,9 +84,13 @@ The app's own words for read and write are also in `GET /v1/connect`, as `can`, 
 
 The owner's app has a page for it, Settings, Agents. They choose Read or Write, copy the prompt, and copy the read or write key. The prompt names the app, the server's address, the access and what that lets one do there. There is never a key in it: a chat keeps what is pasted into it.
 
+In `Agents`, an app can pass `captions={{ read: "Views notes", write: "Edits project notes" }}` for the short line beside the switch. Each caption is optional. The prompt still uses `can` from `GET /v1/connect`.
+
+With `onCreateProject`, Read offers a project for the prompt. The owner can choose one, leave the choice to the agent, or add a missing project by name and id. The callback sends `{id, name}` to `POST /v1/projects` as the owner and returns the `project` in the answer. The new project is selected immediately. Only the id goes into the prompt, not the name. Choosing a project helps registration; it never narrows what a read key can see. Without the callback there is no project control.
+
 The agent asks its owner for the key through the form for secrets of its environment, never in the chat. Its name there is the app's in capitals, with `_` for all but letters and digits, and `_KEY`, such as `NOTES_KEY`. Without such a form the owner saves it in a private file the agent names. The agent compares what the server `says` with what its prompt was for, and tells the owner. With more than it was to have, it keeps to what its prompt said.
 
-A new key takes the place of one of the two. The old one goes on for up to 24 hours, so that nothing stands still on the way, or stops at once if somebody else may have it. The owner is shown first which agents used it in the last 30 days, and afterwards which of them have come along.
+A new key takes the place of one of the two. The old one goes on for up to 24 hours, so that nothing stands still on the way, or stops at once if somebody else may have it. The owner is shown first which agents used it in the last 30 days, and afterwards which of them have come along. Match each agent's `key` to the specific `id` being replaced, not just its access. Count only agents whose `last_used_at` is less than 30 days ago. A refused call with a stopped key updates `tried` and `tried_at`, not `key` or `last_used_at`. Only when an older server leaves out the id does the page fall back to matching by access.
 
 ## Keys for reporting
 
@@ -110,7 +114,7 @@ Errors are `{"error": text}`: 401 for no key or one that doesn't work, 403 for a
 | `PUT /v1/me` | the keys of all agents | Registers. The answer is as for `GET`. 403 for an app that isn't here, with a read key |
 | `GET /v1/connect` | any key that sees | `{"address", "can": {"read", "write"}}`: where agents on other machines reach the server, and what each access lets them do |
 | `GET /v1/projects` | any key that sees | `[{"id", "name", "added_at", "repo"}]`, and `"removing": true` for one that the owner has removed and that isn't gone yet |
-| `POST /v1/projects` | owner | Adds `{"id", "name"}` |
+| `POST /v1/projects` | owner | Adds `{"id", "name"}`. Returns `{"project": {"id", "name", "added_at"}}` |
 | `DELETE /v1/projects/{id}` | owner | Takes it off every agent. The app lets go of its things. Registering for it, adding it or removing it once more is 409 until that is done. After a crash in the middle, removing it once more finishes it |
 | `GET /v1/agents` | owner | Who has registered |
 | `POST /v1/agents/{id}/seen` | owner | The owner has seen it, and it is no longer `new` |
@@ -128,7 +132,7 @@ What the owner sees comes from these two lists, so every field counts. Leave out
 | `name`, `runs_in`, `purpose` | What it said of itself |
 | `apps` | The ids of its projects |
 | `access` | `read` or `write`: that of the key it registered with |
-| `key`, `key_since` | The id of the key it used last, and since when it has it |
+| `key`, `key_since` | The id of the last key used successfully (never the secret), and since when it has it |
 | `registered_at`, `last_used_at` | |
 | `new` | `true` until the owner has seen it, and again when it has one more project |
 | `tried`, `tried_at` | How often it came back with a key that had stopped, and when it last did |
@@ -153,6 +157,8 @@ A request from another web page is refused with 403.
 ## Tools
 
 `POST /mcp` is MCP over Streamable HTTP, without sessions. `tools/list` offers a key only what it may use. A tool with `readOnlyHint: true` changes nothing, and every key that sees may use it. Any other tool needs a write key, and changes only what belongs to its agent's projects. The tool `register` is there for every agent, and is all that one is offered who has not registered. Calling one without is 403 with the JSON-RPC error `-32003`. A caller that leaves out `Accept` or the handshake is answered too, in JSON.
+
+A Go app with its own JSON-RPC or batch transport can use `mcpserve.RegisterTool()` for the definition and `mcpserve.CallRegister(store, key, session, args)` for the result of `tools/call`. Authenticate each request with `store.Caller` first. Offer `register` only for `key.Shared`, and no other tool while `key.Unregistered()`. Pass the MCP session id or `""` and the raw `params.arguments`. The result includes `isError` for tool failures. The app still owns the envelope, authentication and tool permissions. `mcpserve.Server` already uses this adapter.
 
 `GET /llms.txt` needs no key. It says what the app does, what read and write let one do, how to get the key from the owner, how to see which access it has, how to register, and how to connect. It has to be enough on its own.
 

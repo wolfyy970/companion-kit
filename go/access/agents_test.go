@@ -431,6 +431,51 @@ func TestANewKeyForAllAgents(t *testing.T) {
 	}
 }
 
+func TestAgentKeyIDsAfterTwoImmediateReplacements(t *testing.T) {
+	w := open(t, nil)
+	w.must(add(w, "shop", "Shop"))
+	_, owner, err := w.MakeOwnerKey("Desktop", "Owner")
+	w.must(err)
+	first, raw, err := w.AgentKey(Read, "Owner")
+	w.must(err)
+	register := func(name string) string {
+		k, err := w.Register(first, "", Registration{Apps: AppList{{ID: "shop"}}, Agent: name, RunsIn: "terminal"})
+		w.must(err)
+		return k.Agent
+	}
+	left, moved := register("left"), register("moved")
+	w.now = w.now.Add(time.Hour)
+	second, next, err := w.NewAgentKey(Read, true, "Owner")
+	w.must(err)
+	_, err = w.calls(next, AgentHeader, moved)
+	w.must(err)
+
+	mux := http.NewServeMux()
+	w.Handle(mux)
+	check := func(tries int) {
+		t.Helper()
+		w.now = w.now.Add(time.Minute)
+		_, err := w.calls(raw, AgentHeader, left)
+		w.is(err, ErrNoKey)
+		r := httptest.NewRequest("GET", "/v1/agents", nil)
+		r.Header.Set("Authorization", "Bearer "+owner)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		var rows []struct {
+			ID, Key string
+			Tried   int
+		}
+		w.must(json.Unmarshal(rec.Body.Bytes(), &rows))
+		if len(rows) != 2 || rows[0].ID != moved || rows[0].Key != second.ID || rows[1].ID != left || rows[1].Key != first.ID || rows[1].Tried != tries {
+			t.Fatalf("unexpected key assignments: %+v", rows)
+		}
+	}
+	check(1)
+	_, _, err = w.NewAgentKey(Read, true, "Owner")
+	w.must(err)
+	check(2)
+}
+
 // Without the file there is nothing to copy. Whoever has the key goes on for a day.
 func TestTheFileWithTheKeysMayBeLost(t *testing.T) {
 	for what, spoil := range map[string]func(string) error{

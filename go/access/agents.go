@@ -52,7 +52,7 @@ type Agent struct {
 	Purpose string   `json:"purpose,omitempty"`
 	Apps    []string `json:"apps"`   // the ids of the projects it works on
 	Access  string   `json:"access"` // of the key it registered with. With the other one it is another agent
-	// Key is the id of the key it used last, and KeySince when it used it first.
+	// Key is the id of the last key used successfully. A stopped key only updates Tried and TriedAt.
 	Key          string    `json:"key"`
 	KeySince     time.Time `json:"key_since"`
 	RegisteredAt time.Time `json:"registered_at"`

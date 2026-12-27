@@ -10,7 +10,7 @@ import type { AgentAccess } from "./ConnectAgent.js";
 export interface NewKeyProps {
   app: string;
   access: AgentAccess;
-  /** Who uses the key now. */
+  /** Only agents that used this key in the last 30 days. */
   agents: ReadonlyArray<AccessAgent & { appNames: string }>;
   standsStill?: ((agentId: string) => string | undefined) | undefined;
   now?: Date | undefined;

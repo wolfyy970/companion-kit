@@ -1,13 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { Window } from "happy-dom";
+import { installDOM } from "./dom.js";
 import type { OpenAction, OpenView } from "../src/open/types.js";
 
-// A page, before React and the kit look for one. This file runs in a process of its own (package.json, "test").
-const page = new Window({ url: "http://localhost/" });
-const names = ["navigator", "HTMLElement", "Element", "Node", "Event", "MouseEvent", "KeyboardEvent", "FocusEvent", "HTMLInputElement", "SVGElement", "getComputedStyle", "MutationObserver"];
-const g = globalThis as unknown as Record<string, unknown>;
-for (const name of names) g[name] = (page as unknown as Record<string, unknown>)[name];
-Object.assign(g, { document: page.document, window: page, requestAnimationFrame: (run: () => void) => setTimeout(run, 0), IS_REACT_ACT_ENVIRONMENT: true });
+const page = installDOM();
 
 const { act, useState } = await import("react");
 const { createRoot } = await import("react-dom/client");
