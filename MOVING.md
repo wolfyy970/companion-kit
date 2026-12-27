@@ -142,7 +142,7 @@ const connection = { ...shellConnection(opening), readOnly, latencyMs };
 - **While another server is chosen** the app is still there, out of sight, and "Back" returns to it as it was. The kit's dialogs, search and keys are off then. A listener of the app's own on `window` or `document` asks `useOutOfSight()` first, and one for Escape also leaves an event alone that is `defaultPrevented`.
 - The window: `buildMainWindowOptions` alone. Take `trafficLightOffset` out of the app's config: the kit's `{ x: 10, y: 4 }` puts the Mac's three buttons in the middle of the lane. `sandbox: false` beside those options goes too: it is in them, and why it matters stands beside it in the kit's `window.ts`.
 
-### From 0.5.5 to 0.5.6
+### From 0.5.6 to 0.5.7
 
 - **Update `@companion/desktop` and `@companion/ui` together.** With only the first, a fresh start shows "No Notes found yet. Still looking." and nothing to start the search with.
 - **A fresh start on macOS 15 and later waits at "Find my server".** Nothing is searched before the action `find`. A test that starts with an empty store and expects a search sends `find` first, or brings `localNetwork: { asks: false }`.
