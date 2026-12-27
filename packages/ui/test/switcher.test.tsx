@@ -689,7 +689,11 @@ createRoot(document.getElementById("root")!).render(<Harness />);
 
         proc = spawn(
           CHROMIUM_BIN!,
-          ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--remote-debugging-port=0", "about:blank"],
+          [
+            "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+            // Chrome requires an isolated profile for debugging. Never attach to an existing browser.
+            `--user-data-dir=${join(tmpDir, "profile")}`, "--no-first-run", "--remote-debugging-port=0", "about:blank",
+          ],
           { stdio: ["ignore", "pipe", "pipe"] },
         );
 
@@ -752,6 +756,15 @@ createRoot(document.getElementById("root")!).render(<Harness />);
             if (res.exceptionDetails) throw new Error(JSON.stringify(res.exceptionDetails));
             return res.result.value;
           };
+          // Wait for the actual render, not a fixed delay that can expire during a cold load.
+          const waitFor = async (selector: string) => {
+            const until = Date.now() + 5000;
+            while (Date.now() < until) {
+              if (await evalJs<boolean>(`Boolean(document.querySelector(${JSON.stringify(selector)}))`)) return;
+              await wait(25);
+            }
+            throw new Error(`Timed out waiting for ${selector} at ${width}x${height}`);
+          };
           const clickAt = async (x: number, y: number) => {
             await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
             await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
@@ -761,7 +774,7 @@ createRoot(document.getElementById("root")!).render(<Harness />);
           await page.send("Page.enable");
           await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 500 });
           await page.send("Page.navigate", { url: pageUrl });
-          await wait(350);
+          await waitFor(width < 500 ? ".ck-topbar .ck-switcher__button" : ".ck-rail__switcher .ck-switcher__button");
 
           const init = await evalJs<{
             ariaLabel: string | null;
@@ -804,7 +817,7 @@ createRoot(document.getElementById("root")!).render(<Harness />);
           }
 
           await clickAt(init.triggerX, init.triggerY);
-          await wait(120);
+          await waitFor('.ck-switcher__menu [data-id="p-2"]');
 
           const hit = await evalJs<{
             hasOverlap: boolean;
@@ -847,7 +860,7 @@ createRoot(document.getElementById("root")!).render(<Harness />);
 
           // Real pointer click at the overlapping coordinates invokes onSelect and never hits the page blocker.
           await clickAt(hit.cx, hit.cy);
-          await wait(120);
+          await waitFor('#status-readout[data-active="p-2"]');
 
           const after = await evalJs<{ active: string | null; selected: string | null; pageHits: number; menuOpen: boolean; ariaLabel: string | null }>(`(() => {
             const readout = document.getElementById("status-readout");
@@ -869,7 +882,7 @@ createRoot(document.getElementById("root")!).render(<Harness />);
 
           // Verify Dialog stays strictly above the switcher layer.
           await evalJs(`document.getElementById("toggle-dialog").click()`);
-          await wait(100);
+          await waitFor(".ck-dialog");
           const dialog = await evalJs<{ hitDialog: boolean; zLayer: number; zDialog: number }>(`(() => {
             const d = document.querySelector(".ck-dialog");
             const r = d.getBoundingClientRect();
@@ -893,7 +906,11 @@ createRoot(document.getElementById("root")!).render(<Harness />);
         await verifyViewport(390, 844);
         await verifyViewport(320, 568);
       } finally {
-        proc?.kill();
+        if (proc?.pid && proc.exitCode === null && proc.signalCode === null) {
+          const exited = new Promise<void>((resolveExit) => proc!.once("exit", () => resolveExit()));
+          proc.kill();
+          await exited;
+        }
         server?.close();
         rmSync(tmpDir, { recursive: true, force: true });
       }
