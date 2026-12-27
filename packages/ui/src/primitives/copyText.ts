@@ -23,8 +23,17 @@ export function useCopied(): [copied: boolean, set: (copied: boolean) => void] {
   const stop = () => {
     if (timer.current) clearTimeout(timer.current);
   };
-  useEffect(() => stop, []);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      stop();
+    };
+  }, []);
   const set = useCallback((next: boolean) => {
+    // A key can finish copying after the owner has already left the page.
+    if (!mounted.current) return;
     stop();
     setCopied(next);
     if (next) timer.current = setTimeout(() => setCopied(false), 2000);

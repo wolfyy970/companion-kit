@@ -1,4 +1,4 @@
-import { afterAll } from "bun:test";
+import { afterAll, jest } from "bun:test";
 import { Window } from "happy-dom";
 
 export function installDOM() {
@@ -69,6 +69,8 @@ export function installDOM() {
       if (added.includes(key)) delete g[key];
       else g[key] = saved[key];
     }
+    // A later SSR test must not inherit the popup library's cached browser detection.
+    jest.resetModules();
   });
   return win;
 }

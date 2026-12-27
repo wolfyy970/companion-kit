@@ -43,6 +43,8 @@ function cleanup() {
     act(() => root.unmount());
   }
   win.document.body.innerHTML = "";
+  // Nested dialogs can leave a scroll lock behind when the entire test tree unmounts.
+  win.document.body.removeAttribute("style");
 }
 
 function render(node: React.ReactNode): { root: Root; container: HTMLElement } {
