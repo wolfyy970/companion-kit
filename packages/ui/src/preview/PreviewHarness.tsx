@@ -129,7 +129,7 @@ const NOW = new Date("2026-12-22T17:05:00Z");
 
 const viewOfServer = (host: string): ServerView => ({ id: `http://${host}:4400`, name: host.split(".")[0]!, address: host });
 /** Another one on the network, to choose from. */
-const OTHER = viewOfServer("percy.lan");
+const OTHER = viewOfServer("office.lan");
 
 /** What `createConnection` would say in a Mac app. `behind` is there while another server is chosen from inside the app. */
 function viewOf(scenario: PreviewScenario, server: ServerView, own: ServerView, readAt: string, behind: boolean): OpenView {

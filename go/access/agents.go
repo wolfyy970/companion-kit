@@ -73,7 +73,7 @@ type AppRef struct {
 // AppList is a list of them, as they are sent: "shop", or {"name", "repo"}.
 type AppList []AppRef
 
-const appsExample = `["shop", {"name": "Org Chart App", "repo": "wolfyy970/org-chart-app"}]`
+const appsExample = `["shop", {"name": "Recipe Book", "repo": "example/recipe-book"}]`
 
 func (l *AppList) UnmarshalJSON(raw []byte) error {
 	var each []json.RawMessage
@@ -534,7 +534,7 @@ func repository(text string) (string, error) {
 	r = strings.TrimSuffix(strings.TrimSuffix(r, "/"), ".git")
 	if len(r) > longRepo || !repoRule.MatchString(r) {
 		// What was sent may have a password in it, so it isn't repeated.
-		return "", refuse("repo must be a repository, such as wolfyy970/org-chart-app")
+		return "", refuse("repo must be a repository, such as example/recipe-book")
 	}
 	return r, nil
 }

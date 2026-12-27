@@ -1003,7 +1003,7 @@ describe("the page Agents in the DOM", () => {
   const now = new Date("2026-03-04T14:45:00");
   const at = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
   const agent = (o: Partial<Props["agents"][number]>): Props["agents"][number] => ({
-    id: "agent_1", name: "shop-builder", runs_in: "Flow, the shop", apps: ["shop"], access: "read", key: "key_ro", key_since: at(5000), registered_at: at(5000), last_used_at: at(3), ...o,
+    id: "agent_1", name: "shop-builder", runs_in: "Terminal, the shop", apps: ["shop"], access: "read", key: "key_ro", key_since: at(5000), registered_at: at(5000), last_used_at: at(3), ...o,
   });
   const shared: Props["keys"][number][] = [
     { id: "key_ro", access: "read", shared: true, holder: "All agents", made_at: at(90_000) },
@@ -1231,8 +1231,8 @@ describe("the page Agents in the DOM", () => {
     // On the day of the change it stands in place of the agent's name, as in the drawing.
     expect(rows[0]).toBe("Shop Has the new key since 2:41 PMRead3 min ago");
     expect(rows[1]).toBe("Shop Still on the old key, which works until 1:45 PM tomorrowRead3 min ago");
-    expect(rows[2]).toContain("stuck, in Flow, the shopTried the old key 3 times, last at 2:44 PM");
-    expect(rows[3]).toBe("Shop came-later, in Flow, the shopRead3 min ago");
+    expect(rows[2]).toContain("stuck, in Terminal, the shopTried the old key 3 times, last at 2:44 PM");
+    expect(rows[3]).toBe("Shop came-later, in Terminal, the shopRead3 min ago");
     act(() => root.unmount());
 
     // Later the names are back, and only whoever was left behind is said to be.
@@ -1241,8 +1241,8 @@ describe("the page Agents in the DOM", () => {
       agents: [agent({ key: "key_ro2", key_since: at(1400) }), agent({ id: "agent_2", name: "slow", last_used_at: at(1450) })],
     });
     const after = [...win.document.querySelectorAll(".ck-agents__row")].map((r) => r.textContent);
-    expect(after[0]).toBe("Shop shop-builder, in Flow, the shopRead3 min ago");
-    expect(after[1]).toContain("slow, in Flow, the shopHas only the old key, which has stopped");
+    expect(after[0]).toBe("Shop shop-builder, in Terminal, the shopRead3 min ago");
+    expect(after[1]).toContain("slow, in Terminal, the shopHas only the old key, which has stopped");
     expect(button("Take slow off the list")).toBeDefined();
     act(() => later.root.unmount());
   });

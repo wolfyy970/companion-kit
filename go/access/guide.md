@@ -7,7 +7,7 @@ You need a key, and the owner has it. Nobody gets one by asking {app}. There are
 
 Use the one you were told to get. If nobody said, take read, and write only when what you are here to do changes something.
 
-**1. Get the key.** Never ask for it in the chat, because a chat keeps what is written in it. Ask through your environment's own form for secrets, the one that gives you a value without showing it in the chat. Name it `{key_env}`, and say in the form where the key is and which access it is for. In Flow, for example, that is a `room_post` with
+**1. Get the key.** Never ask for it in the chat, because a chat keeps what is written in it. Ask through your environment's own form for secrets, the one that gives you a value without showing it in the chat. Name it `{key_env}`, and say in the form where the key is and which access it is for. For example, a form for a read key might take:
 
 ```
 secrets=[{"env":"{key_env}","label":"{app} read key","description":"In {app}: Settings, Agents, choose Read, then copy the read key. Paste it here."}]

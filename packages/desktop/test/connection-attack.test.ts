@@ -11,7 +11,7 @@ const typedFor = (sent: string) => sent.split("!")[2];
 const real = [
   { host: "attic.lan", number: "192.168.1.10", name: "Attic" },
   { host: "basil.local", number: "192.168.1.11", name: "Basil" },
-  { host: "percy.lan", number: "192.168.1.12", name: "Percy" },
+  { host: "office.lan", number: "192.168.1.12", name: "Office" },
   { host: "192.168.1.13", number: "192.168.1.13", name: "Cellar" },
 ];
 const falseOnes = ["aaa.lan", "zzz.local", "192.168.1.66"];

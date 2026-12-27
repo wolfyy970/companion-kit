@@ -10,7 +10,7 @@ const page = (data: Partial<AgentsData>, props: Partial<AgentsProps> = {}) =>
     <Agents app="Notes" connection={{ state: "live", serverLabel: "basil" }} data={{ ...none, ...data }} onFetchKey={async () => ""} onNewKey={noop} onStopKey={noop} onSeen={noop} onForget={noop} {...props} />,
   );
 const agent = (o: Partial<AccessAgent>): AccessAgent => ({
-  id: "a", name: "x", runs_in: "Flow", apps: ["shop"], access: "read", key: "ro", key_since: "2026-01-01T00:00:00Z", registered_at: "2026-01-01T00:00:00Z", last_used_at: "2026-01-01T00:00:00Z", ...o,
+  id: "a", name: "x", runs_in: "Terminal", apps: ["shop"], access: "read", key: "ro", key_since: "2026-01-01T00:00:00Z", registered_at: "2026-01-01T00:00:00Z", last_used_at: "2026-01-01T00:00:00Z", ...o,
 });
 const key = (o: Partial<AccessKey>): AccessKey => ({ id: "k", access: "read", holder: "x", ...o });
 
@@ -53,9 +53,9 @@ describe("the page Agents", () => {
       ),
     );
     expect(text.slice(text.indexOf("Who has access"))).toBe(
-      "Who has access Shop New newest, in Flow Read just now " +
+      "Who has access Shop New newest, in Terminal Read just now " +
         "No app any more lost, in Codex, the laptop Read 3 min ago " +
-        "Shop, Mail (mail-2), gone Infra, in Flow Write 1 min ago " +
+        "Shop, Mail (mail-2), gone Infra, in Terminal Write 1 min ago " +
         "Mira's Mac Owner 3 min ago This app " +
         "Shop Nightly backup Sends only Not used yet Stop " +
         "billing bot Older key, for anyone who still has it. Works on problems As before Stop " +
@@ -78,7 +78,7 @@ describe("the page Agents", () => {
     const buttons = (html: string) => [...html.matchAll(/<button[^>]*>/g)].map(([b]) => `${/aria-label="([^"]*)"/.exec(b)?.[1] ?? "?"}${/ disabled=""/.test(b) ? " (off)" : ""}`).filter((b) => !b.startsWith("?"));
     const away = page(some, { connection: { state: "offline", serverLabel: "basil" } });
     expect(words(away)).toStartWith("Nothing can be changed here until basil answers again. Connect an agent");
-    expect(words(away)).toContain("x, in Flow");
+    expect(words(away)).toContain("x, in Terminal");
     expect(buttons(away)).toEqual(["Copy the prompt", "New read key (off)", "Copy the read key (off)", "Take x off the list (off)", "Stop the key of Codex (off)"]);
     const looking = page(some, { connection: { state: "live", readOnly: true } });
     expect(words(looking)).toStartWith("This app may only look, so nothing can be changed here.");

@@ -622,7 +622,7 @@ test("quitting while it connects leaves nothing running and saves nothing that h
   expect(t.store.last).toBeNull();
 });
 
-const C = "http://percy.lan:4400";
+const C = "http://office.lan:4400";
 const found = (id: string, name = ""): Found => ({ id, name, leadsTo: [] });
 
 /** A network whose search a test answers, one search at a time. */
@@ -654,12 +654,12 @@ test("the list keeps its order while servers come and go", async () => {
   expect(ids()).toEqual([A, B]);
   expect(t.see().search).toBe("done");
   // One goes, one comes in before it, and one changes its name.
-  s.servers = [found(C, "percy"), found(B, "basil 2")];
+  s.servers = [found(C, "office"), found(B, "basil 2")];
   for (let i = 0; i < 3; i++) await t.time.pass(10_000);
   expect(t.see().found).toEqual([
     { id: A, name: "attic", address: "attic.local", quiet: true },
     { id: B, name: "basil 2", address: "basil.lan" },
-    { id: C, name: "percy", address: "percy.lan" },
+    { id: C, name: "office", address: "office.lan" },
   ]);
   s.servers = [found(A, "attic")];
   await t.time.pass(10_000);

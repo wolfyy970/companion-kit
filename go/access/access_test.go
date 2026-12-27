@@ -986,7 +986,7 @@ func TestNobodyRegistersBetweenTheCheckAndTheSweep(t *testing.T) {
 			for i := range 4 {
 				wg.Go(func() {
 					for !stop.Load() {
-						_, err := w.Register(shared, "", Registration{Apps: AppList{{ID: "shop"}}, Agent: fmt.Sprint("agent ", i), RunsIn: "Flow"})
+						_, err := w.Register(shared, "", Registration{Apps: AppList{{ID: "shop"}}, Agent: fmt.Sprint("agent ", i), RunsIn: "Terminal"})
 						tries.Add(1)
 						if err == nil {
 							got.Add(1)

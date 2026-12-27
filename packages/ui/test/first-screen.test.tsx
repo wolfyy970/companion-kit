@@ -15,7 +15,7 @@ const { FirstScreen, shellConnection } = await import("../src/open/index.js");
 
 const attic = { id: "http://attic.local:4400", name: "attic", address: "attic.local" };
 const basil = { id: "http://basil.lan:4400", name: "basil", address: "basil.lan" };
-const percy = { id: "http://percy.lan:4400", name: "percy", address: "percy.lan" };
+const office = { id: "http://office.lan:4400", name: "office", address: "office.lan" };
 const mac = { id: "mac", label: "Use this Mac", about: "Keep notes on this Mac.", button: "Set up" };
 const base: OpenView = { at: "choosing", server: null, trying: false, problem: null, open: null, back: false, found: [], search: "looking", ways: [] };
 
@@ -101,7 +101,7 @@ describe("choosing a server", () => {
     expect(s.button("Connect to attic, attic.local").disabled).toBe(false);
     await s.draw({ trying: false, problem: "no-answer" });
     expect(s.holder.querySelectorAll("li")[1]!.textContent).toContain("It doesn't answer.");
-    await s.draw({ server: percy, problem: "not-it" });
+    await s.draw({ server: office, problem: "not-it" });
     expect(s.holder.querySelector("form")!.textContent).toContain("There's no Notes at this address.");
     await s.draw({ server: null, problem: "plain-http" });
     expect(s.holder.querySelector("form")!.textContent).toContain("Use https:// for an address outside your network.");
@@ -159,10 +159,10 @@ describe("choosing a server", () => {
 
     await s.press("Enter an address");
     await act(async () => s.field("Enter an address").focus());
-    await s.draw({ found: [attic, basil, percy] });
+    await s.draw({ found: [attic, basil, office] });
     expect(s.rows()).toEqual(["attic", "basil"]);
     await s.press("Show 1 more");
-    expect(s.rows()).toEqual(["attic", "basil", "percy"]);
+    expect(s.rows()).toEqual(["attic", "basil", "office"]);
   });
 
   it("tells a screen reader each server once, and nothing when only another search went by", async () => {

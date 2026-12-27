@@ -20,7 +20,7 @@ func TestAKeyIsToldWhatItIs(t *testing.T) {
 	const notYou = " Ask the owner if you need more. If that isn't you, register under your own name."
 	for want, k := range map[string]Key{
 		"You have READ access to Notes, but first you have to register, so that the owner sees who is there: send PUT /v1/me, or call the tool register, with " + registerExample + ".": {Access: Read, Shared: true},
-		"You have READ access to Notes, as jms-reliability, for Shop. You can see everything and change nothing." + notYou:                                                              {Access: Read, Shared: true, Holder: "jms-reliability", Apps: []string{"shop"}},
+		"You have READ access to Notes, as shop-helper, for Shop. You can see everything and change nothing." + notYou:                                                                  {Access: Read, Shared: true, Holder: "shop-helper", Apps: []string{"shop"}},
 		"You have WRITE access to Notes, as Infra, for Shop, Mail, Till and gone. You can see everything, and post and answer for your project." + notYou:                               {Access: Write, Shared: true, Holder: "Infra", Apps: []string{"shop", "mail", "till", "gone"}},
 		"You have READ access to Notes. You can see everything and change nothing. Ask the owner if you need more.":                                                                     {Access: Read},
 		"You have READ access to Notes, for the project Shop. You can see everything and change nothing. Ask the owner if you need more.":                                               {Access: Read, Project: "shop"},

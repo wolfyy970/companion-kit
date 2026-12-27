@@ -186,9 +186,9 @@ const (
 
 var registration = json.RawMessage(`{"type":"object","properties":{
 	"apps":{"type":"array","minItems":1,"maxItems":20,"description":"What you work on: the id of an app that is here, or the name of a new one, and its repo if it has one. Adding one takes write access",
-		"items":{"anyOf":[{"type":"string"},{"type":"object","properties":{"name":{"type":"string"},"repo":{"type":"string","description":"Such as wolfyy970/org-chart-app"}},"required":["name"]}]}},
+		"items":{"anyOf":[{"type":"string"},{"type":"object","properties":{"name":{"type":"string"},"repo":{"type":"string","description":"Such as example/shop"}},"required":["name"]}]}},
 	"agent":{"type":"string","description":"Your own name, as the owner knows it"},
-	"runs_in":{"type":"string","description":"The program, and the room or machine, such as Flow, JMS Main"},
+	"runs_in":{"type":"string","description":"The program, and the room or machine, such as a terminal on the office laptop"},
 	"purpose":{"type":"string","description":"One sentence: what you need the access for. May be left out"}}}`)
 
 // register is the tool that does what PUT /v1/me does. session is the connection
