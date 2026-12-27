@@ -48,7 +48,8 @@ export function applySecurityHeaders(target: Headers, source: Readonly<Record<st
 }
 
 const UNLOCK_TTL_MS = 15_000;
-const ALLOWED_UNLOCK_PATHS = new Set(["/", "/now", "/settings", "/hosts", "/history"]);
+// "/guide" is the settings-guide companion window created by `createSettingsGuide`.
+const ALLOWED_UNLOCK_PATHS = new Set(["/", "/now", "/settings", "/hosts", "/history", "/guide"]);
 
 function sanitizeUnlockTargetPath(targetPath: string): string {
   return ALLOWED_UNLOCK_PATHS.has(targetPath) ? targetPath : "/";
