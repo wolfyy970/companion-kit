@@ -26,7 +26,7 @@ function Strip({ icon, headline, children, actions }: { icon: IconSvgElement; he
  * all is well, and nothing while the app tries again by itself: the foot of the sidebar says
  * that. It is the one place that says it: `AppShell` puts it there, in every app.
  */
-export function ConnectionBanner({ state, secretLabel, serverLabel, lastReadAt, problem, trying, onReconnect, onChangeServer, onOpenSettings }: ConnectionBannerProps) {
+export function ConnectionBanner({ state, secretLabel, serverLabel, lastReadAt, problem, trying, onOpenSystemSettings, onReconnect, onChangeServer, onOpenSettings }: ConnectionBannerProps) {
   const server = serverLabel ?? "the server";
   return (
     // Always there, so that a screen reader hears what comes into it.
@@ -37,7 +37,11 @@ export function ConnectionBanner({ state, secretLabel, serverLabel, lastReadAt, 
           headline={problem ?? `Can't reach ${server}.`}
           actions={
             <>
-              {onReconnect ? (
+              {onOpenSystemSettings ? (
+                <Button size="sm" onClick={onOpenSystemSettings}>
+                  Open System Settings
+                </Button>
+              ) : onReconnect ? (
                 <Button size="sm" pending={trying} onClick={onReconnect}>
                   Try again
                 </Button>

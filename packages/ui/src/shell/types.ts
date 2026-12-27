@@ -146,6 +146,8 @@ export interface ShellConnection {
   lastReadAt?: string;
   /** What is wrong while it is offline, in a sentence, if it is something else than that the server doesn't answer. */
   problem?: string;
+  /** macOS keeps the app from the network, and this opens where it is allowed. It takes the place of trying again. */
+  onOpenSystemSettings?: () => void;
   /** Try again now. */
   onReconnect?: () => void;
   /** Somebody pressed that, and it is under way. */

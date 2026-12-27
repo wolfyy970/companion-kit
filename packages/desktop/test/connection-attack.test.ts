@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createConnection, type ConnectionOptions, type LastServer, type OpenAction, type OpenView } from "../src/connection/index.js";
-import { json, lan, madeUpTime, memoryKeys, memoryStore, network, server, settle, type Answer } from "./made-up-network.js";
+import { json, lan, madeUpMac, madeUpTime, memoryKeys, memoryStore, network, server, settle, type Answer } from "./made-up-network.js";
 
 const at = (host: string) => `http://${host}:4400`;
 /** Every key says which address it was typed for, so that one that goes elsewhere gives itself away. */
@@ -182,6 +182,7 @@ for (let seed = 1; seed <= attacks; seed++) {
     const make = () =>
       createConnection({
         defaultPort: 4400,
+        localNetwork: madeUpMac(),
         store: {
           load: store.load,
           save: (last) => {
@@ -360,6 +361,7 @@ test("servers that come and go every second neither move the list nor fill it wi
   let n = 0;
   const connection = createConnection({
     defaultPort: 4400,
+    localNetwork: madeUpMac(),
     store: memoryStore(null),
     keys: memoryKeys().keys,
     check,

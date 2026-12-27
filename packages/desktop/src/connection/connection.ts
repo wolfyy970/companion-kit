@@ -1,8 +1,13 @@
 import { addressKind, isUnderAName, sayTheSame } from "../discovery/discovery.js";
 import { fetchWithCurlFallback } from "../discovery/lan-fetch.js";
+import { isLoopbackHost, isNear } from "../discovery/lan-http.js";
 import type { Found, SearchResult } from "../discovery/types.js";
+import { PROMPT_MS } from "../permissions/permission.js";
+import type { PermissionView } from "../permissions/types.js";
+import { realTime, type Time } from "../time.js";
 import { readAddress, serverAt, unusedAddress } from "./address.js";
 import { askServer, NotOpened, onServer, until, type Ask, type Send } from "./ask.js";
+import { thisLocalNetwork, type LocalNetwork } from "./network.js";
 import type { OpenAction, OpenView, Problem, Question, SavedServer, ServerView } from "./types.js";
 
 /** The keys, each under the address it was entered for. */
@@ -67,11 +72,7 @@ export interface Before {
   key?: string | null;
 }
 
-export interface ConnectionTime {
-  now(): number;
-  /** Runs something later. Gives back what calls it off. */
-  after(ms: number, run: () => void): () => void;
-}
+export type ConnectionTime = Time;
 
 export interface ConnectionOptions {
   /** The port when a person leaves it off. */
@@ -98,6 +99,8 @@ export interface ConnectionOptions {
   authorization?: (key: string) => string;
   fetch?: Send;
   time?: ConnectionTime;
+  /** What macOS says about the local network, and what it opens. An app leaves this out: it is for tests. */
+  localNetwork?: Partial<LocalNetwork>;
 }
 
 /** What is being opened: a server, or what a way in leads to. */
@@ -156,20 +159,10 @@ const SAY_ANSWERED_MS = 20_000;
 const SEARCH_FOR_MS = 12_000;
 /** The pause after a search: short while there is nothing to choose from. */
 const SEARCH_AGAIN_MS = { empty: 3000, found: 8000 };
-/** macOS gives the same refusal while the permission question is open as after a No. */
-const PROMPT_MS = 10_000;
 const PROBE_AGAIN_MS = { asking: 400, blocked: 1000 };
 const AGAIN_AFTER_MS = [2000, 3000, 5000, 8000, 15_000];
 /** The longest a saved connection's name may be. */
 export const SAVED_NAME_MAX = 60;
-
-const realTime: ConnectionTime = {
-  now: () => Date.now(),
-  after: (ms, run) => {
-    const timer = setTimeout(run, ms);
-    return () => clearTimeout(timer);
-  },
-};
 
 /**
  * Finding, opening and coming back to an app's server. One state, and one turn number: everything the person does, and
@@ -177,6 +170,7 @@ const realTime: ConnectionTime = {
  */
 export function createConnection(o: ConnectionOptions) {
   const time = o.time ?? realTime;
+  const network: LocalNetwork = { ...thisLocalNetwork(), ...o.localNetwork };
   const send: Send = o.fetch ?? ((url, init) => fetchWithCurlFallback(url, ASK_FOR_MS, init));
   const authorization = o.authorization ?? ((key: string) => `Bearer ${key}`);
 
@@ -218,6 +212,19 @@ export function createConnection(o: ConnectionOptions) {
   let refusedAt: number | undefined;
   let offSearch = () => {};
   let offProbe: (() => void) | undefined;
+  /** Looks at the socket alone. There while that is what was refused, and not only Bonjour. */
+  let probe: (() => Promise<boolean>) | undefined;
+  /** macOS keeps the app from the network. It takes refusals for longer than its question may be open. */
+  let blocked = false;
+  /** The network was just turned on, while the person was choosing. */
+  let allowed = false;
+  /** System Settings was opened for it, and whether the window has had the focus since. */
+  let sent: { at: number; returned: boolean } | undefined;
+  /**
+   * The server that didn't answer while macOS refused the network. With `waits`, nothing is said yet: it may be macOS's
+   * question that is in the way.
+   */
+  let unheard: { target: Target; waits: boolean } | undefined;
 
   /** Starts a new turn: the one before is over, with its requests, its timer and any answer still on its way. */
   function begin(next: Partial<Now>): number {
@@ -226,6 +233,7 @@ export function createConnection(o: ConnectionOptions) {
     calledOff = new AbortController();
     turn++;
     entering = undefined;
+    if (unheard) unheard.waits = false;
     become({ unused: undefined, said: undefined, question: undefined, ...next });
     return turn;
   }
@@ -233,12 +241,15 @@ export function createConnection(o: ConnectionOptions) {
   function become(next: Partial<Now>): void {
     const was = now.at;
     now = { ...now, ...next };
+    if (unheard && unheard.target.server.id !== now.server?.id) unheard = undefined;
     if (now.at !== "choosing") {
       offSearch();
-      stopProbing();
+      allowed = false;
+      if (now.at !== "away" && now.at !== "opening") stopProbing();
+      else if (!unheard) pauseProbing(); // The next try of the server looks again.
     } else if (was !== "choosing") {
-      if (search === "blocked") search = "looking";
-      void look();
+      if (search === "blocked" || blocked) search = blocked ? "blocked" : "looking";
+      if (search !== "before") void look();
       void lookHere();
     }
     tell();
@@ -260,11 +271,13 @@ export function createConnection(o: ConnectionOptions) {
   function view(): OpenView {
     const { unused, said, question, ...rest } = now;
     const usedLast = now.server && now.server.id === lastTarget()?.server.id;
+    const permission = networkView();
     return {
       ...rest,
       ...(unused ? { unused } : {}),
       ...(said ? { said } : {}),
       ...(question ? { question } : {}),
+      ...(permission ? { permission } : {}),
       ...(usedLast && last?.at ? { answeredAt: last.at } : {}),
       open: opened && { server: opened.server, turn: opened.turn },
       back: now.at === "key" || now.at === "asking" || (now.at === "choosing" && lastTarget() !== null),
@@ -278,6 +291,17 @@ export function createConnection(o: ConnectionOptions) {
         withData.has(id) ? { id, label, about: "Open the data that is already here.", button: "Open" } : { id, label, about, button: button ?? "Set up" },
       ),
     };
+  }
+
+  /** Local Network, where there is something to say about it. */
+  function networkView(): PermissionView | undefined {
+    const is = (state: PermissionView["state"]): PermissionView => ({ id: "local-network", state, ...network.page, needsRestart: false });
+    if (now.at === "choosing") {
+      if (search === "before") return is("before");
+      if (allowed) return is("granted");
+    }
+    if (!blocked || (now.at === "choosing" ? search !== "blocked" : now.at !== "away" || now.problem !== "blocked")) return undefined;
+    return sent ? { ...is("waiting"), waitsFor: "settings" } : is("denied");
   }
 
   const listed = ({ server }: Row): ServerView => serverAt(server.id, o.defaultPort, server.name);
@@ -375,43 +399,134 @@ export function createConnection(o: ConnectionOptions) {
     }
   }
 
-  function stopProbing() {
+  function pauseProbing(): void {
     offProbe?.();
     offProbe = undefined;
-    refusedAt = undefined;
+    if (!blocked) refusedAt = undefined;
   }
 
-  // Require a fresh refusal after the prompt window. One slow search isn't evidence of a No.
-  function refusal(at: number): "blocked" | "looking" {
+  /** Nothing is known of a refusal any more. */
+  function stopProbing(): void {
+    blocked = false;
+    sent = undefined;
+    probe = undefined;
+    pauseProbing();
+  }
+
+  /** Whether it was refused for long enough by then. One slow search isn't evidence of a No. */
+  function longRefused(at: number): boolean {
     refusedAt ??= time.now();
-    return at - refusedAt >= PROMPT_MS ? "blocked" : "looking";
+    return at - refusedAt >= PROMPT_MS;
   }
 
-  const probeDelay = () => (search === "blocked" ? PROBE_AGAIN_MS.blocked : PROBE_AGAIN_MS.asking);
+  /** macOS said no, or nobody answered it. */
+  function block(): void {
+    blocked = true;
+    allowed = false;
+    if (now.at === "choosing") search = "blocked";
+    if (unheard?.waits) {
+      unheard.waits = false;
+      return notNow(unheard.target, "opening", "blocked");
+    }
+    if (unheard && now.problem === "no-answer") {
+      if (opened?.away && opened.server.id === unheard.target.server.id) opened.away = { problem: "blocked" };
+      return become({ problem: "blocked" });
+    }
+    tell();
+  }
 
-  /** Check just the socket between searches and while a slow browse is still under way. */
-  function probeAgain(probe: () => Promise<boolean>) {
+  /** It was refused and isn't any more: go on at once, without waiting for an old browse, or letting it undo this. */
+  function goOn(): void {
+    const target = unheard?.target;
+    const news = blocked;
+    unheard = undefined;
+    stopProbing();
+    if (now.at === "choosing") {
+      allowed = news;
+      search = "looking";
+      void look();
+      return become(now.problem === "blocked" ? { problem: null } : {});
+    }
+    if (!target || (now.at !== "away" && now.at !== "opening")) return;
+    if (!opened) return void open(target, null, "opening");
+    if (opened.away) opened.away = { problem: "no-answer" };
+    now.problem = "no-answer";
+    void open(target, null, "away");
+  }
+
+  /** They are back from System Settings, had the time to come back too early, and it is still refused. */
+  function stillRefused(): void {
+    if (!sent?.returned || time.now() - sent.at < PROMPT_MS) return;
+    sent = undefined;
+    tell();
+  }
+
+  /** Often while macOS may be asking, and once a second while somebody waits. Otherwise the next try of the server looks. */
+  function probeDelay(): number | undefined {
+    if (!blocked) return PROBE_AGAIN_MS.asking;
+    return now.at === "choosing" || sent ? PROBE_AGAIN_MS.blocked : undefined;
+  }
+
+  /** Checks just the socket: between searches, while a slow browse is still under way, and while a server is away. */
+  function probeAgain(with_: () => Promise<boolean>, delay = probeDelay()): void {
     if (offProbe) return;
+    probe = with_;
     refusedAt ??= time.now();
     const check = async () => {
       const pending = offProbe;
-      const still = await probe().catch(() => undefined);
+      const still = await with_().catch(() => undefined);
       if (offProbe !== pending) return;
-      if (still === false) {
-        // Allow: don't wait for an old browse, or let its answer undo this one.
-        stopProbing();
-        search = "looking";
-        void look();
-        tell();
-        return;
+      if (still === false) return goOn();
+      if (still) {
+        if (!blocked && longRefused(time.now())) block();
+        else stillRefused();
       }
-      if (still && search !== "blocked" && refusal(time.now()) === "blocked") {
-        search = "blocked";
-        tell();
-      }
-      if (offProbe === pending) offProbe = time.after(probeDelay(), check);
+      if (offProbe !== pending) return;
+      offProbe = undefined;
+      const next = probeDelay();
+      if (next !== undefined) offProbe = time.after(next, check);
     };
-    offProbe = time.after(probeDelay(), check);
+    if (delay !== undefined) offProbe = time.after(delay, check);
+  }
+
+  function probeNow(): void {
+    if (!probe) return; // Only Bonjour was refused: the search itself looks again.
+    offProbe?.();
+    offProbe = undefined;
+    probeAgain(probe, 0);
+  }
+
+  /**
+   * Why a server on the network gave no answer: it may be macOS, or no network. "refused" is macOS too, but its question
+   * may still be open. "again": it was macOS until now, and the server is worth another try.
+   */
+  async function whyNoAnswer(address: string): Promise<"no-answer" | "no-network" | "blocked" | "refused" | "again"> {
+    const { hostname } = new URL(address);
+    if (isLoopbackHost(hostname)) return "no-answer";
+    if (!network.online()) return "no-network";
+    if (!network.asks) return "no-answer";
+    const reaches = () => network.reaches(hostname).catch(() => false);
+    // The look at the socket may make macOS ask, so a server that is elsewhere for certain doesn't lead to one.
+    const near = isNear(hostname);
+    if (!near && !(await reaches())) return "no-answer";
+    if (await network.blocked().catch(() => false)) {
+      if (near && !(await reaches())) return "no-answer";
+      return blocked || longRefused(time.now()) ? "blocked" : "refused";
+    }
+    if (now.at === "choosing") return "no-answer"; // The search finds that out too, and says so.
+    const was = blocked || refusedAt !== undefined;
+    stopProbing();
+    return was ? "again" : "no-answer";
+  }
+
+  /** What to say about a server that gave no answer. When it was macOS, the network is watched. Null: nothing yet. */
+  function fault(target: Target, why: "no-answer" | "no-network" | "blocked" | "refused", from: OpenView["at"]): Problem | null {
+    unheard = undefined;
+    if (why !== "refused" && why !== "blocked") return why;
+    unheard = { target, waits: why === "refused" && from === "opening" };
+    if (why === "blocked") probe ??= network.blocked;
+    else probeAgain(network.blocked);
+    return unheard.waits ? null : why === "refused" ? "no-answer" : "blocked";
   }
 
   /** Searches for as long as the person is choosing. It only ever changes the list. */
@@ -426,8 +541,8 @@ export function createConnection(o: ConnectionOptions) {
       stale = true;
       off();
     };
-    const refused = (probe: () => Promise<boolean>) => {
-      if (!stale && listening) probeAgain(probe);
+    const refused = (with_: () => Promise<boolean>) => {
+      if (!stale && listening) probeAgain(with_);
     };
     let latest: Found[] = [];
     const cut = (): SearchResult => ({ servers: latest, failed: true });
@@ -438,14 +553,14 @@ export function createConnection(o: ConnectionOptions) {
       if (take(atOnce(latest, !expected))) become({});
     };
     const hints = last?.server ? [last.server.id] : [];
-    const { servers: all, failed, blocked } = await Promise.race([o.search(hints, heard, refused).catch(cut), tooLong]);
+    const { servers: all, failed, blocked: denied } = await Promise.race([o.search(hints, heard, refused).catch(cut), tooLong]);
     off();
     listening = false;
     if (stale) return;
     const servers = usable(all);
     take(atOnce(servers, true));
     // A search that failed says nothing about who is there.
-    if (!failed && !blocked) for (const row of rows) row.missed = servers.some((s) => s.id === row.server.id) ? 0 : row.missed + 1;
+    if (!failed && !denied) for (const row of rows) row.missed = servers.some((s) => s.id === row.server.id) ? 0 : row.missed + 1;
     const rest = servers.filter((server) => !onTheList(server) && addressKind(server) > 0).sort((a, b) => addressKind(a) - addressKind(b));
     for (const server of rest) {
       const skip = await leftOut(server);
@@ -453,14 +568,18 @@ export function createConnection(o: ConnectionOptions) {
       if (!skip) take([server]);
     }
     expected = false;
-    if (blocked || (failed && offProbe)) {
-      if (search !== "blocked") search = refusal(started);
+    if (denied || (failed && offProbe)) {
+      const long = longRefused(started);
+      if (blocked) stillRefused();
+      else if (long) block();
+      else search = "looking";
     } else {
+      allowed ||= blocked;
       stopProbing();
       search = failed ? "failed" : "done";
     }
     // Bonjour alone can report PolicyDenied. Without a socket probe, retry the search itself.
-    const pause = blocked && !offProbe ? probeDelay() : rows.length ? SEARCH_AGAIN_MS.found : SEARCH_AGAIN_MS.empty;
+    const pause = denied && !offProbe ? (blocked ? PROBE_AGAIN_MS.blocked : PROBE_AGAIN_MS.asking) : rows.length ? SEARCH_AGAIN_MS.found : SEARCH_AGAIN_MS.empty;
     off = time.after(pause, () => void look());
     tell();
   }
@@ -627,6 +746,13 @@ export function createConnection(o: ConnectionOptions) {
       if (over()) return;
     } else key = null;
     if (why === "wrong-key" || why === "too-little") return way ? notNow(target, from, "trouble") : refused(target, key!, typed !== null, why);
+    if (why === "no-answer" && !way) {
+      const reason = await whyNoAnswer(address);
+      if (over()) return;
+      if (reason === "again") return open(target, typed, from, byItself);
+      why = fault(target, reason, from);
+      if (!why) return; // Still opening: the probe says how it goes on.
+    }
     if (why && why !== "needs-key") return notNow(target, from, why);
 
     if (typed && header) {
@@ -653,6 +779,7 @@ export function createConnection(o: ConnectionOptions) {
     listenFor(opened);
     last = { ...(way ? { way: way.id } : { server: { id: shown.id, name: shown.name } }), at: stamp() };
     keep(savedEntryOf(target));
+    if (search === "before") search = "looking";
     remember();
     become({ at: "in", trying: false, problem: null, said: undefined, question: undefined });
   }
@@ -742,9 +869,13 @@ export function createConnection(o: ConnectionOptions) {
       if (!why) was.heardAt = time.now();
       else if (why === "wrong-key" || why === "needs-key") return turnedDown(was);
       else if (was.way) lookAgain(was); // The app may have to start it again.
-      else if (now.at === "in" && !now.trying) {
-        begin({ at: "in", server: was.server, trying: false, problem: null });
-        notNow(was, "in", why);
+      else {
+        const reason = why === "no-answer" ? await whyNoAnswer(was.address) : null;
+        if (opened !== was) return;
+        if (now.at === "in" && !now.trying) {
+          begin({ at: "in", server: was.server, trying: false, problem: null });
+          notNow(was, "in", reason ? fault(was, reason === "again" ? "no-answer" : reason, "in")! : why);
+        }
       }
     }
     if (opened === was) listenFor(was);
@@ -831,7 +962,7 @@ export function createConnection(o: ConnectionOptions) {
           keyed.clear();
           expected = now.at === "in" && last?.server !== undefined;
         }
-        if (!rows.length) search = "looking";
+        if (!rows.length && search !== "before") search = "looking";
         return void begin({ at: "choosing", server: null, trying: false, problem: null });
       case "back": {
         const target = lastTarget();
@@ -849,6 +980,23 @@ export function createConnection(o: ConnectionOptions) {
         if (was?.way) await closeUnused(was.way);
         return;
       }
+      case "find":
+        if (now.at !== "choosing" || search !== "before") return;
+        search = "looking";
+        remember(); // From now on the search starts by itself.
+        void look();
+        return tell();
+      case "look":
+        if (sent) sent.returned = true;
+        return blocked || refusedAt !== undefined ? probeNow() : undefined;
+      case "open-settings":
+        if (!blocked) return;
+        sent = { at: time.now(), returned: false };
+        tell();
+        probeNow();
+        return network.openSettings();
+      case "show-in-finder":
+        return network.showInFinder();
       case "switch":
         return switchTo(action.id);
       case "rename":
@@ -926,7 +1074,8 @@ export function createConnection(o: ConnectionOptions) {
     async start(): Promise<void> {
       const kept = o.store.load();
       const mine = turn;
-      const before = kept === undefined ? ((await o.before?.().catch(() => null)) ?? null) : null;
+      let unread = false;
+      const before = kept === undefined ? ((await o.before?.().catch(() => void (unread = true))) ?? null) : null;
       if (mine !== turn || closed) return;
       const from = kept && (kept.server?.id || kept.way) ? kept : before?.last ?? null;
       loadKept(kept ?? null, kept === undefined && from ? from : null);
@@ -942,6 +1091,8 @@ export function createConnection(o: ConnectionOptions) {
         }
       } else if (from?.way) last = from;
       const target = lastTarget();
+      // The very first search makes macOS ask, so it waits for a press.
+      if (!target && kept === undefined && !before && !unread && network.asks) search = "before";
       return target ? open(target, null, "opening") : act({ do: "choose" });
     },
 

@@ -12,3 +12,4 @@ export * from "./confirm/index.js";
 export * from "./status/index.js";
 export * from "./access/index.js";
 export * from "./open/index.js";
+export * from "./permissions/index.js";

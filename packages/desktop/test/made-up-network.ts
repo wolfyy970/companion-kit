@@ -1,4 +1,4 @@
-import type { ConnectionKeys, LastServer } from "../src/connection/index.js";
+import type { ConnectionKeys, ConnectionOptions, LastServer } from "../src/connection/index.js";
 import { createLanDiscovery } from "../src/discovery/index.js";
 
 /** Made-up servers behind made-up names. Every request is written down, with the key it carried. */
@@ -58,6 +58,11 @@ export function lan(net: Pick<ReturnType<typeof network>, "fetch">, hints: strin
     bonjourImpl: async () => ({ urls: [], failed: false }),
     blockedImpl: o.blocked ?? (async () => false),
   });
+}
+
+/** macOS that has nothing against the app, unless a test says so, and never asks. */
+export function madeUpMac(o: ConnectionOptions["localNetwork"] = {}): NonNullable<ConnectionOptions["localNetwork"]> {
+  return { asks: false, online: () => true, blocked: async () => false, reaches: async () => true, openSettings: async () => {}, showInFinder: async () => {}, ...o };
 }
 
 export function memoryKeys(start: Record<string, string> = {}) {

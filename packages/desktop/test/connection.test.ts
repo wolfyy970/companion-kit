@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createConnection, type ConnectionOptions, type LastServer, type Question, type Way } from "../src/connection/index.js";
 import type { Found } from "../src/discovery/index.js";
-import { gate, json, madeUpTime, memoryKeys, memoryStore, network, server, settle, type Answer } from "./made-up-network.js";
+import { gate, json, madeUpMac, madeUpTime, memoryKeys, memoryStore, network, server, settle, type Answer } from "./made-up-network.js";
 
 const A = "http://attic.local:4400";
 const B = "http://basil.lan:4400";
@@ -22,6 +22,7 @@ function setUp(o: { last?: LastServer | null; keys?: Record<string, string> } & 
     fetch: net.fetch,
     time,
     ...more,
+    localNetwork: madeUpMac(more.localNetwork),
   };
   const connection = createConnection(options);
   return { net, time, store, keys: map, options, connection, see: () => connection.view() };

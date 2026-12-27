@@ -40,14 +40,16 @@ describe("PreviewHarness", () => {
   it("goes the way of a Mac app from the first launch on: a server, its key, the app, and the key taken back", () => {
     const app = PREVIEW_APPS.watch;
     expect(show({ app, scenario: "choosing" })).toContain("On your network");
-    expect(show({ app, scenario: "blocked" })).toContain("macOS doesn't let Watch look on your network.");
+    expect(show({ app, scenario: "blocked" })).toContain("macOS doesn't let Watch look for servers on your network.");
+    expect(show({ app, scenario: "before" })).toContain("Find my server");
+    expect(show({ app, scenario: "kept-away" })).toContain("so it can't reach basil.");
     expect(show({ app, scenario: "key" })).toContain("Make one in Watch on another device");
     expect(show({ app, scenario: "populated" })).toContain("Live, read");
     expect(show({ app, scenario: "offline" })).toContain("Can't reach basil. Last read");
     expect(show({ app, scenario: "unread" })).toContain("Watch on basil.lan doesn't answer.");
     expect(show({ app, scenario: "auth" })).toContain("The access key for basil no longer works. Paste a new one.");
     // Whatever isn't open has nothing of the app around it.
-    for (const scenario of ["choosing", "blocked", "key", "unread", "auth"] as const) expect(show({ app, scenario })).not.toContain("Machines");
+    for (const scenario of ["before", "choosing", "blocked", "key", "kept-away", "unread", "auth"] as const) expect(show({ app, scenario })).not.toContain("Machines");
   });
 
   it("shows what was last read when offline, that nothing was when nothing was, and neither with a refused key", () => {

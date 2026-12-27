@@ -78,7 +78,9 @@ What holds in every app, so none has to see to it:
 - **A row is one address.** Its name is what that address answered, it shows where a key would go, and a key typed there goes there and nowhere else. A server with two names is two rows, each with a key of its own. A bare number or localhost is left out while a name on the list leads to that number and port and nowhere else, unless it was used last or has a key. A name that leads to several numbers, such as one for IPv6 too, leaves the number there: nobody can tell which of them answered.
 - **What a server says about itself takes no other off the list.** Anybody can say another's id (`serverId`, step 1) and name, and must not be able to hide a server with them. So the same id at two addresses is one row only when the person knows the address that stays: the one used last stands for all that say its id, and one with a key for a number or a tunnel, a name before a number, and a number before this computer's own. On the first launch a server and the tunnel to it are two rows, and each shows its address. An address with a key of its own stays too, unless the one it would give way to opens without asking as well. A key goes to the address it was typed for all the same.
 - **"This Mac" is only what the app runs here itself**, as a way in. `localhost` and `127.0.0.1` go by what the server there calls itself, or by the address: a tunnel leads from there to another computer.
-- **macOS may keep the app from the local network.** The app's Info.plist needs `NSLocalNetworkUsageDescription`, and `NSBonjourServices` with its Bonjour type. Leave the permission message to the kit. A refused socket (EHOSTUNREACH, EPERM or EACCES on a Mac on a network) or Bonjour's PolicyDenied (-65570) can mean macOS is still asking. Since 0.5.4, the first screen keeps looking until a fresh refusal after ten seconds. That's a grace period, not a way to read the answer from macOS. The kit checks again while the list is open and starts a fresh search on Allow. Pass `search: discovery.search` as above for the quick socket check; a custom search that only returns `blocked` is retried instead.
+- **macOS may keep the app from the local network.** The app's Info.plist needs `NSLocalNetworkUsageDescription`, and `NSBonjourServices` with its Bonjour type. Leave the words and the way to System Settings to the kit: `FirstScreen` and the shell have both, and an app that has them already gets this without new code. A refused socket (EHOSTUNREACH, EPERM or EACCES on a Mac on a network) or Bonjour's PolicyDenied (-65570) can mean macOS is still asking, so only a fresh refusal after ten seconds counts as a No. That's a grace period, not a way to read the answer from macOS. The kit checks again while the person chooses, once a second after they pressed "Open System Settings", with every new try of a server that is away, and when the window gets the focus. It goes on by itself when access is on. Pass `search: discovery.search` as above for the quick socket check; a custom search that only returns `blocked` is retried instead.
+- **A server that doesn't answer isn't taken for a block, or the other way round.** The problem is `blocked` only when the server is on this Mac's network and macOS refuses the app. It is `no-network` when the Mac isn't on one, and `no-answer` otherwise.
+- **The very first search waits for a press** on "Find my server" (`search: "before"`), so that macOS asks after it. Who has a server from before, or has searched once, sees no new step.
 - **A server that is gone is noticed without the app asking**: after 15 seconds without a word from it the connection asks `check`. So "Live" is wrong for 20 seconds at most, also while an app only waits for events. That is no reading, so `answeredAt` stays as it was.
 - **A 401 reaches the app as it is**, and the request is not sent again. The connection then asks `check` once with the same key. Only when that is refused does the key go and the screen ask for another. After a check, 401s lead to the next one 30 seconds later at the earliest, so a route that always says 401 costs no more than that. `check` has to ask for something that every key the app takes may read, or a good key is forgotten.
 - **Only a good answer counts as read** (2xx or 304), for "read 2 min ago". 502, 503 and 504 reach the app as they are and have the server looked at too, as a 401 does.
@@ -92,6 +94,8 @@ The window's page hears the view and sends back what the person does.
 
 - **With RPC**: `connection.watch((view) => rpc.proxy.send.connection(view))`, one request that calls `connection.act` and answers at once, since what comes of it is in the next view, and one that returns `connection.view()` for a window that has just opened.
 - **Behind the proxy**: `new DesktopProxy({ connection, customRoutes: { routes: { [CONNECTION_PATH]: connectionRoute(connection) } } })`. The page listens with `new EventSource("/_desktop/connection")` and posts actions, as JSON, to the same path.
+
+The view has `permission`, and the actions are `find`, `look`, `open-settings` and `show-in-finder` too. A bridge that lets through only the actions or fields it knows has to know these.
 
 Then this is all of it. `app`, `view` and `onAction` go to the first screen and to `shellConnection`, which makes the shell's `connection` from them:
 
@@ -136,6 +140,47 @@ const connection = { ...shellConnection(opening), readOnly, latencyMs };
 - **A refused key** takes the whole app off the screen, and the first screen asks for another. The app has nothing to do for it. `state: "unauthorized"`, with which the shell itself hides what was read, is only for an app in a browser.
 - **While another server is chosen** the app is still there, out of sight, and "Back" returns to it as it was. The kit's dialogs, search and keys are off then. A listener of the app's own on `window` or `document` asks `useOutOfSight()` first, and one for Escape also leaves an event alone that is `defaultPrevented`.
 - The window: `buildMainWindowOptions` alone. Take `trafficLightOffset` out of the app's config: the kit's `{ x: 10, y: 4 }` puts the Mac's three buttons in the middle of the lane. `sandbox: false` beside those options goes too: it is in them, and why it matters stands beside it in the kit's `window.ts`.
+
+### Permissions of macOS
+
+**The guide beside System Settings.** The app's own window is easily hidden behind System Settings, so a small one stays on top with the steps, until access is on. It never takes the focus. It stands at the right edge of the screen, since macOS tells only native code where System Settings is. In the main process:
+
+```ts
+import { createSettingsGuide } from "@companion/desktop/permissions";
+
+const guide = createSettingsGuide({
+  app: "Notes",
+  url: () => "views://guide/index.html", // Or an address from the proxy, with `proxyOrigin`.
+  open: (options) => new BrowserWindow({ ...options, rpc: guideRpc }),
+  screen: Screen,
+});
+connection.watch((view) => guide.show(view.permission));
+// When the main window closes, and when quitting: guide.close();
+```
+
+The page at that address hears the same view and sends the same actions as the main window's, and has only this in it:
+
+```tsx
+<SettingsGuide app="Notes" subject={{ name: "Notes", icon: mark }} view={view?.permission ?? null} onAction={act} />
+```
+
+**Full Disk Access**, or Local Network in an app without `createConnection`, is a permission of its own:
+
+```ts
+import { createPermission } from "@companion/desktop/permissions";
+
+const disk = createPermission({
+  id: "full-disk-access",
+  subject: { name: "Notes Collector", path: "/Applications/Notes Collector.app" }, // As it stands in the list.
+  parts: [{ id: "messages", label: "Messages", file: messagesDatabase }], // Files that prove it. They are opened, not read.
+  asked: settings.askedForDisk, // Remembered by the app, once the person pressed the button.
+  restart: relaunch, // Only if the app can.
+});
+const off = disk.watch((view) => (send(view), guide.show(view))); // Nothing is checked while nobody listens.
+// The main window's focus and blur: disk.focus(true) and disk.focus(false). Quitting: disk.close().
+```
+
+`<PermissionCard app mark view words onAction={disk.act} />` draws every state. `words` say why, what it opens and what works without it. Put the card away on `{ do: "later" }`. The checks are those of the program that runs them: when a helper needs the access and not the app, the helper checks and `read` hands over what it found. An app with both permissions gives each a guide of its own.
 
 The same app in a browser has no `FirstScreen` and makes `connection` itself, from its own requests: `unknown` while the first answer is awaited, `reconnecting` while it tries again by itself (no strip), `offline` once it did not work, `unauthorized` once the server refused the key. Where nothing has been read yet the page is an `EmptyState` with one sentence: "There is nothing to show until basil answers for the first time." Somebody who hasn't signed in yet gets the app's own sign-in page, without the shell.
 

@@ -18,6 +18,7 @@ import {
 import { FirstScreen } from "../open/FirstScreen.js";
 import { shellConnection } from "../open/shell-connection.js";
 import type { OpenAction, OpenView, ServerView } from "../open/types.js";
+import type { PermissionView } from "../permissions/types.js";
 import { projectSwitcher, type ShellProject } from "../shell/AppSwitcher.js";
 import { AppShell } from "../shell/AppShell.js";
 import type { ConnectionState, ShellBrand, ShellConnection, ShellPlace } from "../shell/types.js";
@@ -35,8 +36,8 @@ import { Icon } from "../primitives/Icon.js";
 import { ExampleAgents } from "./ExampleAgents.js";
 import type { ColorSchemePreference } from "../tokens/color-scheme.js";
 
-/** From the first launch on: "choosing" a server, "blocked" when macOS keeps the app from the network, the "key" for it, and then the app. */
-export const PREVIEW_SCENARIOS = ["choosing", "blocked", "key", "populated", "readonly", "empty", "loading", "offline", "unread", "auth", "error", "conversation", "settings"] as const;
+/** From the first launch on: "before" the first search, "choosing" a server, "blocked" when macOS keeps the app from the network, the "key" for it, "kept-away" when macOS keeps it from the server it had, and then the app. */
+export const PREVIEW_SCENARIOS = ["before", "choosing", "blocked", "key", "kept-away", "populated", "readonly", "empty", "loading", "offline", "unread", "auth", "error", "conversation", "settings"] as const;
 export type PreviewScenario = (typeof PREVIEW_SCENARIOS)[number];
 /** Three widths of a Mac window, and a phone's browser. */
 export type PreviewViewport = "desktop" | "compact" | "narrow" | "phone";
@@ -132,14 +133,20 @@ const viewOfServer = (host: string): ServerView => ({ id: `http://${host}:4400`,
 /** Another one on the network, to choose from. */
 const OTHER = viewOfServer("office.lan");
 
+const LOCAL_NETWORK: PermissionView = { id: "local-network", state: "denied", opens: "privacy", pageName: "Local Network", add: "plus", needsRestart: false };
+
 /** What `createConnection` would say in a Mac app. `behind` is there while another server is chosen from inside the app. */
 function viewOf(scenario: PreviewScenario, server: ServerView, own: ServerView, readAt: string, behind: boolean): OpenView {
   const view: OpenView = { at: "in", server, trying: false, problem: null, answeredAt: readAt, open: { server, turn: 1 }, back: false, found: [own, OTHER], search: "done", ways: [] };
   switch (scenario) {
     case "choosing":
       return { ...view, at: "choosing", server: null, back: behind, open: behind ? view.open : null };
+    case "before":
+      return { ...view, at: "choosing", server: null, open: null, found: [], search: "before", permission: { ...LOCAL_NETWORK, state: "before" } };
     case "blocked":
-      return { ...view, at: "choosing", server: null, open: null, found: [], search: "blocked" };
+      return { ...view, at: "choosing", server: null, open: null, found: [], search: "blocked", permission: LOCAL_NETWORK };
+    case "kept-away":
+      return { ...view, at: "away", problem: "blocked", open: null, permission: LOCAL_NETWORK };
     case "key":
       return { ...view, at: "key", back: true, open: null };
     case "auth":
@@ -298,6 +305,9 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
 
   const onAction = (action: OpenAction) => {
     switch (action.do) {
+      case "find":
+      case "open-settings":
+        return setScenario("choosing");
       case "choose":
         setBehind(active);
         return setScenario("choosing");

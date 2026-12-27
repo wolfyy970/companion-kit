@@ -1,3 +1,4 @@
+import { blockedTitle, turnOnWords } from "../permissions/words.js";
 import type { OpenView, Problem, ServerView } from "./types.js";
 
 export const DEFAULT_SECRET_LABEL = "Access key";
@@ -13,6 +14,10 @@ export function problemWords(problem: Problem, app: string, server: ServerView |
       return "Use https:// for an address outside your network.";
     case "no-answer":
       return "It doesn't answer. Check that it's on, then try again.";
+    case "blocked":
+      return `${blockedTitle(app)}, so it can't tell whether this answers. ${turnOnWords(app)}`;
+    case "no-network":
+      return "This Mac isn't on a network. Connect it, then try again.";
     case "not-it":
       return `There's no ${app} at this address.`;
     case "trouble":
@@ -39,13 +44,8 @@ export function unusedWords(problem: Problem, app: string): string {
   return `${until} It can't be used as it is. Check it, then connect.`;
 }
 
-/**
- * Why nothing on the network can be found, and where that is put right. An address still works: such a request goes by
- * way of a program of macOS's own.
- */
-export function blockedWords(app: string): string {
-  return `macOS doesn't let ${app} look on your network. Allow it in System Settings, Privacy & Security, Local Network. An address you enter works all the same.`;
-}
+/** The card that says so, in one line for a screen reader. */
+export const blockedWords = (app: string): string => `${blockedTitle(app)}. ${turnOnWords(app)}`;
 
 /** What is said in place of an app whose server doesn't open. */
 export function awayWords(view: OpenView, app: string, secretLabel: string): { title: string; text: string } {
@@ -58,6 +58,10 @@ export function awayWords(view: OpenView, app: string, secretLabel: string): { t
       return { title: `Couldn't open ${name}`, text: problemWords("keychain", app, view.server, secretLabel) };
     case "trouble":
       return { title: `${name} has a problem`, text: `${place} answers that something is wrong. It opens by itself when it works again.` };
+    case "blocked":
+      return { title: blockedTitle(app), text: turnOnWords(app) };
+    case "no-network":
+      return { title: `Can't reach ${name}`, text: `This Mac isn't on a network. ${app} opens by itself when it's back on one.` };
     case "not-it":
       return { title: `Can't reach ${name}`, text: `Something else answers at ${view.server?.address}. ${app} opens by itself when it's back.` };
     default:
