@@ -126,6 +126,13 @@ describe("AppShell", () => {
       for (const part of ["Kit", "Queue", "Discussion", "Settings"]) expect(refused).toContain(part);
     });
 
+    it("names the refused password in the sidebar, banner and hidden page", () => {
+      const refused = words(shell({ connection: { state: "unauthorized", secretLabel: "Password" } }));
+      expect(refused.match(/Password refused/g)).toHaveLength(2);
+      expect(refused).toContain("Hidden while the password is refused");
+      expect(refused).toContain("once it accepts the password.");
+    });
+
     it("a refused access key leaves Settings open, where it is put right", () => {
       const settings = said("unauthorized", { activeId: "settings" });
       expect(settings).toContain("Page");
@@ -213,6 +220,10 @@ describe("SettingsShell", () => {
     const html = words(<SettingsShell {...refused} />);
     for (const part of ["Access key refused.", "Change server", "Sign out"]) expect(html).toContain(part);
     for (const part of ["Machines", "Last read", "just now"]) expect(html).not.toContain(part);
+  });
+
+  it("uses the same refusal in Settings", () => {
+    expect(words(<SettingsShell {...base} connection={{ state: "unauthorized", secretLabel: "Password" }} />)).toContain("Password refused.");
   });
 
   it("opens the server's section where the one asked for isn't there", () => {

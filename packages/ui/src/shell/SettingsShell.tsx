@@ -1,7 +1,7 @@
 import { useContext, useState, type ReactNode } from "react";
 import { ComputerDesk01Icon, Plug01Icon, ServerStack01Icon, Sun03Icon } from "@hugeicons/core-free-icons";
 import { NarrowContext } from "./narrow.js";
-import { STATE_WORDS, type ShellConnection } from "./types.js";
+import { stateWords, type ShellConnection } from "./types.js";
 import type { ColorSchemePreference } from "../tokens/color-scheme.js";
 import { ConfirmDialog } from "../confirm/ConfirmDialog.js";
 import { Icon, type IconSvgElement } from "../primitives/Icon.js";
@@ -37,7 +37,7 @@ const COLOR_OPTIONS: ReadonlyArray<{ value: ColorSchemePreference; label: string
 
 /** Where it is connected, and signing out: the same rows in every app. */
 function ServerRows({ connection, account }: Pick<SettingsShellProps, "connection" | "account">) {
-  const { state, serverLabel, address, lastReadAt, latencyMs, readOnly, unencrypted, onChangeServer } = connection;
+  const { state, secretLabel, serverLabel, address, lastReadAt, latencyMs, readOnly, unencrypted, onChangeServer } = connection;
   const [leaving, setLeaving] = useState(false);
   return (
     <>
@@ -45,7 +45,7 @@ function ServerRows({ connection, account }: Pick<SettingsShellProps, "connectio
         title={serverLabel ?? "Connection"}
         description={
           <>
-            {STATE_WORDS[state]}.{" "}
+            {stateWords(state, secretLabel)}.{" "}
             {lastReadAt && state !== "unauthorized" ? (
               <>
                 Last read <When iso={lastReadAt} />.{" "}

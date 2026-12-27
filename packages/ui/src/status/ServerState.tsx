@@ -1,5 +1,5 @@
 import { Key01Icon, RefreshIcon, ViewIcon, WifiOff01Icon } from "@hugeicons/core-free-icons";
-import { STATE_WORDS, type ConnectionState, type ShellConnection } from "../shell/types.js";
+import { stateWords, type ConnectionState, type ShellConnection } from "../shell/types.js";
 import { Icon, type IconSvgElement } from "../primitives/Icon.js";
 import { StatusDot } from "../primitives/StatusBits.js";
 import { When } from "../time.js";
@@ -21,9 +21,9 @@ export interface ServerStateProps {
  * How it is with the server, in one line: "Live, read just now". A dot while all is well, and otherwise a glyph with a
  * shape of its own. `AppShell` puts it under the app's name, and an app has no use for it elsewhere.
  */
-export function ServerState({ connection: { state, serverLabel, readOnly, lastReadAt }, iconOnly = false }: ServerStateProps) {
+export function ServerState({ connection: { state, secretLabel, serverLabel, readOnly, lastReadAt }, iconOnly = false }: ServerStateProps) {
   const live = state === "live";
-  const words = `${STATE_WORDS[state]}${live && readOnly ? ", read only" : ""}`;
+  const words = `${stateWords(state, secretLabel)}${live && readOnly ? ", read only" : ""}`;
   const icon = live ? (readOnly ? ViewIcon : null) : STATE_ICON[state];
   return (
     <span className="ck-server" data-state={state} title={serverLabel ? `${words}: ${serverLabel}` : words}>

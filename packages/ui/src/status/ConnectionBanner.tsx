@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Key01Icon, WifiOff01Icon } from "@hugeicons/core-free-icons";
-import { STATE_WORDS, type ShellConnection } from "../shell/types.js";
+import { stateWords, type ShellConnection } from "../shell/types.js";
 import { Icon, type IconSvgElement } from "../primitives/Icon.js";
 import { Button } from "../primitives/Button.js";
 import { When } from "../time.js";
@@ -26,7 +26,7 @@ function Strip({ icon, headline, children, actions }: { icon: IconSvgElement; he
  * all is well, and nothing while the app tries again by itself: the foot of the sidebar says
  * that. It is the one place that says it: `AppShell` puts it there, in every app.
  */
-export function ConnectionBanner({ state, serverLabel, lastReadAt, problem, trying, onReconnect, onChangeServer, onOpenSettings }: ConnectionBannerProps) {
+export function ConnectionBanner({ state, secretLabel, serverLabel, lastReadAt, problem, trying, onReconnect, onChangeServer, onOpenSettings }: ConnectionBannerProps) {
   const server = serverLabel ?? "the server";
   return (
     // Always there, so that a screen reader hears what comes into it.
@@ -60,7 +60,7 @@ export function ConnectionBanner({ state, serverLabel, lastReadAt, problem, tryi
         </Strip>
       ) : null}
       {state === "unauthorized" ? (
-        <Strip icon={Key01Icon} headline={`${STATE_WORDS.unauthorized}.`} actions={onOpenSettings ? <Button size="sm" onClick={onOpenSettings}>Open Settings</Button> : null}>
+        <Strip icon={Key01Icon} headline={`${stateWords(state, secretLabel)}.`} actions={onOpenSettings ? <Button size="sm" onClick={onOpenSettings}>Open Settings</Button> : null}>
           It no longer opens {server}.
         </Strip>
       ) : null}

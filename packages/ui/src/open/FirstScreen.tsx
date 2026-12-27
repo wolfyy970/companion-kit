@@ -8,12 +8,14 @@ import { Input } from "../primitives/Input.js";
 import { OutOfSight } from "../primitives/out-of-sight.js";
 import { When } from "../time.js";
 import type { FoundServer, OpenAction, OpenView, WayView } from "./types.js";
-import { awayWords, blockedWords, problemWords, unusedWords } from "./words.js";
+import { DEFAULT_SECRET_LABEL, awayWords, blockedWords, problemWords, unusedWords } from "./words.js";
 
 /** What an app gives to the first screen and to `shellConnection` alike. */
 export interface Opening {
   /** What people call the app. */
   app: string;
+  /** What the app asks for, such as "Password". Defaults to "Access key". */
+  secretLabel?: string;
   /** The state as it was last heard. Null until then. */
   view: OpenView | null;
   onAction: (action: OpenAction) => void;
@@ -21,7 +23,7 @@ export interface Opening {
 
 export interface FirstScreenProps extends Opening {
   mark: ReactNode;
-  /** Where a person gets an access key, when it isn't in the app on another device. */
+  /** Where a person gets the secret, when it isn't in the app on another device. */
   keyHint?: string;
   /**
    * The app itself, in its `AppShell`. It stays while its server is away, and the shell says so. It is out of sight
@@ -31,7 +33,8 @@ export interface FirstScreenProps extends Opening {
   children?: ReactNode;
 }
 
-export function FirstScreen({ app, mark, view, onAction, keyHint, children }: FirstScreenProps) {
+export function FirstScreen({ children, ...props }: FirstScreenProps) {
+  const { view } = props;
   const open = children === undefined ? null : view?.open;
   const shown = open && (view?.at === "in" || view?.at === "away");
   return (
@@ -42,7 +45,7 @@ export function FirstScreen({ app, mark, view, onAction, keyHint, children }: Fi
           <OutOfSight.Provider value={!shown}>{children}</OutOfSight.Provider>
         </div>
       ) : null}
-      {!shown && view?.at !== "in" ? <Screen app={app} mark={mark} view={view} onAction={onAction} keyHint={keyHint} /> : null}
+      {!shown && view?.at !== "in" ? <Screen {...props} /> : null}
     </>
   );
 }
@@ -61,10 +64,10 @@ function useFocusBack(trying: boolean) {
   return button;
 }
 
-type Part = { app: string; view: OpenView; onAction: (action: OpenAction) => void };
+type Part = { app: string; secretLabel: string; view: OpenView; onAction: (action: OpenAction) => void };
 
-function Screen({ app, mark, view, onAction, keyHint }: { app: string; mark: ReactNode; view: OpenView | null; onAction: Part["onAction"]; keyHint: string | undefined }) {
-  const title = !view ? `Open ${app}` : view.at === "away" ? awayWords(view, app).title : (view.question?.title ?? `Open ${app}`);
+function Screen({ app, mark, view, onAction, keyHint, secretLabel = DEFAULT_SECRET_LABEL }: FirstScreenProps) {
+  const title = !view ? `Open ${app}` : view.at === "away" ? awayWords(view, app, secretLabel).title : (view.question?.title ?? `Open ${app}`);
   const heading = useRef<HTMLHeadingElement>(null);
   const place = `${view?.at} ${view?.at === "key" ? view.server?.id : ""}`;
   const before = useRef(view?.open ? null : place); // With something open it came in place of the app.
@@ -74,7 +77,7 @@ function Screen({ app, mark, view, onAction, keyHint }: { app: string; mark: Rea
     if (before.current !== place && (!on || on === document.body || on.closest("[hidden]"))) heading.current?.focus();
     before.current = place;
   }, [place]);
-  const part = view && { app, view, onAction };
+  const part = view && { app, view, onAction, secretLabel };
   return (
     <div className="ck-first ck-root" data-at={view?.at ?? "opening"}>
       <div className="ck-first__drag electrobun-webkit-app-region-drag" />
@@ -130,12 +133,12 @@ function Opening({ view, onAction }: { view: OpenView | null; onAction: Part["on
   );
 }
 
-function Away({ app, view, onAction }: Part) {
+function Away({ app, view, onAction, secretLabel }: Part) {
   const again = useFocusBack(view.trying);
   return (
     <section>
       <p className="ck-first__text">
-        {awayWords(view, app).text}
+        {awayWords(view, app, secretLabel).text}
         {view.problem === "no-answer" && view.answeredAt ? (
           <>
             {" "}
@@ -187,7 +190,7 @@ interface Shown {
 /** Stands for the address field where a server or a way in has its id. */
 const ADDRESS = "address";
 
-function Choosing({ app, view, onAction }: Part) {
+function Choosing({ app, view, onAction, secretLabel }: Part) {
   const [held, setHeld] = useState(false);
   const [shown, setShown] = useState<Shown>(view);
   const [typing, setTyping] = useState(false);
@@ -216,7 +219,7 @@ function Choosing({ app, view, onAction }: Part) {
   // went would move the buttons under it.
   const [said, setSaid] = useState<Record<string, string>>({});
   const about = typed ? ADDRESS : pressed;
-  const words = !view.problem || view.trying ? null : view.unused !== undefined ? unusedWords(view.problem, app) : problemWords(view.problem, app, view.server, view.said);
+  const words = !view.problem || view.trying ? null : view.unused !== undefined ? unusedWords(view.problem, app) : problemWords(view.problem, app, view.server, secretLabel, view.said);
   if (words && about && said[about] !== words) setSaid({ ...said, [about]: words });
   const problem = (id: string, name?: string) =>
     said[id] ? (
@@ -384,7 +387,7 @@ function Heard({ app, shown, more }: { app: string; shown: Shown; more: number }
   );
 }
 
-function AskKey({ app, view, onAction, hint }: Part & { hint: string | undefined }) {
+function AskKey({ app, view, onAction, secretLabel, hint }: Part & { hint: string | undefined }) {
   const [key, setKey] = useState("");
   const field = useRef<HTMLInputElement>(null);
   const { server, problem, trying } = view;
@@ -394,7 +397,7 @@ function AskKey({ app, view, onAction, hint }: Part & { hint: string | undefined
     if (problem) field.current?.select();
   }, [problem, trying]);
   if (!server) return null;
-  const words = problem && !trying ? problemWords(problem, app, server) : null;
+  const words = problem && !trying ? problemWords(problem, app, server, secretLabel) : null;
   return (
     <section>
       <ServerCard server={server}>
@@ -409,7 +412,7 @@ function AskKey({ app, view, onAction, hint }: Part & { hint: string | undefined
           if (key.trim() && !trying) onAction({ do: "key", server: server.id, key });
         }}
       >
-        <label htmlFor="ck-first-key">Access key</label>
+        <label htmlFor="ck-first-key">{secretLabel}</label>
         <div className="ck-first__entry">
           <Input
             id="ck-first-key"

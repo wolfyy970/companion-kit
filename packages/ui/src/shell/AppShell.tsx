@@ -18,6 +18,7 @@ import { IconButton } from "../primitives/Button.js";
 import { isUnderADialog } from "../primitives/on-top.js";
 import { useOutOfSight } from "../primitives/out-of-sight.js";
 import { SearchButton } from "../primitives/SearchButton.js";
+import { DEFAULT_SECRET_LABEL } from "../open/words.js";
 import { ConnectionBanner } from "../status/ConnectionBanner.js";
 import { ServerState } from "../status/ServerState.js";
 import { EmptyState } from "../status/States.js";
@@ -110,6 +111,9 @@ function Row({ place, active, collapsed, onSelect }: { place: ShellPlace; active
  */
 function withoutWhatWasRead<Id extends string>(props: AppShellProps<Id>): AppShellProps<Id> {
   const { brand, places, activeId, connection, settings, children } = props;
+  const label = connection.secretLabel ?? DEFAULT_SECRET_LABEL;
+  const secret = label.toLowerCase();
+  const accepted = label === DEFAULT_SECRET_LABEL ? "a key" : `the ${secret}`;
   // What was read goes: the saved connections too, and the switcher with them.
   const { saved: _saved, onSwitch: _onSwitch, onRename: _onRename, onForget: _onForget, ...alone } = connection;
   const { switcher: _switcher, ...rest } = props;
@@ -127,8 +131,8 @@ function withoutWhatWasRead<Id extends string>(props: AppShellProps<Id>): AppShe
       ) : (
         <EmptyState
           icon={Key01Icon}
-          title="Hidden while the access key is refused"
-          description={`What was read from ${connection.serverLabel ?? "the server"} comes back once it accepts a key.`}
+          title={`Hidden while the ${secret} is refused`}
+          description={`What was read from ${connection.serverLabel ?? "the server"} comes back once it accepts ${accepted}.`}
         />
       ),
   };

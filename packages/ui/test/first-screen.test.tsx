@@ -17,7 +17,7 @@ const base: OpenView = { at: "choosing", server: null, trying: false, problem: n
 let clean = () => {};
 afterEach(() => clean());
 
-async function show(first: Partial<OpenView>, children?: React.ReactNode) {
+async function show(first: Partial<OpenView>, children?: React.ReactNode, props: { secretLabel?: string } = {}) {
   const actions: OpenAction[] = [];
   const holder = document.createElement("div");
   document.body.append(holder);
@@ -27,7 +27,7 @@ async function show(first: Partial<OpenView>, children?: React.ReactNode) {
     act(async () => {
       view = { ...view, ...next };
       root.render(
-        <FirstScreen app="Notes" mark="N" view={view} onAction={(a) => actions.push(a)}>
+        <FirstScreen {...props} app="Notes" mark="N" view={view} onAction={(a) => actions.push(a)}>
           {children}
         </FirstScreen>,
       );
@@ -244,6 +244,27 @@ describe("the access key", () => {
     expect(s.actions).toEqual([{ do: "key", server: attic.id, key: "key-a" }]);
   });
 
+  for (const [props, label, noun] of [[{}, "Access key", "access key"], [{ secretLabel: "Password" }, "Password", "password"]] as const) {
+    it(`uses ${label} for the field, refusals and Keychain errors`, async () => {
+      const s = await show({ at: "key", server: attic }, undefined, props);
+      expect(s.field(label).id).toBe("ck-first-key");
+      const alert = () => s.holder.querySelector("[role=alert]")?.textContent;
+      await s.draw({ problem: "wrong-key" });
+      expect(alert()).toBe(`This ${noun} doesn't work. Check it and try again.`);
+      await s.draw({ problem: "too-little" });
+      expect(alert()).toBe(`This ${noun} works, but doesn't allow enough. Use one with more access.`);
+      await s.draw({ problem: "taken-back" });
+      expect(alert()).toBe(`The ${noun} for attic no longer works. Paste a new one.`);
+      await s.draw({ problem: "not-kept" });
+      expect(alert()).toBe(`This ${noun} works, but the Keychain didn't take it. Unlock it, then try again.`);
+      const locked = `The Keychain didn't give the ${noun} for attic. Unlock it, then try again.`;
+      await s.draw({ at: "choosing", found: [attic], problem: "keychain" });
+      expect(alert()).toBe(locked);
+      await s.draw({ at: "away" });
+      expect(s.text()).toContain(locked);
+    });
+  }
+
   it("is dropped when the server changes, or the person goes back", async () => {
     const s = await show({ at: "key", server: attic, back: true });
     await s.type("Access key", "key-a");
@@ -340,6 +361,11 @@ describe("the shell of the app", () => {
     const way = say({ at: "away", problem: "way", said: "The data is in use.", server: here, open: { server: here, turn: 1 } });
     expect(way).toMatchObject({ state: "offline", serverLabel: "This Mac", problem: "The data is in use.", unencrypted: false });
     expect(way.address).toBeUndefined();
+  });
+
+  it("uses the opening's label for a locked Keychain", () => {
+    const connection = shellConnection({ app: "Notes", secretLabel: "Board password", view: { ...view, at: "away", problem: "keychain" }, onAction: () => {} });
+    expect(connection.problem).toBe("The Keychain didn't give the board password for attic. Unlock it, then try again.");
   });
 
   it("knows what others could read along", () => {
