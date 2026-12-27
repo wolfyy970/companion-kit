@@ -186,7 +186,24 @@ describe("AppShell in the DOM", () => {
         ...more,
       });
 
-    it("is a button beside the app's name that opens the list; the one that is open is checked and nothing switches by itself", () => {
+    it("keeps a keyboard-accessible icon button in the collapsed rail", () => {
+      const { all, named, close } = withSaved([]);
+      act(() => named("Collapse the sidebar").click());
+      const trigger = all(".ck-rail[data-collapsed] .ck-switcher__button")[0]!;
+      expect(trigger.title).toContain("attic");
+      expect(trigger.textContent).toBe("");
+      expect(trigger.querySelector("svg")).toBeTruthy();
+      act(() => trigger.click());
+      const menu = all('[role="menu"]')[0]!;
+      key(menu, "Escape");
+      expect(all('[role="menu"]')).toHaveLength(0);
+      expect(win.document.activeElement as unknown as HTMLElement).toBe(trigger);
+      act(() => named("Expand the sidebar").click());
+      expect(all(".ck-rail__switcher .ck-switcher__button")[0]!.textContent).toBe("attic");
+      close();
+    });
+
+    it("is a button below the app's name that opens the list; the one that is open is checked and nothing switches by itself", () => {
       const did: string[] = [];
       const { all, named, close } = withSaved(did);
       const trigger = named("Kit: attic. Switch connection");

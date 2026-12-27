@@ -97,6 +97,14 @@ export interface ShellSwitcherItem {
   canForget?: boolean;
 }
 
+export interface ShellSwitcherAction {
+  id: string;
+  label: string;
+  detail?: string;
+  icon?: IconSvgElement;
+  onSelect: () => void;
+}
+
 /**
  * What the App Switcher switches between, when it isn't the connection's saved servers: a Mac app's saved connections
  * are filled in from `connection.saved` (see `ShellConnection`), and an app with a list of its own passes this.
@@ -112,6 +120,8 @@ export interface ShellSwitcher {
   onAdd?: () => void;
   addLabel?: string;
   addDetail?: string;
+  /** Additional commands after the primary add action, also available in the command palette. */
+  extraActions?: ReadonlyArray<ShellSwitcherAction>;
   onRename?: (id: string, name: string) => void;
   onForget?: (id: string) => void;
   /** What a row's forget button says it does: "Remove basil from saved connections". */

@@ -48,6 +48,8 @@ describe("SSR safety (no window during render)", () => {
         <p>Body</p>
       </AppShell>,
     );
+    expect(html).toContain("ck-rail__switcher");
+    expect(html).toContain('ck-switcher__current">attic<');
     expect(html).toContain("ck-switcher__button");
     expect(html).toContain('aria-haspopup="menu"');
     expect(html).toContain('aria-expanded="false"');
@@ -70,6 +72,8 @@ describe("SSR safety (no window during render)", () => {
   it("PreviewHarness renders cleanly without window and defaults to the populated scenario", () => {
     const html = renderToStaticMarkup(<PreviewHarness />);
     expect(html).toContain("ck-preview");
+    expect(html).toContain('ck-switcher__current">Storefront<');
+    expect(html).not.toContain("Add a project…");
     expect(html).toContain('data-scenario="populated"');
     expect(html).toContain('data-viewport="desktop"');
   });

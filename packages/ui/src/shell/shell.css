@@ -193,26 +193,52 @@
   font-size: 11.5px;
 }
 
-/* ---------- app switcher: saved connections, one press away ----------
- * The app's name stays the app's. Beside it a small button with two arrows opens the list of saved connections: the
- * one that is open is checked, and one press on another opens that one. A menu, so it is only over the page, and
- * only a press switches. */
+/* ---------- app switcher ---------- */
+.ck-rail__switcher {
+  flex: none;
+  margin: 0 var(--space-sm) var(--space-xs);
+}
+
+.ck-rail[data-collapsed] .ck-rail__switcher {
+  align-self: center;
+}
+
 .ck-switcher {
   position: relative;
-  flex: none;
-  display: inline-flex;
+  min-width: 0;
 }
 
 .ck-switcher__button {
-  display: inline-grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  min-height: 34px;
+  padding: 0 var(--space-sm);
+  border: 1px solid var(--color-border, var(--color-hairline));
   border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-muted);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
   cursor: pointer;
+}
+
+.ck-switcher__button[data-compact] {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  justify-content: center;
+}
+
+.ck-switcher__current {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ck-switcher__button:hover,
@@ -236,7 +262,10 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  width: 264px;
+  width: min(300px, 100vw - 2 * var(--space-sm));
+  max-height: calc(100dvh - 100px - var(--titlebar-height));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-xs);
   border-radius: var(--radius-lg);
   background: var(--color-surface);
@@ -245,6 +274,10 @@
   color: var(--color-ink);
   font-family: var(--font-sans);
   font-size: 13px;
+}
+
+.ck-switcher__menu > * {
+  flex: none;
 }
 
 .ck-switcher__head {
@@ -330,13 +363,18 @@
   font-size: 11.5px;
 }
 
+.ck-switcher__current-icon,
 .ck-switcher__glyph {
+  color: var(--color-muted);
   display: block;
   flex: none;
 }
 
 /* A count or a quiet word at the right of a row: it never pushes the name it belongs to. */
 .ck-switcher__badge {
+  max-width: 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   flex: none;
   padding: 1px var(--space-xs);
   border-radius: var(--radius-full);
@@ -413,24 +451,44 @@
   border-top: 1px solid var(--color-hairline);
 }
 
-.ck-switcher__other .ck-switcher__name {
-  font-weight: 400;
-  color: var(--color-muted);
+.ck-switcher__other {
+  width: 100%;
 }
 
-.ck-switcher__other:hover .ck-switcher__name {
+.ck-switcher__other:first-child,
+.ck-switcher__other:hover {
   color: var(--color-ink);
 }
 
-/* In the top bar of a narrow window it is a button like the others, and the menu drops from the bar. */
-.ck-topbar__switch .ck-switcher__button {
-  width: 40px;
-  height: 40px;
+.ck-switcher__other:hover {
+  background: var(--color-well);
 }
 
-.ck-topbar__switch .ck-switcher__menu {
-  right: 0;
+/* Anchor the popover to the whole bar so trailing controls cannot push it off-screen. */
+.ck-topbar__switch {
+  flex: 2;
+  min-width: 0;
+  max-width: 200px;
+}
+
+.ck-topbar .ck-switcher {
+  position: static;
+}
+
+.ck-topbar .ck-switcher__button {
+  min-height: 32px;
+  gap: var(--space-xs);
+  border-radius: var(--radius-full);
+}
+
+.ck-topbar .ck-switcher__button :is(.ck-switcher__current-icon, .ck-switcher__badge) {
+  display: none;
+}
+
+.ck-topbar .ck-switcher__menu {
+  right: var(--space-sm);
   left: auto;
+  max-width: calc(100% - 2 * var(--space-sm));
 }
 
 /* The sign stands under the middle of the icons, and the words begin where the labels do. */
