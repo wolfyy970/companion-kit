@@ -348,3 +348,47 @@ func at(t *testing.T, url, key, body string, session ...string) (int, string) {
 	}
 	return resp.StatusCode, string(raw)
 }
+
+func TestRegisterWithoutHTTPServer(t *testing.T) {
+	tool := RegisterTool()
+	schema, err := json.Marshal(tool.InputSchema)
+	if err != nil || tool.Name != "register" || !tool.Annotations.IdempotentHint || !strings.Contains(string(schema), `"apps"`) {
+		t.Fatalf("register definition: %+v, %v", tool, err)
+	}
+	st := store(t)
+	k, raw, err := st.AgentKey(access.Read, "Owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const session = "test-session"
+	call := func(key access.Key, args string, failed bool, want string) {
+		t.Helper()
+		got, err := CallRegister(st, key, session, json.RawMessage(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := got.Content[0].(*mcp.TextContent).Text
+		if got.IsError != failed || !strings.Contains(text, want) || text != string(got.StructuredContent.(json.RawMessage)) || strings.Contains(text, raw) {
+			t.Fatalf("unexpected register result: %s (error: %t)", text, got.IsError)
+		}
+	}
+	call(access.Key{Access: access.Owner}, "", true, `"error"`)
+	call(k, "", false, `"known_apps":[]`)
+	call(k, `{"agent":42}`, true, "send text")
+	const args = `{"apps":[{"name":"Shop"}],"agent":"reader","runs_in":"terminal"}`
+	call(k, args, true, "needs WRITE access")
+	if _, err := st.AddProject("shop", "Shop"); err != nil {
+		t.Fatal(err)
+	}
+	call(k, args, false, `"agent":"agent_`)
+	r := httptest.NewRequest("POST", "/mcp", nil)
+	r.Header.Set("Authorization", "Bearer "+raw)
+	r.Header.Set(sessionHeader, session)
+	if who, err := st.Caller(r); err != nil || who.Holder != "reader" || !slices.Equal(who.Apps, []string{"shop"}) {
+		t.Fatalf("session: %+v, %v", who, err)
+	}
+	if _, _, err := st.NewAgentKey(access.Read, true, "Owner"); err != nil {
+		t.Fatal(err)
+	}
+	call(k, args, true, `"error"`)
+}
