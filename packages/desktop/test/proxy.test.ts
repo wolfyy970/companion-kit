@@ -351,3 +351,30 @@ test("longest matching custom route key wins", async () => {
     proxy.stop();
   }
 });
+
+test("issueUnlockUrl allows /guide and sanitizes disallowed paths to /", async () => {
+  const proxy = new DesktopProxy({
+    connection: openOn(null),
+    now: () => 1000,
+  });
+  const origin = proxy.start();
+  try {
+    const guideCode = new URL(proxy.issueUnlockUrl("/guide")).searchParams.get("code")!;
+    const guideRes = await proxy.handle(
+      new Request(`${origin}/_desktop/unlock?code=${guideCode}`, { headers: { host: `127.0.0.1:${proxy.port}` } }),
+    );
+    expect(guideRes.status).toBe(302);
+    expect(guideRes.headers.get("location")).toBe("/guide");
+
+    for (const badPath of ["/evil", "//evil.com"]) {
+      const badCode = new URL(proxy.issueUnlockUrl(badPath)).searchParams.get("code")!;
+      const badRes = await proxy.handle(
+        new Request(`${origin}/_desktop/unlock?code=${badCode}`, { headers: { host: `127.0.0.1:${proxy.port}` } }),
+      );
+      expect(badRes.status).toBe(302);
+      expect(badRes.headers.get("location")).toBe("/");
+    }
+  } finally {
+    proxy.stop();
+  }
+});
