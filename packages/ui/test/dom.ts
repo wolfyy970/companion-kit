@@ -70,7 +70,10 @@ export function installDOM() {
       else g[key] = saved[key];
     }
     // A later SSR test must not inherit the popup library's cached browser detection.
-    jest.resetModules();
+    // On Bun versions without resetModules, the test script runs each DOM file separately.
+    if (typeof (jest as { resetModules?: () => void }).resetModules === "function") {
+      jest.resetModules();
+    }
   });
   return win;
 }
