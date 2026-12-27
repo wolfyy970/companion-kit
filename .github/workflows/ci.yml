@@ -5,50 +5,136 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# Release checks these job and step names in the latest main push attempt.
 jobs:
   bun:
     name: Build, Test & Lint (Bun)
     runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.plan.outputs.go }}
+      node: ${{ steps.plan.outputs.node }}
+      full: ${{ steps.plan.outputs.full }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-      - run: bun install
-      - run: bun run build
-      - run: bun run typecheck
-      - run: bun run test
-      - run: bun run lint
-      - run: node scripts/pack-release.mjs --check
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Select checks
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bun scripts/ci/affected.mjs plan
+      - name: Install
+        if: steps.plan.outputs.bun != 'false'
+        run: bun install
+      - name: Build
+        if: steps.plan.outputs.bun != 'false'
+        run: bun scripts/ci/affected.mjs build
+      - name: Typecheck
+        if: steps.plan.outputs.bun != 'false'
+        run: bun scripts/ci/affected.mjs typecheck
+      - name: CI fixtures
+        if: steps.plan.outputs.full != 'false'
+        run: |
+          bun scripts/ci/affected.test.mjs
+          node scripts/ci/release.test.mjs
+      - name: Test
+        if: steps.plan.outputs.bun != 'false'
+        run: bun scripts/ci/affected.mjs test
+      - name: Lint
+        if: steps.plan.outputs.bun != 'false'
+        run: bun run lint
+      - name: Pack hygiene
+        run: node scripts/pack-release.mjs --check
 
   go:
     name: Go
+    needs: bun
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.bun.outputs.go != 'false') }}
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: go
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Setup Go
+        id: setup
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
-      - run: test -z "$(gofmt -l .)"
-      - run: go mod tidy -diff
-      - run: go vet ./...
-      - run: go test -race -count=1 ./...
+          cache: false
+      - name: Restore main race results
+        if: github.event_name == 'pull_request' && needs.bun.outputs.full == 'false'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/go-build
+          key: race-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup.outputs.go-version }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-${{ github.event.pull_request.base.sha }}
+      - name: Build
+        run: go build ./...
+      - name: Format
+        run: |
+          files=$(gofmt -l .)
+          test -z "$files" || { printf '%s\n' "$files"; exit 1; }
+      - name: Tidy
+        run: go mod tidy -diff
+      - name: Vet
+        run: go vet ./...
+      - name: Race tests
+        shell: bash
+        env:
+          FULL: ${{ github.event_name == 'push' || needs.bun.outputs.full != 'false' }}
+        run: |
+          if [[ "$FULL" == true ]]; then
+            # -count=1 would prevent saving these fresh successes for PRs.
+            go clean -testcache
+            go test -race ./...
+          else
+            # Go tracks imports and embed inputs, not the shell commands in the guide.
+            packages=$(go list ./... | grep -v '/go/accesscheck$')
+            mapfile -t cached <<< "$packages"
+            go test -race "${cached[@]}"
+            go test -race -count=1 ./accesscheck
+          fi
+      - name: Save main race results
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/go-build
+          key: race-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup.outputs.go-version }}-${{ hashFiles('go/go.mod', 'go/go.sum') }}-${{ github.sha }}
 
   node-pnpm:
     name: Dual-Runtime Smoke Test (Node 22 + pnpm)
+    needs: bun
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.bun.outputs.node != 'false') }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 10
-      - uses: actions/setup-node@v4
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
-      - run: pnpm install --no-frozen-lockfile
-      - run: pnpm -r run build
+          package-manager-cache: false
+      - name: Install
+        run: pnpm install --no-frozen-lockfile
+      - name: Build
+        run: pnpm -r run build
       - name: Verify compiled ESM imports under Node
         run: |
           node --input-type=module -e '

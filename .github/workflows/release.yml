@@ -5,24 +5,39 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      reason:
+        description: Reason for running all release checks
+        type: string
+        required: true
 
 permissions:
-  contents: write
+  contents: read
+  actions: read
 
 jobs:
   release:
-    name: Build, Verify, Pack & Publish
+    name: Build, Verify & Pack
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Require a reason for manual runs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REASON: ${{ inputs.reason }}
+        run: node -e 'if (!process.env.REASON.trim()) throw Error("A reason is required")'
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: latest
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
+          package-manager-cache: false
 
       - name: Verify tag matches package versions
         if: github.ref_type == 'tag'
@@ -43,17 +58,18 @@ jobs:
           done
           echo "Tag $tag matches packages/{ui,desktop,lint}/package.json."
 
+      - name: Wait for complete main push CI
+        if: github.ref_type == 'tag'
+        timeout-minutes: 12
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/release.mjs verify
+
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go/go.mod
-          cache-dependency-path: go/go.sum
-
-      - name: Go
-        working-directory: go
-        run: |
-          go vet ./...
-          go test -race -count=1 ./...
+          cache: false
 
       - name: Install (Bun)
         run: bun install
@@ -63,6 +79,12 @@ jobs:
 
       - name: Typecheck
         run: bun run typecheck
+
+      - name: Go
+        working-directory: go
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
 
       - name: Test
         run: bun run test
@@ -199,31 +221,46 @@ jobs:
           node smoke.mjs
           ./node_modules/.bin/companion-lint --version
 
-      - name: Publish GitHub Release
+      - name: Pass verified tarballs to publishing
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            release-dist/*.tgz
+            release-dist/SHA256SUMS.txt
+
+  publish:
+    needs: release
+    if: github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-${{ github.run_attempt }}
+          path: release-dist
+      - name: Verify downloaded assets
+        working-directory: release-dist
+        run: sha256sum --strict --check SHA256SUMS.txt
+      - name: Recheck main CI and tags, then publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
-            echo "Not a tag push; skipping release publish."
-            exit 0
-          fi
+          node scripts/ci/release.mjs publish
+          tag="$GITHUB_REF_NAME"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" release-dist/*.tgz release-dist/SHA256SUMS.txt --clobber
           else
-            gh release create "$tag" release-dist/*.tgz release-dist/SHA256SUMS.txt \
+            gh release create "$tag" release-dist/*.tgz release-dist/SHA256SUMS.txt --verify-tag \
               --title "companion-kit $tag" \
               --notes "Companion Kit $tag release tarballs. Install from the tarball URLs below and verify with SHA256SUMS.txt."
           fi
-
-      - name: Tag the Go module
-        run: |
-          set -euo pipefail
-          if [ "${GITHUB_REF_TYPE:-}" != "tag" ]; then
-            echo "Not a tag push; nothing to tag."
-            exit 0
-          fi
-          # Go finds a module in a subfolder by a tag with the folder's name in front.
-          git tag "go/${GITHUB_REF_NAME}" "$GITHUB_SHA"
-          git push origin "refs/tags/go/${GITHUB_REF_NAME}"
