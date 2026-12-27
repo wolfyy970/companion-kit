@@ -224,6 +224,18 @@ export function createConnection(o: ConnectionOptions) {
   let allowed = false;
   /** Whether the window has the focus. Without a word about it, it has. */
   let focused = true;
+  /** The host reports native window focus directly; once seen, web-view focus events are ignored. */
+  let nativeFocus = false;
+
+  function applyFocus(has: boolean): void {
+    focused = has;
+    back.over();
+    if (!has) return;
+    if (sent) back.seen();
+    // Straight after macOS's question an Allow may not count yet, so that gets a moment.
+    if (blocked) probeNow();
+    else if (refusal.on()) probeNow(PROBE_AGAIN_MS.asking);
+  }
   /** System Settings was opened for it. `sends` counts how often. */
   let sent = false;
   let sends = 0;
@@ -1023,14 +1035,10 @@ export function createConnection(o: ConnectionOptions) {
         void look();
         return tell();
       case "look":
-        focused = true;
-        back.over();
-        if (sent) back.seen();
-        // Straight after macOS's question an Allow may not count yet, so that gets a moment.
-        return blocked ? probeNow() : refusal.on() ? probeNow(PROBE_AGAIN_MS.asking) : undefined;
+        if (!nativeFocus) applyFocus(true);
+        return;
       case "look-away":
-        focused = false;
-        back.over();
+        if (!nativeFocus) applyFocus(false);
         return;
       case "open-settings":
         // What couldn't be opened isn't said to be open.
@@ -1109,6 +1117,13 @@ export function createConnection(o: ConnectionOptions) {
     view,
     act,
 
+    /** The main window got the focus, or lost it. Preferred over the web view's events, which macOS can miss. */
+    focus(has: boolean): void {
+      if (closed) return;
+      nativeFocus = true;
+      applyFocus(has);
+    },
+
     /** Tells what is shown, now and at every change, until it is called off. */
     watch(watcher: (view: OpenView) => void): () => void {
       const again = unseen();
@@ -1116,7 +1131,7 @@ export function createConnection(o: ConnectionOptions) {
       watched = true;
       watcher(view());
       if (again) {
-        focused = true; // A new window. It says so itself when it hasn't.
+        if (!nativeFocus) focused = true; // A new window. It says so itself when it hasn't.
         if (now.at === "choosing" && search !== "before") void look();
         if (blocked || refusal.on()) probeNow();
       }

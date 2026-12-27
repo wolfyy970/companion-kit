@@ -165,8 +165,13 @@ const guide = createSettingsGuide({
   screen: Screen,
 });
 connection.watch((view) => guide.show(view.permission));
+// The main window's native focus and blur, both: macOS WKWebView can miss `window.focus` after the guide was active.
+mainWindow.on("focus", () => connection.focus(true));
+mainWindow.on("blur", () => connection.focus(false));
 // When the main window closes, and when quitting: guide.close();
 ```
+
+Electrobun's `BrowserWindow` already accepts the first mouse click in an inactive window (`acceptsFirstMouse:` returns `YES`), so one click on "Show in Finder" works without taking focus from System Settings when the guide opens. An app that hosts the guide in its own native window or panel with a `WKWebView` must override `acceptsFirstMouse:` to return `YES` as well, or the first click only activates the window.
 
 The page at that address hears the same view and sends the same actions as the main window's, and has only this in it:
 

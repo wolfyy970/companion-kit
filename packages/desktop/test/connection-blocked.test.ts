@@ -526,3 +526,31 @@ test("M7: System Settings that couldn't be opened isn't said to be open", async 
   expect(t.mac.settings).toBe(1);
   expect(t.see().permission).toMatchObject({ state: "denied" });
 });
+
+test("main-window focus keeps PROMPT_MS, clears waiting steps, and probes on return even when the web view never fires focus", async () => {
+  const t = setUp({ last: last() });
+  // Main window is natively focused at launch; WKWebView falsely reports blur at mount and misses focus on return.
+  t.connection.focus(true);
+  await t.connection.act({ do: "look-away" });
+  await t.connection.start();
+  await t.time.pass(11_000);
+  // PROMPT_MS (10s) applies, not QUESTION_MS (60s).
+  expect(t.see()).toMatchObject({ at: "away", problem: "blocked", permission: { state: "denied" } });
+
+  // Open System Settings, lose focus, then return natively without web-view "look".
+  await t.connection.act({ do: "open-settings" });
+  t.connection.focus(false);
+  await t.time.pass(20_000);
+  expect(t.see().permission).toMatchObject({ state: "waiting", waitsFor: "settings" });
+  t.connection.focus(true);
+  await t.time.pass(11_000);
+  // Steps clear after PROMPT_MS back in the window instead of staying stuck in waiting.
+  expect(t.see().permission).toMatchObject({ state: "denied" });
+
+  // Turned on in System Settings on their own while away (sent=false): native focus probes immediately.
+  t.connection.focus(false);
+  t.mac.blocked = false;
+  t.connection.focus(true);
+  await t.time.pass(500);
+  expect(t.see().at).toBe("in");
+});

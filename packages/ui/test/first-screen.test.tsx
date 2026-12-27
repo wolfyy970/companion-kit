@@ -263,6 +263,17 @@ describe("Local Network", () => {
     }
   });
 
+  it("recovers focus on pointer or keyboard interaction when a web view misses window.focus", async () => {
+    const s = await show({ at: "opening", server: attic, trying: true });
+    await focus("blur");
+    expect(s.actions).toEqual([{ do: "look-away" }]);
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerdown"));
+      window.dispatchEvent(new Event("pointerdown"));
+    });
+    expect(s.actions).toEqual([{ do: "look-away" }, { do: "look" }]);
+  });
+
   it("H4: says what the connection says at once, with the focus just back", async () => {
     const s = await show({ at: "opening", server: attic, trying: true });
     await focus("blur");
