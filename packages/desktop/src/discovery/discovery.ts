@@ -244,7 +244,11 @@ export function createLanDiscovery(config: DiscoveryConfig) {
     return origin ? askOne(origin, source, timeoutMs) : null;
   }
 
-  async function searchAll(hints: string[], heard?: (answered: Answered[]) => void): Promise<{ answered: Answered[]; failed: boolean; blocked: boolean }> {
+  async function searchAll(
+    hints: string[],
+    heard?: (answered: Answered[]) => void,
+    refused?: (probe: () => Promise<boolean>) => void,
+  ): Promise<{ answered: Answered[]; failed: boolean; blocked: boolean }> {
     const sources = new Map<string, DiscoverySource>();
     const answered: Answered[] = [];
 
@@ -265,7 +269,12 @@ export function createLanDiscovery(config: DiscoveryConfig) {
       await Promise.all(urls.map((url) => ask(url, "bonjour")));
       return how;
     });
-    const kept = isBlocked().catch(() => false);
+    // The answer can change while Bonjour or a hint is still outstanding. Let the chooser
+    // check just the socket, without repeatedly starting dns-sd or contacting every server.
+    const kept = isBlocked().catch(() => false).then((blocked) => {
+      if (blocked) refused?.(isBlocked);
+      return blocked;
+    });
     await Promise.all([
       ...(config.mdnsHosts ?? []).map((h) => ask(`http://${h}:${config.defaultPort}`, "mdns")),
       ask(`http://localhost:${config.defaultPort}`, "local"),
@@ -289,9 +298,10 @@ export function createLanDiscovery(config: DiscoveryConfig) {
     /**
      * Every address that answers, each with what was said there and nowhere else. `heard` gets what there is each time
      * another one answers. A search that couldn't be made says so: that is not the same as finding nothing.
+     * On a socket refusal, `refused` gets a way to check if the network is still blocked before the search ends.
      */
-    async search(hints: string[] = [], heard?: (servers: Found[]) => void): Promise<SearchResult> {
-      const { answered, failed, blocked } = await searchAll(hints, heard && ((so) => heard(so.map(found))));
+    async search(hints: string[] = [], heard?: (servers: Found[]) => void, refused?: (probe: () => Promise<boolean>) => void): Promise<SearchResult> {
+      const { answered, failed, blocked } = await searchAll(hints, heard && ((so) => heard(so.map(found))), refused);
       return { servers: answered.map(found), failed, ...(blocked ? { blocked } : {}) };
     },
 

@@ -69,7 +69,8 @@ type Key struct {
 	MadeBy     string     `json:"made_by,omitempty"`
 	MadeAt     time.Time  `json:"made_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
-	// Older marks a key from before this model. Can says what it may do, and
+	// Older marks a key from before this model, which may still be the owner's
+	// own sign-in. Its ID in List must match Who. Can says what it may do, and
 	// Access is empty when none of the four fits: then only the app knows what
 	// it opens, and none of the calls here do.
 	Older bool   `json:"older,omitempty"`

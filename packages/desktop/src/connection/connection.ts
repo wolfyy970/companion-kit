@@ -90,8 +90,8 @@ export interface ConnectionOptions {
    * needs. It is asked without a key first, so a server that wants none is never sent one.
    */
   check: (ask: Ask) => Promise<boolean | "too-little">;
-  /** Looks on the network, and at the addresses given: `search` of the kit's discovery. */
-  search: (hints: string[], heard: (servers: Found[]) => void) => Promise<SearchResult>;
+  /** The kit's `discovery.search`. On a macOS refusal, discovery can offer a quick way to check again. */
+  search: (hints: string[], heard: (servers: Found[]) => void, refused?: (probe: () => Promise<boolean>) => void) => Promise<SearchResult>;
   /** What the app can open by itself. */
   ways?: readonly Way[];
   /** The Authorization header for a key. Bearer unless the app says otherwise. */
@@ -156,6 +156,9 @@ const SAY_ANSWERED_MS = 20_000;
 const SEARCH_FOR_MS = 12_000;
 /** The pause after a search: short while there is nothing to choose from. */
 const SEARCH_AGAIN_MS = { empty: 3000, found: 8000 };
+/** macOS gives the same refusal while the permission question is open as after a No. */
+const PROMPT_MS = 10_000;
+const PROBE_AGAIN_MS = { asking: 400, blocked: 1000 };
 const AGAIN_AFTER_MS = [2000, 3000, 5000, 8000, 15_000];
 /** The longest a saved connection's name may be. */
 export const SAVED_NAME_MAX = 60;
@@ -211,8 +214,10 @@ export function createConnection(o: ConnectionOptions) {
   /** The server used last was open just now, so the first search is about to hear of it. */
   let expected = false;
   let search: OpenView["search"] = "looking";
-  let searching = false;
+  /** When the first of a run of refusals came in, even while the list still says "looking". */
+  let refusedAt: number | undefined;
   let offSearch = () => {};
+  let offProbe: (() => void) | undefined;
 
   /** Starts a new turn: the one before is over, with its requests, its timer and any answer still on its way. */
   function begin(next: Partial<Now>): number {
@@ -228,8 +233,11 @@ export function createConnection(o: ConnectionOptions) {
   function become(next: Partial<Now>): void {
     const was = now.at;
     now = { ...now, ...next };
-    if (now.at !== "choosing") offSearch();
-    else if (was !== "choosing") {
+    if (now.at !== "choosing") {
+      offSearch();
+      stopProbing();
+    } else if (was !== "choosing") {
+      if (search === "blocked") search = "looking";
       void look();
       void lookHere();
     }
@@ -367,37 +375,93 @@ export function createConnection(o: ConnectionOptions) {
     }
   }
 
+  function stopProbing() {
+    offProbe?.();
+    offProbe = undefined;
+    refusedAt = undefined;
+  }
+
+  // Require a fresh refusal after the prompt window. One slow search isn't evidence of a No.
+  function refusal(at: number): "blocked" | "looking" {
+    refusedAt ??= time.now();
+    return at - refusedAt >= PROMPT_MS ? "blocked" : "looking";
+  }
+
+  const probeDelay = () => (search === "blocked" ? PROBE_AGAIN_MS.blocked : PROBE_AGAIN_MS.asking);
+
+  /** Check just the socket between searches and while a slow browse is still under way. */
+  function probeAgain(probe: () => Promise<boolean>) {
+    if (offProbe) return;
+    refusedAt ??= time.now();
+    const check = async () => {
+      const pending = offProbe;
+      const still = await probe().catch(() => undefined);
+      if (offProbe !== pending) return;
+      if (still === false) {
+        // Allow: don't wait for an old browse, or let its answer undo this one.
+        stopProbing();
+        search = "looking";
+        void look();
+        tell();
+        return;
+      }
+      if (still && search !== "blocked" && refusal(time.now()) === "blocked") {
+        search = "blocked";
+        tell();
+      }
+      if (offProbe === pending) offProbe = time.after(probeDelay(), check);
+    };
+    offProbe = time.after(probeDelay(), check);
+  }
+
   /** Searches for as long as the person is choosing. It only ever changes the list. */
   async function look(): Promise<void> {
-    if (closed || searching || now.at !== "choosing") return;
-    searching = true;
+    if (closed || now.at !== "choosing") return;
+    offSearch();
+    const started = time.now();
+    let stale = false;
+    let listening = true;
     let off = () => {};
+    offSearch = () => {
+      stale = true;
+      off();
+    };
+    const refused = (probe: () => Promise<boolean>) => {
+      if (!stale && listening) probeAgain(probe);
+    };
     let latest: Found[] = [];
     const cut = (): SearchResult => ({ servers: latest, failed: true });
     const tooLong = new Promise<SearchResult>((end) => (off = time.after(SEARCH_FOR_MS, () => end(cut()))));
-    let listening = true;
     const heard = (servers: Found[]) => {
-      if (!listening) return;
+      if (stale || !listening) return;
       latest = usable(servers);
-      if (now.at === "choosing" && take(atOnce(latest, !expected))) become({});
+      if (take(atOnce(latest, !expected))) become({});
     };
     const hints = last?.server ? [last.server.id] : [];
-    const { servers: all, failed, blocked } = await Promise.race([o.search(hints, heard).catch(cut), tooLong]);
+    const { servers: all, failed, blocked } = await Promise.race([o.search(hints, heard, refused).catch(cut), tooLong]);
     off();
     listening = false;
-    if (!closed && now.at === "choosing") {
-      const servers = usable(all);
-      take(atOnce(servers, true));
-      // A search that failed says nothing about who is there.
-      if (!failed && !blocked) for (const row of rows) row.missed = servers.some((s) => s.id === row.server.id) ? 0 : row.missed + 1;
-      const rest = servers.filter((server) => !onTheList(server) && addressKind(server) > 0).sort((a, b) => addressKind(a) - addressKind(b));
-      for (const server of rest) if (!(await leftOut(server))) take([server]);
+    if (stale) return;
+    const servers = usable(all);
+    take(atOnce(servers, true));
+    // A search that failed says nothing about who is there.
+    if (!failed && !blocked) for (const row of rows) row.missed = servers.some((s) => s.id === row.server.id) ? 0 : row.missed + 1;
+    const rest = servers.filter((server) => !onTheList(server) && addressKind(server) > 0).sort((a, b) => addressKind(a) - addressKind(b));
+    for (const server of rest) {
+      const skip = await leftOut(server);
+      if (stale) return;
+      if (!skip) take([server]);
     }
-    searching = expected = false;
-    if (closed || now.at !== "choosing") return;
-    search = blocked ? "blocked" : failed ? "failed" : "done";
-    offSearch(); // The person may have left and come back meanwhile.
-    offSearch = time.after(rows.length ? SEARCH_AGAIN_MS.found : SEARCH_AGAIN_MS.empty, () => void look());
+    expected = false;
+    if (blocked || (failed && offProbe)) {
+      if (search !== "blocked") search = refusal(started);
+    } else {
+      stopProbing();
+      search = failed ? "failed" : "done";
+    }
+    // Bonjour alone can report PolicyDenied. Without a socket probe, retry the search itself.
+    const pause = blocked && !offProbe ? probeDelay() : rows.length ? SEARCH_AGAIN_MS.found : SEARCH_AGAIN_MS.empty;
+    off = time.after(pause, () => void look());
     tell();
   }
 
@@ -926,6 +990,7 @@ export function createConnection(o: ConnectionOptions) {
       closed = true;
       begin({});
       offSearch();
+      stopProbing();
       if (opened) remember(); // With the time it last answered. What was only taken over hasn't worked yet.
       forget();
       watching.clear();

@@ -265,17 +265,81 @@ test("nothing takes the one the person knows off the list, and its key goes nowh
   }
 });
 
+test("Allow during the first prompt finds the server without ever saying the network was blocked", async () => {
+  let asking = true;
+  const t = setUp({ hints: [ATTIC], blocked: async () => asking });
+  const seen = new Set<string>();
+  t.connection.watch((v) => seen.add(v.search));
+  await t.connection.start();
+  await t.time.pass(5200);
+  expect([...seen]).toEqual(["looking"]);
+  asking = false;
+  t.net.at.set(ATTIC, server([], { name: "Attic" }));
+  await t.time.pass(500);
+  expect(t.connection.view()).toMatchObject({ search: "done", found: [{ name: "Attic" }] });
+  expect([...seen]).toEqual(["looking", "done"]);
+});
+
+test("a sustained refusal is shown once, and allowing later starts a fresh search even with a slow hint", async () => {
+  let blocked = true;
+  const slow = gate();
+  const t = setUp({ hints: [ATTIC], blocked: async () => blocked });
+  t.net.at.set(ATTIC, async (req, key) => (await slow.shut, server()(req, key)));
+  const seen: string[] = [];
+  t.connection.watch(({ search }) => {
+    if (seen.at(-1) !== search) seen.push(search);
+  });
+  await t.connection.start();
+  await t.time.pass(9900);
+  expect(seen).toEqual(["looking"]);
+  await t.time.pass(300);
+  expect(seen).toEqual(["looking", "blocked"]);
+  expect(t.net.asked.filter((q) => q.origin === ATTIC)).toHaveLength(1);
+  blocked = false;
+  t.net.at.set(ATTIC, server([], { name: "Attic" }));
+  await t.time.pass(1000);
+  expect(t.connection.view()).toMatchObject({ search: "done", found: [{ name: "Attic" }] });
+  slow.open(); // An answer from before Allow must not change the row or bring back the notice.
+  await settle();
+  expect(t.rows()).toEqual([["Attic", "attic.local"]]);
+  expect(seen).toEqual(["looking", "blocked", "looking", "done"]);
+  await t.connection.close();
+  expect(t.time.waiting()).toBe(0);
+});
+
+test("leaving the list cancels the permission check, including an answer still on the way", async () => {
+  const slow = gate();
+  let probes = 0;
+  const t = setUp({ blocked: async () => ++probes === 1 || (await slow.shut, false) });
+  t.net.at.set(ATTIC, server());
+  await t.connection.start();
+  await t.time.pass(500);
+  expect(probes).toBe(2);
+  await t.connection.act({ do: "address", address: ATTIC });
+  slow.open();
+  await t.time.pass(5000);
+  expect(t.connection.view().at).toBe("in");
+  expect(probes).toBe(2);
+  await t.connection.close();
+  expect(t.time.waiting()).toBe(0);
+});
+
 test("macOS not allowing the network is said for as long as it is so, and takes nothing off the list", async () => {
   let blocked = true;
   const t = setUp({ hints: [ATTIC], blocked: async () => blocked });
   t.put("attic.local", "192.168.1.42", server([], { name: "Attic" }));
   await t.connection.start();
   await settle();
+  expect(t.connection.view()).toMatchObject({ search: "looking", found: [{ name: "Attic" }] });
+  await t.time.pass(11_000);
   expect(t.connection.view()).toMatchObject({ search: "blocked", found: [{ name: "Attic" }] });
   t.net.at.delete(ATTIC);
   await t.time.pass(60_000);
+  expect(t.connection.view().search).toBe("blocked");
   expect(t.connection.view().found[0]!.quiet).toBeUndefined(); // Nobody could look.
   blocked = false;
+  await t.time.pass(1000);
+  expect(t.connection.view().search).toBe("done");
   await t.time.pass(60_000);
   expect(t.connection.view()).toMatchObject({ search: "done", found: [{ quiet: true }] });
 });
