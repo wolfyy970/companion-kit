@@ -3,6 +3,8 @@
  * are in @companion/desktop, src/connection/types.ts, which makes them; its test/open-types.ts keeps the two equal.
  */
 
+import type { PermissionView } from "../permissions/types.js";
+
 /** A server as a person sees it. `id` is its address, or a way in, and is what an action names. */
 export interface ServerView {
   id: string;
@@ -38,6 +40,8 @@ export type Problem =
   | "address" // What was typed is not an address.
   | "plain-http" // Plain http to somewhere outside the network.
   | "no-answer"
+  | "blocked" // macOS keeps the app from the network, so it can't tell whether the server answers.
+  | "no-network" // This Mac isn't on one.
   | "not-it" // Something else answers there.
   | "trouble" // It answers that something is wrong with it.
   | "wrong-key"
@@ -89,8 +93,13 @@ export interface OpenView {
   saved?: SavedServer[];
   /** What is on the network. The order never changes while it is shown. */
   found: FoundServer[];
-  /** "blocked": macOS doesn't let the app use the local network. The person has to allow it in System Settings. */
-  search: "looking" | "done" | "failed" | "blocked";
+  /**
+   * "blocked": macOS doesn't let the app use the local network. The person has to allow it in System Settings.
+   * "before": nobody ever searched. The first search makes macOS ask, so it starts with "find".
+   */
+  search: "before" | "looking" | "done" | "failed" | "blocked";
+  /** macOS's Local Network, while there is something to say about it: on the list, or with the problem "blocked". */
+  permission?: PermissionView;
   ways: WayView[];
 }
 
@@ -102,6 +111,15 @@ export type OpenAction =
   | { do: "way"; way: string }
   | { do: "answer"; question: number; answer: string; text?: string }
   | { do: "again" }
+  /** Starts the very first search. */
+  | { do: "find" }
+  /** The window got the focus: macOS may have been told something else meanwhile. */
+  | { do: "look" }
+  /** The window lost the focus. It may be macOS's own question that has it, so nothing is blamed on macOS yet. */
+  | { do: "look-away" }
+  /** Opens System Settings where Local Network is turned on. */
+  | { do: "open-settings" }
+  | { do: "show-in-finder" }
   | { do: "choose" }
   | { do: "back" }
   | { do: "sign-out" }

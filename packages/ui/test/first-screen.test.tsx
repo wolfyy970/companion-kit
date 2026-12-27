@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { installDOM } from "./dom.js";
 import type { OpenAction, OpenView } from "../src/open/types.js";
+import type { PermissionView } from "../src/permissions/types.js";
 
 const page = installDOM();
 
@@ -174,29 +175,13 @@ describe("choosing a server", () => {
     expect(s.heard()).toBe("Found basil, basil.lan.");
   });
 
-  it("doesn't show or announce a refusal under the permission question, even on return from a long one", async () => {
-    const s = await show({});
-    await act(async () => void window.dispatchEvent(new Event("blur")));
-    await s.draw({ search: "blocked" });
-    expect(s.text()).not.toContain("System Settings");
-    expect(s.heard()).toBe("");
-    await act(async () => void window.dispatchEvent(new Event("focus")));
-    expect(s.text()).not.toContain("System Settings");
-    await s.draw({ search: "done", found: [attic] });
-    expect(s.heard()).toBe("Found attic, attic.local.");
-    expect(s.rows()).toEqual(["attic"]);
-  });
-
   it("shows a confirmed refusal and hides it on Allow even while the address field holds the list still", async () => {
     const s = await show({});
-    await act(async () => void window.dispatchEvent(new Event("blur")));
-    await s.draw({ search: "blocked" });
-    await act(async () => void window.dispatchEvent(new Event("focus")));
     await s.draw({ search: "blocked" });
     expect(s.heard()).toContain("System Settings");
     await act(async () => s.field("Enter an address").focus());
     await s.draw({ search: "looking" });
-    expect(s.holder.querySelector(".ck-first__text[data-past]")).not.toBeNull();
+    expect(s.holder.querySelector(".ck-permission__past .ck-permission")).not.toBeNull(); // Its room stays.
     expect(s.heard()).toBe("");
     await s.draw({ search: "done", found: [attic] });
     expect(s.text()).toContain("Show 1 more");
@@ -206,18 +191,139 @@ describe("choosing a server", () => {
   });
 
   it("says that macOS doesn't allow it to look, and where to allow it, with a server on the list and without", async () => {
-    const words = "macOS doesn't let Notes look on your network. Allow it in System Settings, Privacy & Security, Local Network. An address you enter works all the same.";
+    const words = "macOS blocks NotesmacOS doesn't let Notes look for servers on your network.To fix itTurn on Local Network for Notes in System Settings.Without itNotes can't reach servers on your network.Open System Settings";
     const s = await show({ search: "blocked" });
     expect(s.text()).toContain(words);
     expect(s.text()).not.toContain("Still looking");
     s.field("Enter an address"); // That still works, so it is there at once.
-    expect(s.heard()).toBe(words);
+    expect(s.heard()).toBe("macOS blocks Notes. Turn on Local Network for Notes in System Settings.");
+    await s.press("Open System Settings");
+    expect(s.actions).toEqual([{ do: "open-settings" }]);
     await s.draw({ found: [attic] });
     expect(s.rows()).toEqual(["attic"]);
     expect(s.text()).toContain(words);
     expect(s.heard()).toBe("Found attic, attic.local.");
     await s.draw({ search: "done" });
     expect(s.text()).not.toContain("macOS");
+  });
+});
+
+describe("Local Network", () => {
+  const network = (state: PermissionView["state"], more: Partial<PermissionView> = {}): PermissionView => ({ id: "local-network", state, opens: "privacy", pageName: "Local Network", add: "asks", needsRestart: false, ...more });
+  const focus = (type: "focus" | "blur") => act(async () => void window.dispatchEvent(new Event(type)));
+
+  it("is asked for by a press before the very first search, and an address still opens without one", async () => {
+    const s = await show({ search: "before", permission: network("before"), ways: [mac] });
+    expect(s.text()).toBe(
+      "NOpen NotesNotes looks for its server on your network. macOS asks you about that once. Choose Allow.Without itNotes can't reach servers on your network.Find my serverEnter an addressUse this MacKeep notes on this Mac.Set up",
+    );
+    expect(s.heard()).toBe("");
+    await s.press("Find my server");
+    expect(s.actions).toEqual([{ do: "find" }]);
+    await s.draw({ search: "looking", permission: undefined });
+    expect(s.text()).toContain("On your networkLooking…");
+    s.button("Enter an address");
+  });
+
+  it("blocked for a saved server is said in place of no answer, with the way to System Settings", async () => {
+    const s = await show({ at: "away", server: attic, problem: "blocked", permission: network("denied") });
+    expect(s.text()).toBe(
+      "NmacOS blocks NotesYour server may be fine. macOS doesn't let Notes use your network, so it can't reach attic.To fix itTurn on Local Network for Notes in System Settings.Without itNotes can't reach servers on your network.Open System SettingsChoose another",
+    );
+    await s.press("Open System Settings");
+    await s.draw({ permission: network("waiting", { waitsFor: "settings", add: "plus" }) });
+    expect(s.text()).toBe(
+      "NTurn on Local NetworkSystem Settings is open at Privacy & Security.Scroll down and click Local Network.Turn on Notes.Not in the list? Click + and choose Notes.Notes connects by itself once it's on.Open System Settings againChoose another",
+    );
+    await s.press("Open System Settings again");
+    await s.press("Choose another");
+    expect(s.actions).toEqual([{ do: "open-settings" }, { do: "open-settings" }, { do: "choose" }]);
+  });
+
+  it("has a card also from a connection that says nothing about the permission", async () => {
+    const s = await show({ at: "away", server: attic, problem: "blocked" });
+    expect(s.text()).toContain("macOS blocks Notes");
+    s.button("Open System Settings");
+  });
+
+  it("H4: tells when the window gets the focus and when it loses it, also to a question that was there first", async () => {
+    const s = await show({ at: "opening", server: attic, trying: true });
+    await focus("blur");
+    await focus("focus");
+    expect(s.actions).toEqual([{ do: "look-away" }, { do: "look" }]);
+    clean();
+    await focus("focus");
+    expect(s.actions).toHaveLength(2);
+    const { hasFocus } = document;
+    document.hasFocus = () => false;
+    try {
+      expect((await show({ at: "opening", server: attic, trying: true })).actions).toEqual([{ do: "look-away" }]);
+    } finally {
+      document.hasFocus = hasFocus;
+    }
+  });
+
+  it("recovers focus on pointer or keyboard interaction when a web view misses window.focus", async () => {
+    const s = await show({ at: "opening", server: attic, trying: true });
+    await focus("blur");
+    expect(s.actions).toEqual([{ do: "look-away" }]);
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerdown"));
+      window.dispatchEvent(new Event("pointerdown"));
+    });
+    expect(s.actions).toEqual([{ do: "look-away" }, { do: "look" }]);
+  });
+
+  it("H4: says what the connection says at once, with the focus just back", async () => {
+    const s = await show({ at: "opening", server: attic, trying: true });
+    await focus("blur");
+    await focus("focus");
+    await s.draw({ at: "away", trying: false, problem: "blocked", permission: network("denied") });
+    expect(s.text()).toContain("macOS blocks Notes");
+  });
+
+  it("M2: once it is on, nothing beside an address says any more that macOS blocks it", async () => {
+    const s = await show({ search: "blocked", server: office, problem: "blocked", permission: network("denied") });
+    const alert = () => s.holder.querySelector("[role=alert]")!;
+    expect(alert().textContent).toContain("macOS blocks Notes, so it can't tell whether this answers.");
+    expect(alert().hasAttribute("data-past")).toBe(false);
+    await s.draw({ search: "looking", problem: null, permission: network("granted") });
+    expect(s.text()).toContain("Local Network is on.");
+    expect(alert().hasAttribute("data-past")).toBe(true); // Out of sight, and its room stays.
+    expect(s.field("Enter an address").getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("H5.4: a server on this Mac is there above the first search", async () => {
+    const here = { id: "http://localhost:4400", name: "localhost", address: "localhost" };
+    const s = await show({ search: "before", permission: network("before"), found: [here] });
+    expect(s.text()).toContain("NOpen NotesFound alreadylocalhostlocalhostConnectNotes looks for its server");
+    expect([...s.holder.querySelectorAll(".ck-btn--primary")].map((b) => b.textContent)).toEqual(["Find my server"]);
+    await s.press("Connect to localhost, localhost");
+    expect(s.actions).toEqual([{ do: "connect", server: here.id }]);
+  });
+
+  it("says that it is on, above what was found", async () => {
+    const s = await show({ search: "done", found: [attic], permission: network("granted") });
+    expect(s.text()).toContain("On your networkLocal Network is on.attic");
+  });
+
+  it("is said in the shell too, where the button leads to System Settings and not to another try", async () => {
+    const actions: OpenAction[] = [];
+    const say = (view: Partial<OpenView>) => shellConnection({ app: "Notes", view: { ...base, at: "away", server: attic, open: { server: attic, turn: 1 }, ...view }, onAction: (a) => actions.push(a) });
+    const denied = say({ problem: "blocked", permission: network("denied") });
+    expect(denied).toMatchObject({ state: "offline", problem: "macOS blocks Notes." });
+    denied.onOpenSystemSettings!();
+    expect(actions).toEqual([{ do: "open-settings" }]);
+    expect(say({ problem: "blocked", permission: network("waiting", { waitsFor: "settings" }) }).problem).toBe("Turn on Local Network for Notes in System Settings.");
+    const down = say({ problem: "no-answer" });
+    expect(down.problem).toBeUndefined();
+    expect(down.onOpenSystemSettings).toBeUndefined();
+    expect(say({ problem: "no-network" }).problem).toBe("This Mac isn't on a network.");
+  });
+
+  it("without a network blames nobody", async () => {
+    const s = await show({ at: "away", server: attic, problem: "no-network" });
+    expect(s.text()).toBe("NCan't reach atticThis Mac isn't on a network. Notes opens by itself when it's back on one.Try againChoose another");
   });
 });
 

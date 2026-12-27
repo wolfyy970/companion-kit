@@ -1,0 +1,186 @@
+/* A macOS permission: the card, the same inside the first screen, and the guide beside System Settings. */
+.ck-permission {
+  display: grid;
+  gap: var(--space-lg);
+  width: 100%;
+  max-width: 480px;
+  padding: var(--space-xl);
+  background: var(--color-surface);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-xl);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.ck-permission--inset {
+  gap: var(--space-sm);
+  padding: var(--space-lg);
+  background: var(--color-well);
+  border-radius: var(--radius-lg);
+}
+
+/* It was put right while somebody was busy under it: its room stays. */
+.ck-permission__past {
+  visibility: hidden;
+}
+
+.ck-permission :is(h2, h3, p),
+.ck-permission__body :is(p, ol, dl, dd),
+.ck-guide :is(h1, p, ol) {
+  margin: 0;
+  padding: 0;
+}
+
+.ck-permission h2 {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.ck-permission h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ck-permission__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+  padding-bottom: var(--space-lg);
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.ck-permission__mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  background: var(--color-well);
+  border: 1px solid var(--color-hairline);
+  border-radius: var(--radius-lg);
+}
+
+.ck-permission__body {
+  display: grid;
+  gap: var(--space-md);
+  overflow-wrap: anywhere;
+}
+
+.ck-permission__body > p {
+  color: var(--color-muted);
+}
+
+.ck-permission__body > .ck-permission__line {
+  color: var(--color-ink);
+}
+
+.ck-permission__line,
+.ck-permission__working {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-sm);
+}
+
+.ck-permission__line > .ck-dot {
+  transform: translateY(-2px);
+}
+
+.ck-permission__working {
+  align-items: center;
+  color: var(--color-muted);
+}
+
+.ck-permission__small {
+  color: var(--color-muted);
+  font-size: 13px;
+}
+
+.ck-permission__facts {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.ck-permission__facts > div {
+  display: grid;
+  grid-template-columns: 118px 1fr;
+  gap: var(--space-md);
+}
+
+.ck-permission__facts dt {
+  color: var(--color-muted);
+}
+
+.ck-permission__body > .ck-permission__steps,
+.ck-guide .ck-permission__steps {
+  display: grid;
+  gap: var(--space-sm);
+  padding-left: 20px;
+}
+
+.ck-permission__steps strong {
+  font-weight: 600;
+}
+
+.ck-permission__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
+}
+
+@media (max-width: 480px) {
+  .ck-permission {
+    padding: var(--space-lg);
+  }
+
+  .ck-permission__facts > div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
+/* The guide fills its small window, under the lane that moves it. */
+.ck-guide {
+  position: relative;
+  min-height: 100vh;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.ck-guide__drag {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--titlebar-height);
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.ck-guide__body {
+  display: grid;
+  gap: var(--space-lg);
+  justify-items: start;
+  padding: var(--titlebar-height) 20px 20px;
+}
+
+.ck-guide__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.ck-guide h1 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ck-permission__working .ck-spinner {
+    animation-duration: 3s;
+  }
+}

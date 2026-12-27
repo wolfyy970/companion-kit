@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test";
 import { createConnection, settingsStore, type ConnectionOptions } from "../src/connection/index.js";
 import { createLanDiscovery } from "../src/discovery/index.js";
 import * as settings from "../src/host/settings.js";
-import { madeUpTime, memoryKeys, memoryStore, network, server, settle } from "./made-up-network.js";
+import { madeUpMac, madeUpTime, memoryKeys, memoryStore, network, server, settle } from "./made-up-network.js";
 
 const A = "http://attic.local:4400";
 const B = "http://basil.local:4400";
@@ -14,7 +14,7 @@ function fixture() {
   const store = memoryStore(undefined);
   const { map, keys } = memoryKeys();
   const options: ConnectionOptions = {
-    defaultPort: 4400, store, keys, time, fetch: net.fetch,
+    defaultPort: 4400, store, localNetwork: madeUpMac(), keys, time, fetch: net.fetch,
     search: async () => ({ servers: [], failed: false }),
     check: async (ask) => Array.isArray(((await ask("/v1/notes")) as { notes?: unknown } | null)?.notes),
   };

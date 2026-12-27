@@ -1,4 +1,4 @@
-import type { ConnectionKeys, LastServer } from "../src/connection/index.js";
+import type { ConnectionKeys, ConnectionOptions, LastServer } from "../src/connection/index.js";
 import { createLanDiscovery } from "../src/discovery/index.js";
 
 /** Made-up servers behind made-up names. Every request is written down, with the key it carried. */
@@ -60,6 +60,11 @@ export function lan(net: Pick<ReturnType<typeof network>, "fetch">, hints: strin
   });
 }
 
+/** macOS that has nothing against the app, unless a test says so, and never asks. */
+export function madeUpMac(o: ConnectionOptions["localNetwork"] = {}): NonNullable<ConnectionOptions["localNetwork"]> {
+  return { asks: false, online: () => true, blocked: async () => false, reaches: async () => true, openSettings: async () => true, showInFinder: async () => {}, ...o };
+}
+
 export function memoryKeys(start: Record<string, string> = {}) {
   const map = new Map(Object.entries(start));
   const keys: ConnectionKeys = {
@@ -92,6 +97,11 @@ export function madeUpTime(start = Date.parse("2026-12-24T09:41:00Z")) {
       return () => void timers.delete(id);
     },
     waiting: () => timers.size,
+    /** The clock goes on, or back, and nothing runs meanwhile: a Mac that slept, or a clock that was set. */
+    jump(ms: number) {
+      now += ms;
+      if (ms < 0) for (const timer of timers.values()) timer.at += ms;
+    },
     async pass(ms: number) {
       const end = now + ms;
       for (;;) {

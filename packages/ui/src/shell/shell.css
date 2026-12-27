@@ -1880,6 +1880,7 @@
 .ck-banner__actions {
   display: inline-flex;
   gap: var(--space-xs);
+  flex-wrap: wrap;
 }
 
 /* ---------- state screens ---------- */

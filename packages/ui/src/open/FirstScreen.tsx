@@ -6,7 +6,11 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref }
 import { Button } from "../primitives/Button.js";
 import { Input } from "../primitives/Input.js";
 import { OutOfSight } from "../primitives/out-of-sight.js";
+import { PermissionBody, PermissionInset } from "../permissions/PermissionCard.js";
+import type { PermissionAction, PermissionView } from "../permissions/types.js";
+import { Line, contentOf } from "../permissions/words.js";
 import { When } from "../time.js";
+import { useWindowFocus } from "./window-focus.js";
 import type { FoundServer, OpenAction, OpenView, WayView } from "./types.js";
 import { DEFAULT_SECRET_LABEL, awayWords, blockedWords, problemWords, unusedWords } from "./words.js";
 
@@ -35,6 +39,7 @@ export interface FirstScreenProps extends Opening {
 
 export function FirstScreen({ children, ...props }: FirstScreenProps) {
   const { view } = props;
+  useWindowFocus((has) => props.onAction({ do: has ? "look" : "look-away" }));
   const open = children === undefined ? null : view?.open;
   const shown = open && (view?.at === "in" || view?.at === "away");
   return (
@@ -50,6 +55,16 @@ export function FirstScreen({ children, ...props }: FirstScreenProps) {
   );
 }
 
+/** What the person does about Local Network, as the connection knows it. */
+function send(onAction: (action: OpenAction) => void) {
+  return (action: PermissionAction) => {
+    if (action.do === "ask") onAction({ do: "find" });
+    else if (action.do === "open-settings" || action.do === "show-in-finder") onAction(action);
+  };
+}
+
+const LOCAL_NETWORK: PermissionView = { id: "local-network", state: "denied", opens: "privacy", pageName: "Local Network", add: "asks", needsRestart: false };
+
 /**
  * A button that works can't have the focus. Once it is done, and nobody has gone elsewhere meanwhile, whoever pressed
  * it is back on it.
@@ -64,10 +79,16 @@ function useFocusBack(trying: boolean) {
   return button;
 }
 
+/** Over a server that is away. On the way through System Settings it says what to do there. */
+function titleOf(view: OpenView, app: string, secretLabel: string): string {
+  const card = view.problem === "blocked" && view.permission ? contentOf({ app, view: view.permission }) : null;
+  return card?.title ?? awayWords(view, app, secretLabel).title;
+}
+
 type Part = { app: string; secretLabel: string; view: OpenView; onAction: (action: OpenAction) => void };
 
 function Screen({ app, mark, view, onAction, keyHint, secretLabel = DEFAULT_SECRET_LABEL }: FirstScreenProps) {
-  const title = !view ? `Open ${app}` : view.at === "away" ? awayWords(view, app, secretLabel).title : (view.question?.title ?? `Open ${app}`);
+  const title = !view ? `Open ${app}` : view.at === "away" ? titleOf(view, app, secretLabel) : (view.question?.title ?? `Open ${app}`);
   const heading = useRef<HTMLHeadingElement>(null);
   const place = `${view?.at} ${view?.at === "key" ? view.server?.id : ""}`;
   const before = useRef(view?.open ? null : place); // With something open it came in place of the app.
@@ -135,6 +156,14 @@ function Opening({ view, onAction }: { view: OpenView | null; onAction: Part["on
 
 function Away({ app, view, onAction, secretLabel }: Part) {
   const again = useFocusBack(view.trying);
+  const blocked = view.problem === "blocked" ? contentOf({ app, view: view.permission ?? LOCAL_NETWORK, server: view.server?.name }) : null;
+  if (blocked) {
+    return (
+      <section>
+        <PermissionBody content={blocked} onAction={send(onAction)} more={<Button onClick={() => onAction({ do: "choose" })}>Choose another</Button>} />
+      </section>
+    );
+  }
   return (
     <section>
       <p className="ck-first__text">
@@ -185,28 +214,11 @@ function Problem({ children, id, past }: { children: ReactNode; id?: string; pas
 interface Shown {
   found: FoundServer[];
   search: OpenView["search"];
+  permission?: PermissionView | undefined;
 }
 
 /** Stands for the address field where a server or a way in has its id. */
 const ADDRESS = "address";
-
-/** A long permission question may have the window's focus. On return wait for a fresh view, not the refusal underneath it. */
-function useSearch(view: OpenView): OpenView["search"] {
-  const [waiting, setWaiting] = useState<"away" | OpenView | null>(null);
-  useEffect(() => {
-    const away = () => {
-      if (view.search === "looking") setWaiting("away");
-    };
-    const back = () => setWaiting((was) => (was === "away" && view.search === "blocked" ? view : null));
-    window.addEventListener("blur", away);
-    window.addEventListener("focus", back);
-    return () => {
-      window.removeEventListener("blur", away);
-      window.removeEventListener("focus", back);
-    };
-  }, [view]);
-  return view.search === "blocked" && (waiting === "away" || waiting === view) ? "looking" : view.search;
-}
 
 function Choosing({ app, view, onAction, secretLabel }: Part) {
   const [held, setHeld] = useState(false);
@@ -217,17 +229,19 @@ function Choosing({ app, view, onAction, secretLabel }: Part) {
   const worked = useFocusBack(view.trying);
 
   // What is known stays up to date. What would move something waits until nobody is on it.
-  const status = useSearch(view);
-  if (!held && (shown.found !== view.found || shown.search !== status)) setShown({ found: view.found, search: status });
+  const status = view.search;
+  if (!held && (shown.found !== view.found || shown.search !== status || shown.permission !== view.permission)) setShown({ found: view.found, search: status, permission: view.permission });
   const found = held ? shown.found.map((s) => view.found.find((f) => f.id === s.id) ?? s) : view.found;
   const more = view.found.length - found.length;
   const search = held ? shown.search : status;
   const past = search === "blocked" && status !== "blocked";
+  const permission = held ? shown.permission : view.permission;
+  const before = search === "before" ? contentOf({ app, view: permission ?? { ...LOCAL_NETWORK, state: "before" } }) : null;
 
   const pressed = view.server?.id;
   const listed = found.some((s) => s.id === pressed) || view.ways.some((w) => w.id === pressed);
   const typed = !listed && (pressed !== undefined || view.problem !== null);
-  const nobody = search !== "looking" && found.length === 0;
+  const nobody = search !== "looking" && search !== "before" && found.length === 0;
   const open = typing || typed || nobody;
   if (open && !typing) setTyping(true); // Once it is there it stays: somebody may be on their way to it.
 
@@ -241,53 +255,80 @@ function Choosing({ app, view, onAction, secretLabel }: Part) {
   const about = typed ? ADDRESS : pressed;
   const words = !view.problem || view.trying ? null : view.unused !== undefined ? unusedWords(view.problem, app) : problemWords(view.problem, app, view.server, secretLabel, view.said);
   if (words && about && said[about] !== words) setSaid({ ...said, [about]: words });
+  /** macOS was blamed, and that is over. */
+  const isPast = (id: string) => status !== "blocked" && view.problem !== "blocked" && said[id] === problemWords("blocked", app, null, secretLabel);
   const problem = (id: string, name?: string) =>
     said[id] ? (
-      <Problem id={name} past={view.trying && about === id}>
+      <Problem id={name} past={(view.trying && about === id) || isPast(id)}>
         {said[id]}
       </Problem>
     ) : null;
   const busy = (id: string) => view.trying && pressed === id;
   const wait = (e: { currentTarget: HTMLElement; relatedTarget: EventTarget | null }) => setHeld(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget));
+  const list = (
+    <ul className="ck-first__list">
+      {found.map((server) => (
+        <li key={server.id}>
+          <ServerCard server={server} quiet={server.quiet}>
+            <Button
+              ref={pressed === server.id ? worked : undefined}
+              variant={found.length === 1 && !before ? "primary" : "secondary"}
+              pending={busy(server.id)}
+              aria-label={`Connect to ${server.name}, ${server.address}`}
+              onClick={() => onAction({ do: "connect", server: server.id })}
+            >
+              Connect
+            </Button>
+          </ServerCard>
+          {problem(server.id)}
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <>
       {view.saved?.length ? <Saved view={view} onAction={onAction} pressed={pressed} busy={busy} problem={problem} worked={worked} /> : null}
-      <section aria-labelledby="ck-first-network">
-        <div className="ck-first__line">
-          <h2 id="ck-first-network">On your network</h2>
-          {more > 0 ? (
-            <button type="button" className="ck-first__link" onClick={() => setHeld(false)}>
-              Show {more} more
-            </button>
+      {before ? (
+        <>
+          {found.length ? (
+            // Only this Mac's own address was asked so far. A tunnel may lead from there, so it isn't called "This Mac".
+            <section aria-labelledby="ck-first-here">
+              <div className="ck-first__line">
+                <h2 id="ck-first-here">Found already</h2>
+              </div>
+              {list}
+            </section>
           ) : null}
-        </div>
-        {found.length ? (
-          <ul className="ck-first__list">
-            {found.map((server) => (
-              <li key={server.id}>
-                <ServerCard server={server} quiet={server.quiet}>
-                  <Button
-                    ref={pressed === server.id ? worked : undefined}
-                    variant={found.length === 1 ? "primary" : "secondary"}
-                    pending={busy(server.id)}
-                    aria-label={`Connect to ${server.name}, ${server.address}`}
-                    onClick={() => onAction({ do: "connect", server: server.id })}
-                  >
-                    Connect
-                  </Button>
-                </ServerCard>
-                {problem(server.id)}
-              </li>
-            ))}
-          </ul>
-        ) : search === "looking" ? (
-          <Working>Looking…</Working>
-        ) : search === "blocked" ? null : (
-          <p className="ck-first__text">{search === "failed" ? "Couldn't look on your network. Trying again." : `No ${app} found yet. Still looking.`}</p>
-        )}
-        {search === "blocked" ? <p className="ck-first__text" data-past={past || undefined}>{blockedWords(app)}</p> : null}
-      </section>
+          <section>
+            <PermissionBody content={before} onAction={send(onAction)} />
+          </section>
+        </>
+      ) : (
+        <section aria-labelledby="ck-first-network">
+          <div className="ck-first__line">
+            <h2 id="ck-first-network">On your network</h2>
+            {more > 0 ? (
+              <button type="button" className="ck-first__link" onClick={() => setHeld(false)}>
+                Show {more} more
+              </button>
+            ) : null}
+          </div>
+          {permission?.state === "granted" ? <Line tone="ok">{permission.pageName} is on.</Line> : null}
+          {found.length ? (
+            list
+          ) : search === "looking" ? (
+            <Working>Looking…</Working>
+          ) : search === "blocked" ? null : (
+            <p className="ck-first__text">{search === "failed" ? "Couldn't look on your network. Trying again." : `No ${app} found yet. Still looking.`}</p>
+          )}
+          {search === "blocked" ? (
+            <div className={past ? "ck-permission__past" : undefined}>
+              <PermissionInset app={app} view={permission ?? LOCAL_NETWORK} onAction={send(onAction)} />
+            </div>
+          ) : null}
+        </section>
+      )}
       <div className="ck-first__below" onPointerEnter={() => setHeld(true)} onPointerLeave={(e) => setHeld(e.currentTarget.contains(document.activeElement))} onFocus={() => setHeld(true)} onBlur={wait}>
         {open ? (
           <form className="ck-first__form" onSubmit={connect}>
@@ -302,7 +343,7 @@ function Choosing({ app, view, onAction, secretLabel }: Part) {
                 spellCheck={false}
                 value={address}
                 invalid={typed && words !== null}
-                aria-describedby={said[ADDRESS] ? "ck-first-address-problem" : undefined}
+                aria-describedby={said[ADDRESS] && !isPast(ADDRESS) ? "ck-first-address-problem" : undefined}
                 onChange={(e) => setAddress(e.target.value)}
               />
               <Button ref={typed ? worked : undefined} type="submit" pending={typed && view.trying}>
@@ -396,7 +437,7 @@ function Heard({ app, shown, more }: { app: string; shown: Shown; more: number }
     }
     if (search !== "blocked" && told.current.delete("blocked")) setText("");
     if (says.length) return setText(says.join(" "));
-    if (found.length || search === "looking" || told.current.has(search)) return;
+    if (found.length || search === "looking" || search === "before" || told.current.has(search)) return;
     told.current.add(search);
     setText(search === "failed" ? "Couldn't look on your network." : `No ${app} found yet.`);
     // eslint-disable-next-line react-hooks/exhaustive-deps

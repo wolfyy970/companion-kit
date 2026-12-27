@@ -1,5 +1,6 @@
 import type { ShellConnection, ShellSaved } from "../shell/types.js";
 import type { Opening } from "./FirstScreen.js";
+import { turnOnWords } from "../permissions/words.js";
 import type { OpenView } from "./types.js";
 import { DEFAULT_SECRET_LABEL, awayWords } from "./words.js";
 
@@ -26,6 +27,8 @@ export function shellConnection({ app, view, onAction, secretLabel }: Opening): 
     ...(view.answeredAt ? { lastReadAt: view.answeredAt } : {}),
     ...(away ? { problem: problemOf(view, app, secretLabel), trying: view.trying } : {}),
     ...(saved.length ? { saved, onSwitch: (id: string) => onAction({ do: "switch", id }), onRename: (id: string, name: string) => onAction({ do: "rename", id, name }), onForget: (id: string) => onAction({ do: "forget", id }) } : {}),
+    ...(away && view.problem === "blocked" ? { onOpenSystemSettings: () => onAction({ do: "open-settings" }) } : {}),
+    onWindowFocus: (has) => onAction({ do: has ? "look" : "look-away" }),
     onReconnect: () => onAction({ do: "again" }),
     onChangeServer: () => onAction({ do: "choose" }),
   };
@@ -44,6 +47,11 @@ function savedOf(view: OpenView): ShellSaved[] {
 /** Nothing for a server that only doesn't answer: the shell has the words for that. */
 function problemOf(view: OpenView, app: string, secretLabel = DEFAULT_SECRET_LABEL): string | undefined {
   switch (view.problem) {
+    case "blocked":
+      if (view.permission?.state === "waiting") return turnOnWords(app);
+      return `${awayWords(view, app, secretLabel).title}.`;
+    case "no-network":
+      return "This Mac isn't on a network.";
     case "trouble":
       return `${awayWords(view, app, secretLabel).title}.`;
     case "keychain":

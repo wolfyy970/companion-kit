@@ -1,6 +1,6 @@
 {
   "name": "@companion/desktop",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "license": "MIT",
   "type": "module",
   "description": "Modular Electrobun host kit and LAN discovery engine for companion desktop apps.",
@@ -19,6 +19,11 @@
       "types": "./dist/host/index.d.ts",
       "import": "./dist/host/index.js",
       "default": "./dist/host/index.js"
+    },
+    "./permissions": {
+      "types": "./dist/permissions/index.d.ts",
+      "import": "./dist/permissions/index.js",
+      "default": "./dist/permissions/index.js"
     },
     "./scripts/sign-app.sh": "./scripts/sign-app.sh",
     "./scripts/post-build-plist.js": "./dist/scripts/post-build-plist.js"

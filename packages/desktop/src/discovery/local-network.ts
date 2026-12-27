@@ -1,5 +1,5 @@
 import { createSocket } from "node:dgram";
-import { networkInterfaces } from "node:os";
+import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
 
 /** What macOS answers in place of sending. */
 const REFUSALS = ["EHOSTUNREACH", "EPERM", "EACCES"];
@@ -28,8 +28,20 @@ export function sendToEverybody(): Promise<string | undefined> {
   });
 }
 
-/** On a network with others in it. A tunnel such as a VPN's has only its two ends, and nobody to send to. */
-const onANetwork = () => Object.values(networkInterfaces()).some((all) => all?.some((a) => a.family === "IPv4" && !a.internal && a.netmask !== "255.255.255.255"));
+type Interfaces = ReturnType<typeof networkInterfaces>;
+
+/** A VPN's, by the names macOS gives them. Local Network isn't about those. */
+const TUNNEL_RE = /^(utun|ipsec|ppp|tun|tap|wg)\d/;
+/** An address alone, with no network around it: that is a tunnel's too. */
+const ALONE_RE = /^(255\.255\.255\.255|ffff(:ffff){7})$/i;
+
+/** This Mac's addresses that have a network of others around them. */
+export function addressesWithOthers(all: Interfaces = networkInterfaces()): NetworkInterfaceInfo[] {
+  return Object.entries(all).flatMap(([name, list]) => (TUNNEL_RE.test(name) ? [] : (list ?? []).filter((a) => !a.internal && !ALONE_RE.test(a.netmask))));
+}
+
+/** On a network with others in it. An address that a Mac gave itself says that it is on none. */
+export const onANetwork = (all?: Interfaces) => addressesWithOthers(all).some((a) => a.family === "IPv4" && !a.address.startsWith("169.254."));
 
 /**
  * Whether macOS keeps this app from the local network (System Settings, Privacy & Security, Local Network). There is no
@@ -37,7 +49,7 @@ const onANetwork = () => Object.values(networkInterfaces()).some((all) => all?.s
  * "no route to host", although there is a network. So this sends something and looks at the answer. Whatever else
  * goes wrong is not macOS's doing.
  */
-export async function macOSBlocksTheNetwork(o = { platform: process.platform as string, onANetwork, send: sendToEverybody }): Promise<boolean> {
+export async function macOSBlocksTheNetwork(o = { platform: process.platform as string, onANetwork: () => onANetwork(), send: sendToEverybody }): Promise<boolean> {
   if (o.platform !== "darwin" || !o.onANetwork()) return false;
   return REFUSALS.includes((await o.send()) ?? "");
 }

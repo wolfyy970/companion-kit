@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createConnection } from "../src/connection/index.js";
-import { gate, lan, madeUpTime, memoryKeys, memoryStore, network, server, settle, type Answer } from "./made-up-network.js";
+import { gate, lan, madeUpMac, madeUpTime, memoryKeys, memoryStore, network, server, settle, type Answer } from "./made-up-network.js";
 
 /** The list as a person sees it, from the kit's own search on a made-up network: what a server says decides nothing. */
 
@@ -20,6 +20,7 @@ function setUp(o: { last?: string; keys?: Record<string, string>; locked?: boole
   };
   const connection = createConnection({
     defaultPort: 4400,
+    localNetwork: madeUpMac(),
     store: memoryStore(o.last ? { server: { id: o.last, name: "" } } : null),
     keys,
     check: async (ask) => Array.isArray(((await ask("/v1/notes")) as { notes?: unknown } | null)?.notes),

@@ -12,7 +12,7 @@ import {
   type Way,
 } from "../src/connection/index.js";
 import { updateSettings } from "../src/host/index.js";
-import { madeUpTime, memoryKeys, network, server, settle } from "./made-up-network.js";
+import { madeUpMac, madeUpTime, memoryKeys, network, server, settle } from "./made-up-network.js";
 
 const A = "http://attic.local:4400";
 const B = "http://basil.lan:4400";
@@ -50,6 +50,7 @@ function setUp(o: { last?: LastServer | null | undefined; saved?: SavedConnectio
     time,
     ...(ways ? { ways } : {}),
     ...more,
+    localNetwork: madeUpMac(more.localNetwork),
   };
   const connection = createConnection(options);
   return { net, time, store, keys: map, options, connection, see: () => connection.view() };
