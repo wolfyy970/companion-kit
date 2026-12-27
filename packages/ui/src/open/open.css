@@ -193,6 +193,7 @@
   font-size: 13px;
 }
 
+.ck-first__text[data-past],
 .ck-first__problem[data-past] {
   visibility: hidden;
 }

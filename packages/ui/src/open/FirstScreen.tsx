@@ -190,6 +190,24 @@ interface Shown {
 /** Stands for the address field where a server or a way in has its id. */
 const ADDRESS = "address";
 
+/** A long permission question may have the window's focus. On return wait for a fresh view, not the refusal underneath it. */
+function useSearch(view: OpenView): OpenView["search"] {
+  const [waiting, setWaiting] = useState<"away" | OpenView | null>(null);
+  useEffect(() => {
+    const away = () => {
+      if (view.search === "looking") setWaiting("away");
+    };
+    const back = () => setWaiting((was) => (was === "away" && view.search === "blocked" ? view : null));
+    window.addEventListener("blur", away);
+    window.addEventListener("focus", back);
+    return () => {
+      window.removeEventListener("blur", away);
+      window.removeEventListener("focus", back);
+    };
+  }, [view]);
+  return view.search === "blocked" && (waiting === "away" || waiting === view) ? "looking" : view.search;
+}
+
 function Choosing({ app, view, onAction, secretLabel }: Part) {
   const [held, setHeld] = useState(false);
   const [shown, setShown] = useState<Shown>(view);
@@ -199,10 +217,12 @@ function Choosing({ app, view, onAction, secretLabel }: Part) {
   const worked = useFocusBack(view.trying);
 
   // What is known stays up to date. What would move something waits until nobody is on it.
-  const now: Shown = held ? { search: shown.search, found: shown.found.map((s) => view.found.find((f) => f.id === s.id) ?? s) } : view;
-  if (!held && (shown.found !== view.found || shown.search !== view.search)) setShown({ found: view.found, search: view.search });
-  const more = view.found.length - now.found.length;
-  const { found, search } = now;
+  const status = useSearch(view);
+  if (!held && (shown.found !== view.found || shown.search !== status)) setShown({ found: view.found, search: status });
+  const found = held ? shown.found.map((s) => view.found.find((f) => f.id === s.id) ?? s) : view.found;
+  const more = view.found.length - found.length;
+  const search = held ? shown.search : status;
+  const past = search === "blocked" && status !== "blocked";
 
   const pressed = view.server?.id;
   const listed = found.some((s) => s.id === pressed) || view.ways.some((w) => w.id === pressed);
@@ -266,7 +286,7 @@ function Choosing({ app, view, onAction, secretLabel }: Part) {
         ) : search === "blocked" ? null : (
           <p className="ck-first__text">{search === "failed" ? "Couldn't look on your network. Trying again." : `No ${app} found yet. Still looking.`}</p>
         )}
-        {search === "blocked" ? <p className="ck-first__text">{blockedWords(app)}</p> : null}
+        {search === "blocked" ? <p className="ck-first__text" data-past={past || undefined}>{blockedWords(app)}</p> : null}
       </section>
       <div className="ck-first__below" onPointerEnter={() => setHeld(true)} onPointerLeave={(e) => setHeld(e.currentTarget.contains(document.activeElement))} onFocus={() => setHeld(true)} onBlur={wait}>
         {open ? (
@@ -307,7 +327,7 @@ function Choosing({ app, view, onAction, secretLabel }: Part) {
           <WayIn key={way.id} button={pressed === way.id ? worked : undefined} way={way} busy={busy(way.id)} said={busy(way.id) ? view.said : undefined} problem={problem(way.id)} onAction={onAction} />
         ))}
       </div>
-      <Heard app={app} shown={now} more={more} />
+      <Heard app={app} shown={{ found, search: past ? status : search }} more={more} />
     </>
   );
 }
@@ -374,6 +394,7 @@ function Heard({ app, shown, more }: { app: string; shown: Shown; more: number }
       told.current.add(search);
       says.push(blockedWords(app));
     }
+    if (search !== "blocked" && told.current.delete("blocked")) setText("");
     if (says.length) return setText(says.join(" "));
     if (found.length || search === "looking" || told.current.has(search)) return;
     told.current.add(search);

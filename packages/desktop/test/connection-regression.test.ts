@@ -21,6 +21,33 @@ function fixture() {
   return { net, time, store, map, options };
 }
 
+test("Bonjour PolicyDenied alone gets the same grace and a prompt retry, even with a server here", async () => {
+  const { net, time, options } = fixture();
+  let denied = true;
+  net.at.set("http://localhost:4400", server());
+  net.at.set(A, server());
+  const discovery = createLanDiscovery({
+    service: "notes", defaultPort: 4400, fetchImpl: net.fetch,
+    blockedImpl: async () => false,
+    bonjourImpl: async () => ({ urls: denied ? [] : [A], failed: denied, blocked: denied }),
+    ownAddressesImpl: () => ["192.0.2.1"],
+    resolveIpImpl: async () => null,
+  });
+  const c = createConnection({ ...options, search: discovery.search });
+  await c.start();
+  await time.pass(8000);
+  expect(c.view().search).toBe("looking");
+  expect(c.view().found).toHaveLength(1);
+  await time.pass(2500);
+  expect(c.view().search).toBe("blocked");
+  denied = false;
+  await time.pass(1000);
+  expect(c.view().search).toBe("done");
+  expect(c.view().found.map((row) => row.id)).toContain(A);
+  await c.close();
+  expect(time.waiting()).toBe(0);
+});
+
 for (const shared of ["record", "interfaces"]) {
   test(`distinct names and selections through shared ${shared} and separation`, async () => {
     const { net, time, options } = fixture();

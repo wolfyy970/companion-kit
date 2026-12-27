@@ -174,6 +174,37 @@ describe("choosing a server", () => {
     expect(s.heard()).toBe("Found basil, basil.lan.");
   });
 
+  it("doesn't show or announce a refusal under the permission question, even on return from a long one", async () => {
+    const s = await show({});
+    await act(async () => void window.dispatchEvent(new Event("blur")));
+    await s.draw({ search: "blocked" });
+    expect(s.text()).not.toContain("System Settings");
+    expect(s.heard()).toBe("");
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    expect(s.text()).not.toContain("System Settings");
+    await s.draw({ search: "done", found: [attic] });
+    expect(s.heard()).toBe("Found attic, attic.local.");
+    expect(s.rows()).toEqual(["attic"]);
+  });
+
+  it("shows a confirmed refusal and hides it on Allow even while the address field holds the list still", async () => {
+    const s = await show({});
+    await act(async () => void window.dispatchEvent(new Event("blur")));
+    await s.draw({ search: "blocked" });
+    await act(async () => void window.dispatchEvent(new Event("focus")));
+    await s.draw({ search: "blocked" });
+    expect(s.heard()).toContain("System Settings");
+    await act(async () => s.field("Enter an address").focus());
+    await s.draw({ search: "looking" });
+    expect(s.holder.querySelector(".ck-first__text[data-past]")).not.toBeNull();
+    expect(s.heard()).toBe("");
+    await s.draw({ search: "done", found: [attic] });
+    expect(s.text()).toContain("Show 1 more");
+    await s.press("Show 1 more");
+    expect(s.text()).not.toContain("System Settings");
+    expect(s.rows()).toEqual(["attic"]);
+  });
+
   it("says that macOS doesn't allow it to look, and where to allow it, with a server on the list and without", async () => {
     const words = "macOS doesn't let Notes look on your network. Allow it in System Settings, Privacy & Security, Local Network. An address you enter works all the same.";
     const s = await show({ search: "blocked" });
