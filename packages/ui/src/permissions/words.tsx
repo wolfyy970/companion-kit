@@ -115,19 +115,19 @@ export function Steps(about: About) {
   );
 }
 
-/** Whether the app can be added to the list by hand, which is what Finder is for. */
-export const isAddedByHand = (view: PermissionView) => view.add !== "asks";
+/** Whether the app is dragged into the list, which is what Finder is for. */
+export const isDragged = (view: PermissionView) => view.add === "drag";
 
 /** The button for System Settings, and the one for Finder where that is of use. */
 function again(view: PermissionView): CardButton[] {
-  return [{ label: "Open System Settings again", action: { do: "open-settings" } }, ...(isAddedByHand(view) ? [{ label: "Show in Finder", action: { do: "show-in-finder" } as const }] : [])];
+  return [{ label: "Open System Settings again", action: { do: "open-settings" } }, ...(isDragged(view) ? [{ label: "Show in Finder", action: { do: "show-in-finder" } as const }] : [])];
 }
 
 const OPEN: CardButton = { label: "Open System Settings", action: { do: "open-settings" }, main: true };
 
 function network(about: About): CardContent | null {
   const { app, view, words = {}, server } = about;
-  const without = words.without ?? `${app} opens only servers outside your network.`;
+  const without = words.without ?? `${app} can't reach servers on your network.`;
   switch (view.state) {
     case "before":
       return {
@@ -148,7 +148,7 @@ function network(about: About): CardContent | null {
           <>
             <p>System Settings is open at Privacy &amp; Security.</p>
             <Steps {...about} />
-            <Working>{app} connects by itself once it's on.</Working>
+            <Working>{`${app} ${server ? "connects" : "goes on"} by itself once it's on.`}</Working>
           </>
         ),
         buttons: again(view),
@@ -191,7 +191,7 @@ function fullDisk(about: About): CardContent | null {
         text: (
           <>
             <p>
-              {words.why} macOS keeps that locked until you turn on {view.pageName}.
+              {words.why ? `${words.why} macOS keeps that locked` : "macOS keeps some of your files locked"} until you turn on {view.pageName}.
             </p>
             <Facts
               facts={[

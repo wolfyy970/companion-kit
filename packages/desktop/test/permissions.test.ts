@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPermission, type PermissionOptions, type PermissionState } from "../src/permissions/index.js";
+import { createPermission, type PermissionOptions, type PermissionReading, type PermissionState } from "../src/permissions/index.js";
 import { isAtLeast, runningApp, settingsPage } from "../src/permissions/mac.js";
 import { madeUpTime, settle } from "./made-up-network.js";
 
@@ -62,6 +62,8 @@ describe("Local Network", () => {
     expect(t.state()).toBe("waiting");
     t.permission.focus(true);
     await settle();
+    expect(t.state()).toBe("waiting"); // An Allow may take a moment to count.
+    await t.time.pass(1000);
     expect(t.state()).toBe("denied");
     expect(t.time.waiting()).toBe(0);
     await t.permission.act({ do: "ask" }); // macOS asks once.
@@ -92,9 +94,49 @@ describe("Local Network", () => {
     t.permission.focus(true);
     await settle();
     expect(t.state()).toBe("waiting");
-    await t.time.pass(8000);
+    await t.time.pass(9000);
+    expect(t.state()).toBe("waiting");
+    await t.time.pass(2000);
     expect(t.state()).toBe("denied");
     expect(t.time.waiting()).toBe(0);
+  });
+
+  test("H3: who goes back and forth between the app and System Settings keeps the steps", async () => {
+    const t = setUp({ asked: true });
+    await t.time.pass(11_000);
+    await t.permission.act({ do: "open-settings" });
+    for (let i = 0; i < 5; i++) {
+      t.permission.focus(false);
+      await t.time.pass(4000);
+      t.permission.focus(true);
+      await t.time.pass(4000);
+    }
+    t.permission.focus(false);
+    await t.time.pass(60_000);
+    expect(t.seen).toEqual(["checking", "denied", "waiting settings"]);
+  });
+
+  test("M3: a Mac that slept hasn't been refused all that time", async () => {
+    const t = setUp({ asked: true });
+    await t.time.pass(1000);
+    t.time.jump(60_000);
+    await t.time.pass(2000);
+    expect(t.state()).toBe("checking");
+    await t.time.pass(9000);
+    expect(t.state()).toBe("denied");
+  });
+
+  test("M5: without a network nothing is known, and it is looked at again until there is one", async () => {
+    let online = false;
+    const mac = { version: "27.0.1", open: async () => true, onANetwork: () => online };
+    const t = setUp({ asked: true, read: undefined as never, mac });
+    await t.time.pass(30_000);
+    expect(t.seen).toEqual(["checking"]);
+    expect(t.time.waiting()).toBe(1);
+    online = true;
+    if (process.platform === "darwin") return; // What macOS says from here on is for a real Mac.
+    await t.time.pass(1000);
+    expect(t.state()).toBe("granted");
   });
 
   test("granted: one no isn't enough, and a second one a second later is", async () => {
@@ -138,6 +180,10 @@ describe("Local Network", () => {
     await t.time.pass(1000);
     expect(t.state()).toBe("granted");
     stop();
+    const { checks: before } = t.now;
+    t.permission.focus(true);
+    await settle();
+    expect(t.now.checks).toBe(before);
     t.permission.close();
     t.permission.focus(true);
     await settle();
@@ -167,6 +213,60 @@ describe("Full Disk Access", () => {
     expect(t.state()).toBe("granted");
   });
 
+  test("H2: back in the window for Show in Finder, the steps and the button are still there", async () => {
+    const t = disk({ restart: () => {} });
+    await t.permission.act({ do: "open-settings" });
+    t.permission.focus(false);
+    await t.time.pass(20_000);
+    t.permission.focus(true);
+    await t.time.pass(8000);
+    expect(t.permission.view()).toMatchObject({ state: "waiting", waitsFor: "settings", needsRestart: false });
+    await t.permission.act({ do: "show-in-finder" });
+    await t.time.pass(8000);
+    expect(t.state()).toBe("waiting");
+    t.permission.focus(false);
+    await t.time.pass(60_000);
+    expect(t.state()).toBe("waiting");
+  });
+
+  test("L2: each press for System Settings has a number of its own, and is told", async () => {
+    const t = disk();
+    const sent: Array<number | undefined> = [];
+    t.permission.watch((v) => sent.push(v.sent));
+    await t.permission.act({ do: "open-settings" });
+    await t.permission.act({ do: "open-settings" });
+    expect([...new Set(sent)]).toEqual([undefined, 1, 2]);
+  });
+
+  test("M7: System Settings that couldn't be opened isn't said to be open", async () => {
+    const t = disk({ mac: { version: "27.0.1", open: async () => false } });
+    await settle();
+    await t.permission.act({ do: "open-settings" });
+    expect(t.state()).toBe("before");
+  });
+
+  test("L1: a helper says how each part is, and one that fails at first is asked again", async () => {
+    let fails = true;
+    const said: PermissionReading = { state: "partly", parts: [{ id: "messages", label: "Messages", on: false }, { id: "safari", label: "Safari", on: true }] };
+    const t = disk({ read: async () => (fails ? Promise.reject(new Error("not yet")) : said) });
+    await t.time.pass(3000);
+    expect(t.state()).toBe("checking");
+    fails = false;
+    await t.time.pass(1000);
+    expect(t.permission.view()).toMatchObject(said);
+  });
+
+  test("L4: nothing is checked before anybody listens", async () => {
+    let checks = 0;
+    const permission = createPermission({ id: "full-disk-access", subject: { name: "Notes", path: "/Applications/Notes.app" }, read: async () => (checks++, "granted"), time: madeUpTime() });
+    permission.focus(true);
+    await settle();
+    expect(checks).toBe(0);
+    permission.watch(() => {});
+    await settle();
+    expect([checks, permission.view().state]).toEqual([1, "granted"]);
+  });
+
   test("an address that macOS can't open is followed by the next", async () => {
     const tried: string[] = [];
     const t = disk({ mac: { version: "15.3.1", open: async ([address]) => tried.push(address!) > 1 } });
@@ -186,7 +286,7 @@ describe("Full Disk Access", () => {
       expect(t.permission.view()).toMatchObject({ state: "before", needsRestart: false });
       await t.permission.act({ do: "open-settings" });
       t.permission.focus(true);
-      await settle();
+      for (let i = 0; i < 12; i++) await t.time.pass(1000);
       expect(t.permission.view()).toMatchObject({ state: "denied", needsRestart: true, parts: [{ id: "a", label: "Messages", on: false }] });
       await t.permission.act({ do: "restart" });
       expect(restarts).toBe(1);

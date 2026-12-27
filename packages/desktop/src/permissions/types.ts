@@ -19,6 +19,8 @@ export interface PermissionView {
   state: PermissionState;
   /** While waiting: for the answer to macOS's question, or for the switch in System Settings. */
   waitsFor?: "answer" | "settings";
+  /** While waiting for System Settings: how often it was opened. A new number is a new press, and brings back a guide that was closed. */
+  sent?: number;
   /** Where the button leads on this macOS: the page itself, or one page early. */
   opens: "page" | "privacy";
   /** What the page is called on this macOS. */

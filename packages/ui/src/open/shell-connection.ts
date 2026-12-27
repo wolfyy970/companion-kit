@@ -28,6 +28,7 @@ export function shellConnection({ app, view, onAction, secretLabel }: Opening): 
     ...(away ? { problem: problemOf(view, app, secretLabel), trying: view.trying } : {}),
     ...(saved.length ? { saved, onSwitch: (id: string) => onAction({ do: "switch", id }), onRename: (id: string, name: string) => onAction({ do: "rename", id, name }), onForget: (id: string) => onAction({ do: "forget", id }) } : {}),
     ...(away && view.problem === "blocked" ? { onOpenSystemSettings: () => onAction({ do: "open-settings" }) } : {}),
+    onWindowFocus: (has) => onAction({ do: has ? "look" : "look-away" }),
     onReconnect: () => onAction({ do: "again" }),
     onChangeServer: () => onAction({ do: "choose" }),
   };

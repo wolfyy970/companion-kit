@@ -8,6 +8,8 @@ export interface Mac {
   version: string | null;
   /** Runs `/usr/bin/open`. False when it couldn't open that. */
   open(args: string[]): Promise<boolean>;
+  /** Whether it is on a network with others in it. This Mac's own addresses tell, unless a test does. */
+  onANetwork?(): boolean;
 }
 
 function readVersion(): string | null {

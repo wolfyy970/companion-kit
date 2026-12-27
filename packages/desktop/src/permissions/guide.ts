@@ -71,11 +71,14 @@ export function guideFrame(screen: GuideScreen): Area {
 /**
  * The small window beside System Settings. Give `show` every view, of a permission or of the connection: it is there
  * while the app waits for a switch in System Settings, and at no other time. It stays above other windows and never
- * takes the focus. Once somebody closed it, it stays away until they are sent there anew.
+ * takes the focus. Once it was closed, by somebody or with `close`, it stays away until they press the button for System
+ * Settings again.
  */
 export function createSettingsGuide(o: SettingsGuideOptions) {
   let window: GuideWindow | null = null;
-  let dismissed = false;
+  /** The press that led to System Settings last, and the one whose guide was closed: `sent` of the view. */
+  let sent: number | undefined;
+  let dismissed: number | undefined | null = null;
 
   function open(): void {
     const url = o.url();
@@ -97,14 +100,14 @@ export function createSettingsGuide(o: SettingsGuideOptions) {
     mine.on("close", () => {
       if (window !== mine) return;
       window = null;
-      dismissed = true;
+      dismissed = sent;
     });
     mine.setAlwaysOnTop(true);
     mine.setVisibleOnAllWorkspaces(true);
     mine.showInactive();
   }
 
-  function close(): void {
+  function hide(): void {
     const mine = window;
     window = null;
     mine?.close();
@@ -113,12 +116,16 @@ export function createSettingsGuide(o: SettingsGuideOptions) {
   return {
     show(view: PermissionView | undefined): void {
       if (view?.state === "waiting" && view.waitsFor === "settings") {
-        if (!window && !dismissed) open();
+        sent = view.sent;
+        if (!window && sent !== dismissed) open();
         return;
       }
-      dismissed = false;
-      close();
+      hide();
     },
-    close,
+    /** With the main window, and when quitting. */
+    close(): void {
+      dismissed = sent;
+      hide();
+    },
   };
 }

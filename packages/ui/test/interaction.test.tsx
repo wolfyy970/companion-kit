@@ -1209,3 +1209,21 @@ describe("the page Agents in the DOM", () => {
     act(() => later.root.unmount());
   });
 });
+
+describe("the shell without FirstScreen", () => {
+  it("H5.1: tells the connection when the window gets the focus and when it loses it", () => {
+    const actions: OpenAction[] = [];
+    const attic = { id: "http://attic.local:4400", name: "attic", address: "attic.local" };
+    const view: OpenView = { at: "away", server: attic, trying: false, problem: "blocked", open: { server: attic, turn: 1 }, back: false, found: [], search: "looking", ways: [] };
+    const connection = shellConnection({ app: "Notes", view, onAction: (action) => void actions.push(action) });
+    render(
+      <AppShell brand={{ name: "Notes", mark: "N" }} places={[{ id: "queue", label: "Queue", icon: DashboardSquare01Icon }]} activeId="queue" onSelect={() => {}} connection={connection}>
+        page
+      </AppShell>,
+    );
+    act(() => void window.dispatchEvent(new win.Event("blur") as unknown as Event));
+    act(() => void window.dispatchEvent(new win.Event("focus") as unknown as Event));
+    expect(actions).toEqual([{ do: "look-away" }, { do: "look" }]);
+    cleanup();
+  });
+});

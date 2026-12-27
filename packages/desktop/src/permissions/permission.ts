@@ -1,10 +1,13 @@
 import { open as openFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { macOSBlocksTheNetwork } from "../discovery/local-network.js";
-import { realTime, type Time } from "../time.js";
-import { openSettings, settingsPage, showInFinder, thisMac, type Mac } from "./mac.js";
+import { macOSBlocksTheNetwork, onANetwork } from "../discovery/local-network.js";
+import { lasting, realTime, type Time } from "../time.js";
+import { isAtLeast, openSettings, settingsPage, showInFinder, thisMac, type Mac } from "./mac.js";
 import type { PermissionAction, PermissionId, PermissionState, PermissionView } from "./types.js";
+
+/** What a check found out. */
+export type PermissionReading = Pick<PermissionView, "state" | "parts">;
 
 export interface PermissionOptions {
   id: PermissionId;
@@ -12,8 +15,8 @@ export interface PermissionOptions {
   subject: { name: string; path: string };
   /** Full Disk Access: files that prove it, one per part. */
   parts?: { id: string; label: string; file: string }[];
-  /** Replaces the built-in check, e.g. a helper that reports its own access. */
-  read?: () => Promise<PermissionState>;
+  /** Replaces the built-in check, e.g. a helper that reports its own access. It can say how each part is too. */
+  read?: () => Promise<PermissionState | PermissionReading>;
   /**
    * The person was asked, or sent to System Settings, before: at an earlier launch, as the app remembers it. Then a no
    * is "denied" and not "before". For Local Network it also lets the check run at once: the first check is what makes
@@ -40,8 +43,6 @@ const CHECK_AGAIN_MS = 1000;
 /** macOS gives the same refusal while its question is open as after a No. */
 export const PROMPT_MS = 10_000;
 
-type Reading = Pick<PermissionView, "parts"> & { state: PermissionState };
-
 /** Opens a protected file, and only that: nothing in it is read. Null when there is no such file. */
 async function canOpen(file: string): Promise<boolean | null> {
   try {
@@ -55,7 +56,7 @@ async function canOpen(file: string): Promise<boolean | null> {
 /** Every Mac has this one, and only Full Disk Access opens it. */
 const ALWAYS_PROTECTED = join(homedir(), "Library/Application Support/com.apple.TCC/TCC.db");
 
-async function readFullDisk(parts: PermissionOptions["parts"] = []): Promise<Reading> {
+async function readFullDisk(parts: PermissionOptions["parts"] = []): Promise<PermissionReading> {
   const all = () => canOpen(ALWAYS_PROTECTED).then((can) => can === true);
   if (!parts.length) return { state: (await all()) ? "granted" : "denied" };
   // A file that isn't there says nothing, such as that of an app that was never opened.
@@ -74,34 +75,43 @@ export function createPermission(o: PermissionOptions): Permission {
   const { addresses: _, ...page } = settingsPage(o.id, mac);
   const isNetwork = o.id === "local-network";
 
-  let now: Reading & { waitsFor?: "answer" | "settings"; needsRestart?: boolean } = { state: isNetwork && !o.asked ? "before" : "checking" };
+  let now: PermissionReading & { waitsFor?: "answer" | "settings"; sent?: number; needsRestart?: boolean } = { state: isNetwork && !o.asked ? "before" : "checking" };
   const watching = new Set<(view: PermissionView) => void>();
   let closed = false;
   let offTimer: (() => void) | undefined;
   let checks = 0;
-  /** When this wait began, or the first refusal of a check that isn't sure yet. */
-  let since: number | undefined;
+  /** How long this wait has been, or a check that isn't sure yet was refused. */
+  const waited = lasting(time);
   let focused = true;
-  /** The window got the focus again after System Settings was opened. */
-  let returned = false;
+  /** How long the window has had the focus again after System Settings was opened. */
+  const back = lasting(time);
+  /** How often System Settings was opened. */
+  let sent = 0;
   /** It worked, and the last check said no. A second one decides. */
   let doubted = false;
   /** How it was before System Settings was opened. */
-  let before: Reading = now;
+  let before: PermissionReading = now;
 
-  const read = async (): Promise<Reading> => {
-    if (o.read) return { state: await o.read() };
-    if (isNetwork) return { state: (await macOSBlocksTheNetwork()) ? "denied" : "granted" };
+  /** Null when it can't be told now. */
+  const read = async (): Promise<PermissionReading | null> => {
+    if (o.read) {
+      const said = await o.read();
+      return typeof said === "string" ? { state: said } : said;
+    }
+    if (isNetwork) {
+      if (mac.version && isAtLeast(mac, 15) && !(mac.onANetwork ?? onANetwork)()) return null; // There is nothing to try it on.
+      return { state: (await macOSBlocksTheNetwork()) ? "denied" : "granted" };
+    }
     return readFullDisk(o.parts);
   };
 
   function view(): PermissionView {
-    const { state, waitsFor, parts, needsRestart = false } = now;
-    return { id: o.id, state, ...(waitsFor ? { waitsFor } : {}), ...page, subject: o.subject.name, ...(parts ? { parts } : {}), needsRestart };
+    const { state, waitsFor, sent, parts, needsRestart = false } = now;
+    return { id: o.id, state, ...(waitsFor ? { waitsFor } : {}), ...(sent ? { sent } : {}), ...page, subject: o.subject.name, ...(parts ? { parts } : {}), needsRestart };
   }
 
   function become(next: typeof now): void {
-    if (next.state !== "waiting" && next.state !== "checking") since = undefined;
+    if (next.state !== "waiting" && next.state !== "checking") waited.over();
     const changed = JSON.stringify(next) !== JSON.stringify(now);
     now = next;
     if (!changed || closed) return;
@@ -109,7 +119,7 @@ export function createPermission(o: PermissionOptions): Permission {
     for (const tell of watching) tell(so);
   }
 
-  const goesOn = () => now.state === "waiting" || doubted || (now.state === "checking" && since !== undefined);
+  const goesOn = () => now.state === "waiting" || now.state === "checking" || doubted;
 
   /** The next check, if anything waits for one and somebody is there to hear of it. */
   function plan(): void {
@@ -128,14 +138,13 @@ export function createPermission(o: PermissionOptions): Permission {
     plan();
   }
 
-  const same = (a: Reading, b: Reading) => a.state === b.state && JSON.stringify(a.parts) === JSON.stringify(b.parts);
+  const same = (a: PermissionReading, b: PermissionReading) => a.state === b.state && JSON.stringify(a.parts) === JSON.stringify(b.parts);
 
-  function take(said: Reading): void {
+  function take(said: PermissionReading): void {
     const yes = said.state === "granted" || said.state === "partly";
     if (now.state === "waiting" && now.waitsFor === "settings" && (!yes || (said.state === "partly" && same(said, before)))) {
-      // Nothing new. It is given up once the person is back, and has had the time to come back too early.
-      const long = time.now() - since! >= PROMPT_MS;
-      if (returned && (long || !isNetwork)) become(yes ? said : no(said));
+      // Nothing new. The steps stay for who goes back and forth: it is given up once they stayed in the window.
+      if (back.on() && back.seen() >= PROMPT_MS) become(yes ? said : no(said));
       return;
     }
     if (yes) {
@@ -149,16 +158,15 @@ export function createPermission(o: PermissionOptions): Permission {
         doubted = !doubted;
         return;
       case "waiting":
-        if (time.now() - since! >= PROMPT_MS && focused) become(no(said));
+        if (waited.seen() >= PROMPT_MS && focused) become(no(said));
         return;
       case "checking":
         if (!isNetwork) return become({ ...said, state: o.asked ? "denied" : "before" });
-        since ??= time.now(); // macOS may be asking right now.
-        if (time.now() - since >= PROMPT_MS && focused) become(no(said));
+        if (waited.seen() >= PROMPT_MS && focused) become(no(said)); // macOS may be asking right now.
     }
   }
 
-  const no = ({ parts }: Reading): typeof now => ({
+  const no = ({ parts }: PermissionReading): typeof now => ({
     state: "denied",
     ...(parts ? { parts } : {}),
     // A program that runs already may have to start again to get it. Only its own check can tell.
@@ -167,9 +175,12 @@ export function createPermission(o: PermissionOptions): Permission {
 
   function wait(waitsFor: "answer" | "settings"): Promise<void> {
     if (now.state !== "waiting") before = now;
-    since = time.now();
-    returned = doubted = false;
-    become({ state: "waiting", waitsFor, ...(now.parts ? { parts: now.parts } : {}) });
+    waited.over();
+    waited.seen();
+    back.over();
+    doubted = false;
+    if (waitsFor === "settings") sent++;
+    become({ state: "waiting", waitsFor, ...(waitsFor === "settings" ? { sent } : {}), ...(now.parts ? { parts: now.parts } : {}) });
     return check();
   }
 
@@ -180,9 +191,10 @@ export function createPermission(o: PermissionOptions): Permission {
         if (now.state !== "before") return; // macOS asks once.
         return isNetwork ? wait("answer") : act({ do: "open-settings" });
       case "open-settings":
-        await Promise.all([openSettings(o.id, mac), wait("settings")]);
-        return;
+        // What couldn't be opened isn't said to be open.
+        return (await openSettings(o.id, mac)) && !closed ? wait("settings") : undefined;
       case "show-in-finder":
+        back.over(); // They go on from Finder.
         await showInFinder(o.subject.path, mac);
         return;
       case "restart":
@@ -195,15 +207,13 @@ export function createPermission(o: PermissionOptions): Permission {
     }
   }
 
-  void check();
-
   return {
     view,
     act,
     watch(tell) {
       watching.add(tell);
       tell(view());
-      if (!offTimer && goesOn()) plan();
+      if (watching.size === 1) void check();
       return () => {
         watching.delete(tell);
         if (!watching.size) plan();
@@ -211,9 +221,13 @@ export function createPermission(o: PermissionOptions): Permission {
     },
     focus(has) {
       focused = has;
+      back.over();
       if (!has) return;
-      returned = true;
-      void check();
+      if (now.waitsFor === "settings") back.seen();
+      if (!watching.size) return;
+      // Straight after macOS's question an Allow may not count yet, so that gets a moment.
+      if (now.waitsFor === "answer" || now.state === "checking") plan();
+      else void check();
     },
     close() {
       closed = true;

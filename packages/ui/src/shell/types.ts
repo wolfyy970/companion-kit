@@ -148,6 +148,8 @@ export interface ShellConnection {
   problem?: string;
   /** macOS keeps the app from the network, and this opens where it is allowed. It takes the place of trying again. */
   onOpenSystemSettings?: () => void;
+  /** The window got the focus, or lost it. The strip over the page tells, so that a switch in System Settings is noticed. */
+  onWindowFocus?: (has: boolean) => void;
   /** Try again now. */
   onReconnect?: () => void;
   /** Somebody pressed that, and it is under way. */

@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import { Button } from "../primitives/Button.js";
 import type { PermissionAction, PermissionView } from "./types.js";
-import { Line, Steps, Working, isAddedByHand } from "./words.js";
+import { Line, Steps, Working, isDragged } from "./words.js";
 
 export interface SettingsGuideProps {
   /** What people call the app. */
@@ -28,11 +28,11 @@ export function SettingsGuide({ app, subject, view, onAction }: SettingsGuidePro
             <span className="ck-permission__mark" aria-hidden="true">
               {subject.icon}
             </span>
-            <h1>{view.id === "local-network" ? `Turn on ${view.pageName}` : `Add ${subject.name}`}</h1>
+            <h1>{done ? view.pageName : view.id === "local-network" ? `Turn on ${view.pageName}` : `Add ${subject.name}`}</h1>
           </header>
           {done ? null : <Steps app={app} view={{ ...view, subject: subject.name }} />}
           <div role="status">{done ? <Line tone="ok">{view.pageName} is on.</Line> : <Working>Waiting for {view.pageName}…</Working>}</div>
-          {isAddedByHand(view) && !done ? (
+          {isDragged(view) && !done ? (
             <Button size="sm" onClick={() => onAction({ do: "show-in-finder" })}>
               Show in Finder
             </Button>

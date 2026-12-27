@@ -116,6 +116,8 @@ export type OpenAction =
   | { do: "find" }
   /** The window got the focus: macOS may have been told something else meanwhile. */
   | { do: "look" }
+  /** The window lost the focus. It may be macOS's own question that has it, so nothing is blamed on macOS yet. */
+  | { do: "look-away" }
   /** Opens System Settings where Local Network is turned on. */
   | { do: "open-settings" }
   | { do: "show-in-finder" }

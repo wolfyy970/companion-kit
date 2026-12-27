@@ -1,7 +1,7 @@
 import dns from "node:dns/promises";
 import { networkInterfaces } from "node:os";
 import { isLocalMdnsName } from "../discovery/lan-http.js";
-import { macOSBlocksTheNetwork } from "../discovery/local-network.js";
+import { addressesWithOthers, macOSBlocksTheNetwork } from "../discovery/local-network.js";
 import { isAtLeast, openSettings, runningApp, settingsPage, showInFinder, thisMac, type Mac, type SettingsPage } from "../permissions/mac.js";
 
 /** What a connection asks macOS about the local network, and has it open. */
@@ -15,19 +15,33 @@ export interface LocalNetwork {
   blocked(): Promise<boolean>;
   /** Whether a host is on the network this Mac is on. What macOS blocks is only that. */
   reaches(host: string): Promise<boolean>;
-  openSettings(): Promise<void>;
+  /** False when System Settings couldn't be opened. */
+  openSettings(): Promise<boolean>;
   showInFinder(): Promise<void>;
 }
 
 const asNumber = (ip: string) => ip.split(".").reduce((n, part) => n * 256 + Number(part), 0);
 const IPV4_RE = /^\d{1,3}(\.\d{1,3}){3}$/;
 
-/** On the same network as one of this Mac's addresses. A tunnel's, such as a VPN's, has only its two ends and isn't blocked. */
-export function isOnOneOf(address: string, own = Object.values(networkInterfaces()).flatMap((list) => list ?? [])): boolean {
+/** The eight numbers of an IPv6 address. */
+function groups(ip: string): number[] {
+  const [first = [], last = []] = ip.split("%")[0]!.split("::").map((part) => (part ? part.split(":") : []));
+  return [...first, ...Array<string>(Math.max(0, 8 - first.length - last.length)).fill("0"), ...last].map((part) => parseInt(part, 16));
+}
+
+/**
+ * On the same network as one of this Mac's addresses, which a VPN's never is. A server on another network at home, behind
+ * the router, doesn't count: whether macOS blocks those isn't known.
+ */
+export function isOnOneOf(address: string, all?: ReturnType<typeof networkInterfaces>): boolean {
   if (/^fe[89ab]/i.test(address)) return true;
-  if (!IPV4_RE.test(address)) return false;
-  return own.some((a) => {
-    if (a.family !== "IPv4" || a.internal || a.netmask === "255.255.255.255") return false;
+  const four = IPV4_RE.test(address);
+  return addressesWithOthers(all).some((a) => {
+    if ((a.family === "IPv4") !== four) return false;
+    if (!four) {
+      const [one, other, mask] = [groups(address), groups(a.address), groups(a.netmask)];
+      return mask.every((bits, i) => (one[i]! & bits) === (other[i]! & bits));
+    }
     const size = 2 ** 32 - asNumber(a.netmask);
     return Math.floor(asNumber(address) / size) === Math.floor(asNumber(a.address) / size);
   });
@@ -52,7 +66,7 @@ export function thisLocalNetwork(mac: Mac = thisMac): LocalNetwork {
     online: mac.version === null ? () => true : online,
     blocked: () => macOSBlocksTheNetwork(),
     reaches,
-    openSettings: async () => void (await openSettings("local-network", mac)),
+    openSettings: () => openSettings("local-network", mac),
     showInFinder: async () => {
       const app = runningApp();
       if (app) await showInFinder(app, mac);

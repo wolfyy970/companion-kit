@@ -24,7 +24,7 @@ const words = {
 let clean = () => {};
 afterEach(() => clean());
 
-async function show(what: "card" | "guide", first: PermissionView | null) {
+async function show(what: "card" | "guide", first: PermissionView | null, own = true) {
   const actions: PermissionAction[] = [];
   const holder = document.createElement("div");
   document.body.append(holder);
@@ -36,7 +36,7 @@ async function show(what: "card" | "guide", first: PermissionView | null) {
         what === "guide" ? (
           <SettingsGuide app="Notes" subject={{ name: view?.subject ?? "Notes", icon: "N" }} view={view} onAction={onAction} />
         ) : (
-          <PermissionCard app="Notes" mark="N" view={view} onAction={onAction} {...(view?.id === "full-disk-access" ? { words } : {})} />
+          <PermissionCard app="Notes" mark="N" view={view} onAction={onAction} {...(own && view?.id === "full-disk-access" ? { words } : {})} />
         ),
       ),
     );
@@ -79,6 +79,7 @@ describe("PermissionCard", () => {
     expect(s.title()).toBe("Turn on Local Network");
     expect(s.buttons()).toEqual(["Open System Settings again"]); // There is no list to add it to before macOS 27.2.
     expect(s.text()).not.toContain("Not in the list?");
+    expect(s.text()).toContain("Notes goes on by itself once it's on."); // M7: no server is waiting for it here.
     await s.draw({ ...network, state: "granted" });
     expect(s.title()).toBe("Local Network is on");
     expect(s.actions).toEqual([{ do: "ask" }, { do: "open-settings" }]);
@@ -108,6 +109,12 @@ describe("PermissionCard", () => {
     expect(s.buttons()).toEqual(["Open System Settings again", "Show in Finder", "Not now"]);
     await s.draw({ ...disk, state: "waiting", waitsFor: "settings", opens: "privacy", add: "plus", parts: parts(false, false) });
     expect(s.text()).toContain("System Settings is open at Privacy & Security.Click Full Disk Access.Click + and choose Notes Collector.Allow Messages and Safari, or everything.");
+    expect(s.buttons()).toEqual(["Open System Settings again", "Not now"]); // M7: nothing is dragged there.
+  });
+
+  it("M7: is a whole sentence also without the app's words", async () => {
+    const s = await show("card", disk, false);
+    expect(s.text()).toContain("Turn on Full Disk AccessmacOS keeps some of your files locked until you turn on Full Disk Access.");
   });
 
   it("Full Disk Access: on, on in part, off, and off until a restart", async () => {
@@ -137,9 +144,11 @@ describe("SettingsGuide", () => {
     expect(s.buttons()).toEqual([]);
     await s.draw({ ...disk, state: "waiting", waitsFor: "settings", opens: "privacy", add: "plus" });
     expect(s.title()).toBe("Add Notes Collector");
+    expect(s.buttons()).toEqual([]);
+    await s.draw({ ...disk, state: "waiting", waitsFor: "settings" });
     await s.press("Show in Finder");
     expect(s.actions).toEqual([{ do: "show-in-finder" }]);
     await s.draw({ ...network, state: "granted" });
-    expect(s.text()).toBe("NTurn on Local NetworkLocal Network is on.");
+    expect(s.text()).toBe("NLocal NetworkLocal Network is on.");
   });
 });

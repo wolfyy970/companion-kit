@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { createSettingsGuide, type GuideScreen, type GuideWindowOptions, type PermissionView } from "../src/permissions/index.js";
 import { guideFrame } from "../src/permissions/guide.js";
 
-const view = (state: PermissionView["state"], waitsFor?: PermissionView["waitsFor"]): PermissionView => ({
-  id: "local-network", state, ...(waitsFor ? { waitsFor } : {}), opens: "privacy", pageName: "Local Network", add: "asks", needsRestart: false,
+const view = (state: PermissionView["state"], waitsFor?: PermissionView["waitsFor"], sent = 1): PermissionView => ({
+  id: "local-network", state, ...(waitsFor ? { waitsFor } : {}), ...(waitsFor === "settings" ? { sent } : {}), opens: "privacy", pageName: "Local Network", add: "asks", needsRestart: false,
 });
 
 const area = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
@@ -57,8 +57,22 @@ test("closed by the person it stays away until they are sent to System Settings 
   windows[0]!.shut();
   guide.show(view("waiting", "settings"));
   expect(windows).toHaveLength(1);
-  guide.show(view("denied"));
+  for (const between of [view("denied"), undefined]) {
+    guide.show(between);
+    guide.show(view("waiting", "settings"));
+  }
+  expect(windows).toHaveLength(1);
+  guide.show(view("waiting", "settings", 2)); // L2: "Open System Settings again".
+  expect(windows).toHaveLength(2);
+});
+
+test("H1: closed by the app it stays away too, and nothing that is heard later opens it", () => {
+  const { guide, windows } = setUp();
   guide.show(view("waiting", "settings"));
+  guide.close();
+  for (const later of [view("waiting", "settings"), undefined, view("waiting", "settings")]) guide.show(later);
+  expect(windows).toHaveLength(1);
+  guide.show(view("waiting", "settings", 2));
   expect(windows).toHaveLength(2);
 });
 

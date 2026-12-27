@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { createConnection, settingsStore, type ConnectionOptions, type LastServer, type OpenView } from "../src/connection/index.js";
 import { isOnOneOf } from "../src/connection/network.js";
+import { createSettingsGuide } from "../src/permissions/index.js";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, type NetworkInterfaceInfo } from "node:os";
 import { join } from "node:path";
 import { gate, json, lan, madeUpMac, madeUpTime, memoryKeys, memoryStore, network, server, settle } from "./made-up-network.js";
 
@@ -13,30 +14,31 @@ const FAR = "https://notes.example.com";
 const last = (id = A): LastServer => ({ server: { id, name: "Attic" }, at: "2026-12-24T09:41:00.000Z" });
 
 /** A Mac with one switch for Local Network. While it is off nothing gets out. */
-function setUp(o: { last?: LastServer | null; blocked?: boolean; online?: boolean; near?: boolean } & Partial<Pick<ConnectionOptions, "store" | "before">> = {}) {
+function setUp(o: { last?: LastServer | null; blocked?: boolean; online?: boolean; near?: boolean; oldSearch?: boolean; unwatched?: boolean } & Partial<Pick<ConnectionOptions, "store" | "before">> = {}) {
   const net = network();
   const time = madeUpTime();
-  const mac = { blocked: o.blocked ?? true, online: o.online ?? true, checks: 0, settings: 0 };
+  const mac = { blocked: o.blocked ?? true, online: o.online ?? true, checks: 0, settings: 0, searches: 0, opens: true };
   const isBlocked = async () => (mac.checks++, mac.blocked && mac.online);
   const wire = async (url: string, init?: RequestInit) => {
     if (!mac.online || (mac.blocked && !url.startsWith(FAR))) throw new Error("EHOSTUNREACH");
     return net.fetch(url, init);
   };
+  const { search } = lan({ fetch: wire }, [A], new Map([["attic.local", "192.168.1.42"]]), { blocked: isBlocked });
   const connection = createConnection({
     defaultPort: 4400,
     store: o.store ?? memoryStore("last" in o ? o.last : null),
     ...(o.before ? { before: o.before } : {}),
     keys: memoryKeys({ [A]: "key-a" }).keys,
     check: async (ask) => Array.isArray(((await ask("/v1/notes")) as { notes?: unknown } | null)?.notes),
-    search: lan({ fetch: wire }, [A], new Map([["attic.local", "192.168.1.42"]]), { blocked: isBlocked }).search,
+    search: (hints, heard, refused) => (mac.searches++, search(hints, heard, o.oldSearch ? undefined : refused)),
     fetch: wire,
     time,
-    localNetwork: madeUpMac({ asks: true, online: () => mac.online, blocked: isBlocked, reaches: async (host) => host.endsWith(".local"), openSettings: async () => void mac.settings++ }),
+    localNetwork: madeUpMac({ asks: true, online: () => mac.online, blocked: isBlocked, reaches: async (host) => host.endsWith(".local"), openSettings: async () => (mac.settings++, mac.opens) }),
   });
   net.at.set(A, server(["key-a"], { name: "Attic" }));
   const seen: string[] = [];
   const say = (v: OpenView) => [v.at, v.problem, v.permission && [v.permission.state, v.permission.waitsFor].filter(Boolean).join(" ")].filter(Boolean).join(", ");
-  connection.watch((v) => seen.at(-1) !== say(v) && seen.push(say(v)));
+  if (!o.unwatched) connection.watch((v) => seen.at(-1) !== say(v) && seen.push(say(v)));
   return { net, time, mac, connection, seen, see: () => connection.view() };
 }
 
@@ -88,8 +90,10 @@ test("back from System Settings with nothing turned on, it says so again, and th
   await t.time.pass(3000);
   await t.connection.act({ do: "look" });
   await settle();
-  expect(t.see().permission?.state).toBe("waiting"); // Three seconds are too few to have been there.
-  await t.time.pass(8000);
+  expect(t.see().permission?.state).toBe("waiting"); // They may be on their way back there.
+  await t.time.pass(9000);
+  expect(t.see().permission?.state).toBe("waiting");
+  await t.time.pass(2000);
   expect(t.see().permission?.state).toBe("denied");
   const { checks } = t.mac;
   await t.time.pass(60_000);
@@ -239,7 +243,7 @@ test("the very first search waits for a press, and only that one", async () => {
     await t.time.pass(60_000);
     expect(t.see()).toMatchObject({ at: "choosing", search: "before", permission: { state: "before" }, found: [] });
     expect(t.mac.checks).toBe(0);
-    expect(t.net.asked).toEqual([]);
+    expect(t.mac.searches).toBe(0);
     await t.connection.act({ do: "find" });
     expect(t.see()).toMatchObject({ search: "looking" });
     await t.time.pass(3000);
@@ -278,9 +282,247 @@ test("who has a server from before, or can't be told not to, sees no new step", 
 });
 
 test("what is on the network this Mac is on", () => {
-  const own = (address: string, netmask: string) => ({ address, netmask, family: "IPv4", internal: false, mac: "", cidr: null }) as const;
-  const here = [own("192.168.1.7", "255.255.255.0"), own("10.8.0.2", "255.255.255.255")];
-  expect(isOnOneOf("192.168.1.42", here)).toBe(true);
-  for (const elsewhere of ["192.168.2.42", "10.8.0.1", "10.8.0.2", "100.100.4.2", "203.0.113.9", "2001:db8::1"]) expect(isOnOneOf(elsewhere, here)).toBe(false);
-  expect(isOnOneOf("fe80::1", here)).toBe(true);
+  const own = (address: string, netmask: string, family: "IPv4" | "IPv6" = "IPv4") => ({ address, netmask, family, internal: false, mac: "", cidr: null, scopeid: 0 }) as NetworkInterfaceInfo;
+  const here = {
+    en0: [own("192.168.1.7", "255.255.255.0"), own("fd12:3456:789a::7", "ffff:ffff:ffff:ffff::", "IPv6"), own("2001:db8:1:2:3:4:5:6", "ffff:ffff:ffff:ffff::", "IPv6")],
+    utun3: [own("10.8.0.2", "255.255.255.255")],
+    // Such as WireGuard's, with a network of its own.
+    utun4: [own("10.9.0.2", "255.255.255.0"), own("fd99::2", "ffff:ffff:ffff:ffff::", "IPv6")],
+    en5: [own("fd77::1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "IPv6")],
+  };
+  for (const near of ["192.168.1.42", "fd12:3456:789a::42", "FD12:3456:789A:0:1::2", "2001:db8:1:2::9", "fe80::1"]) expect([near, isOnOneOf(near, here)]).toEqual([near, true]);
+  for (const elsewhere of ["192.168.2.42", "10.8.0.1", "10.8.0.2", "10.9.0.1", "100.100.4.2", "203.0.113.9", "2001:db8::1", "fd12:3456:789b::42", "fd99::1", "fd77::1"]) expect([elsewhere, isOnOneOf(elsewhere, here)]).toEqual([elsewhere, false]);
+});
+
+/** Counts the guide's windows, as an app opens them from what the connection says. */
+function withGuide(t: ReturnType<typeof setUp>) {
+  const guides = { opened: 0, open: false, shut: () => {} };
+  const guide = createSettingsGuide({
+    app: "Notes",
+    url: () => "views://ui/guide.html",
+    screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }), getAllDisplays: () => [], getCursorScreenPoint: () => ({ x: 0, y: 0 }) },
+    open: () => {
+      guides.opened++;
+      guides.open = true;
+      return { setAlwaysOnTop: () => {}, setVisibleOnAllWorkspaces: () => {}, showInactive: () => {}, close: () => void (guides.open = false), on: (_, heard) => void (guides.shut = () => ((guides.open = false), heard())) };
+    },
+  });
+  t.connection.watch((view) => guide.show(view.permission));
+  return { guide, guides };
+}
+
+test("H1: a guide that the app or the person closed stays away until System Settings is opened again", async () => {
+  const t = setUp({ last: last() });
+  const { guide, guides } = withGuide(t);
+  await t.connection.start();
+  await t.time.pass(11_000);
+  await t.connection.act({ do: "open-settings" });
+  expect(guides).toMatchObject({ opened: 1, open: true });
+  guides.shut();
+  await t.connection.act({ do: "choose" });
+  await t.time.pass(3000);
+  await t.connection.act({ do: "back" });
+  await t.time.pass(5000);
+  expect(t.see().permission).toMatchObject({ state: "waiting", waitsFor: "settings" });
+  expect(guides).toMatchObject({ opened: 1, open: false });
+  await t.connection.act({ do: "open-settings" });
+  expect(guides).toMatchObject({ opened: 2, open: true });
+  guide.close(); // With the main window, while the connection goes on.
+  await t.time.pass(60_000);
+  expect(guides).toMatchObject({ opened: 2, open: false });
+});
+
+test("H3: who goes back and forth between the app and System Settings keeps the steps and the guide", async () => {
+  const t = setUp({ last: last() });
+  const { guides } = withGuide(t);
+  await t.connection.start();
+  await t.time.pass(11_000);
+  await t.connection.act({ do: "open-settings" });
+  await t.connection.act({ do: "look-away" });
+  for (let i = 0; i < 5; i++) {
+    await t.time.pass(4000);
+    await t.connection.act({ do: "look" });
+    await t.time.pass(4000);
+    await t.connection.act({ do: "look-away" });
+  }
+  await t.time.pass(60_000);
+  expect(t.see().permission).toMatchObject({ state: "waiting", waitsFor: "settings" });
+  expect(guides).toMatchObject({ opened: 1, open: true });
+  t.mac.blocked = false;
+  await t.time.pass(1000);
+  expect(t.see().at).toBe("in");
+  expect(guides.open).toBe(false);
+});
+
+test("H4: nothing is blamed on macOS while its question has the focus, and Don't Allow is said at once", async () => {
+  const t = setUp({ last: last() });
+  await t.connection.act({ do: "look-away" }); // The question was there before the window.
+  await t.connection.start();
+  await t.time.pass(30_000);
+  expect(t.seen).toEqual(["opening"]);
+  await t.connection.act({ do: "look" });
+  await t.time.pass(400);
+  expect(t.see()).toMatchObject({ at: "away", problem: "blocked", permission: { state: "denied" } });
+});
+
+test("H4: the same for the first search", async () => {
+  const t = setUp({ last: null });
+  await t.connection.start();
+  await t.time.pass(1000);
+  await t.connection.act({ do: "look-away" });
+  await t.time.pass(30_000);
+  expect(t.see().search).toBe("looking");
+  await t.connection.act({ do: "look" });
+  await t.time.pass(400);
+  expect(t.see()).toMatchObject({ search: "blocked", permission: { state: "denied" } });
+});
+
+test("H4: Allow after a long time under the question opens the server, and nothing is said to be wrong", async () => {
+  const t = setUp({ last: last() });
+  await t.connection.start();
+  await t.connection.act({ do: "look-away" });
+  await t.time.pass(30_000);
+  await t.connection.act({ do: "look" });
+  await t.time.pass(200); // It counts a moment after the window has the focus.
+  t.mac.blocked = false;
+  await t.time.pass(1000);
+  expect(t.seen).toEqual(["opening", "in"]);
+});
+
+test("H4: a window that never says that it has the focus isn't left opening for ever", async () => {
+  const t = setUp({ last: last() });
+  await t.connection.act({ do: "look-away" });
+  await t.connection.start();
+  await t.time.pass(65_000);
+  expect(t.see()).toMatchObject({ at: "away", problem: "blocked" });
+});
+
+test("H5.2: a search that hands on only the hints and what it heard finds out as fast", async () => {
+  const t = setUp({ last: null, oldSearch: true });
+  await t.connection.start();
+  await t.time.pass(12_000);
+  expect(t.see()).toMatchObject({ search: "blocked", permission: { state: "denied" } });
+  const { searches } = t.mac;
+  await t.time.pass(6000);
+  expect(t.mac.searches - searches).toBeLessThanOrEqual(2); // The socket is looked at every second, not the whole network.
+  t.mac.blocked = false;
+  await t.connection.act({ do: "look" });
+  await t.time.pass(1);
+  expect(t.see()).toMatchObject({ search: "done", permission: { state: "granted" }, found: [{ id: A }] });
+});
+
+test("H5.4: a server on this Mac itself is offered before the first search, which still waits for a press", async () => {
+  const t = setUp({ store: memoryStore(undefined), blocked: false });
+  const HERE = "http://localhost:4400";
+  t.net.at.set(HERE, server(["key-h"]));
+  await t.connection.start();
+  await t.time.pass(5000);
+  expect(t.see()).toMatchObject({ search: "before", permission: { state: "before" }, found: [{ id: HERE, name: "localhost" }] });
+  expect(t.mac).toMatchObject({ checks: 0, searches: 0 });
+  expect([...new Set(t.net.asked.map((a) => a.origin))]).toEqual([HERE]);
+  await t.connection.act({ do: "connect", server: HERE });
+  expect(t.see()).toMatchObject({ at: "key", server: { id: HERE } });
+});
+
+test("H5.4: something else on this Mac isn't offered", async () => {
+  const t = setUp({ store: memoryStore(undefined), blocked: false });
+  t.net.at.set("http://localhost:4400", () => new Response("<html>"));
+  await t.connection.start();
+  await t.time.pass(5000);
+  expect(t.see()).toMatchObject({ search: "before", found: [] });
+});
+
+test("M2: an address typed under macOS's question waits for the answer, and Allow opens it", async () => {
+  const t = setUp({ store: memoryStore(undefined) });
+  await t.connection.start();
+  await t.connection.act({ do: "address", address: A });
+  await t.time.pass(3000);
+  expect(t.see()).toMatchObject({ at: "choosing", trying: true, problem: null, server: { id: A } });
+  t.mac.blocked = false;
+  await t.time.pass(1000);
+  expect(t.see().at).toBe("in");
+  expect(t.seen.filter((s) => s.includes("no-answer"))).toEqual([]);
+});
+
+test("M2: refused, a typed address is macOS's doing, and nothing of that stays once it is on", async () => {
+  const t = setUp({ store: memoryStore(undefined) });
+  await t.connection.start();
+  await t.connection.act({ do: "address", address: A });
+  await t.time.pass(11_000);
+  expect(t.see()).toMatchObject({ at: "choosing", trying: false, problem: "blocked", search: "blocked" });
+  t.mac.blocked = false;
+  await t.time.pass(1000);
+  expect(t.see()).toMatchObject({ at: "choosing", problem: null, permission: { state: "granted" } });
+});
+
+test("M2: an address that waits is tried again when it is the search that gets out first", async () => {
+  const t = setUp({ last: null });
+  await t.connection.start();
+  await t.time.pass(1000);
+  await t.connection.act({ do: "address", address: A });
+  for (let i = 0; i < 20 && t.see().at !== "in"; i++) {
+    if (i === 2) t.mac.blocked = false;
+    await t.time.pass(500);
+  }
+  expect(t.see().at).toBe("in");
+});
+
+test("M3: a Mac that slept hasn't been refused all that time, and a clock that is set back delays nothing", async () => {
+  for (const jump of [60_000, -3_600_000]) {
+    const t = setUp({ last: last() });
+    await t.connection.start();
+    await t.time.pass(1000);
+    t.time.jump(jump);
+    await t.time.pass(5000);
+    expect(t.see()).toMatchObject({ at: "opening", problem: null });
+    await t.time.pass(5000);
+    expect(t.see()).toMatchObject({ at: "away", problem: "blocked" });
+  }
+});
+
+test("M4: with every window closed nothing searches or looks at the socket, and a new window goes on", async () => {
+  const t = setUp({ last: null, unwatched: true });
+  const off = t.connection.watch(() => {});
+  await t.connection.start();
+  await t.time.pass(11_000);
+  await t.connection.act({ do: "open-settings" });
+  off();
+  await t.time.pass(1000);
+  const { searches, checks } = t.mac;
+  await t.time.pass(120_000);
+  expect(t.mac).toMatchObject({ searches, checks });
+  expect(t.time.waiting()).toBe(0);
+  t.mac.blocked = false;
+  t.connection.watch(() => {});
+  await t.time.pass(1000);
+  expect(t.see()).toMatchObject({ search: "done", found: [{ id: A }] });
+});
+
+test("M4: the server that was open is still tried again with every window closed", async () => {
+  const t = setUp({ last: last(), unwatched: true });
+  const off = t.connection.watch(() => {});
+  await t.connection.start();
+  off();
+  await t.time.pass(20_000);
+  expect(t.see().problem).toBe("blocked");
+  t.mac.blocked = false;
+  await t.time.pass(20_000);
+  expect(t.see().at).toBe("in");
+});
+
+test("M4: an app that never listens still gets its search", async () => {
+  const t = setUp({ last: null, blocked: false, unwatched: true });
+  await t.connection.start();
+  await t.time.pass(1000);
+  expect(t.see()).toMatchObject({ search: "done", found: [{ id: A }] });
+});
+
+test("M7: System Settings that couldn't be opened isn't said to be open", async () => {
+  const t = setUp({ last: last() });
+  t.mac.opens = false;
+  await t.connection.start();
+  await t.time.pass(11_000);
+  await t.connection.act({ do: "open-settings" });
+  expect(t.mac.settings).toBe(1);
+  expect(t.see().permission).toMatchObject({ state: "denied" });
 });

@@ -175,24 +175,8 @@ describe("choosing a server", () => {
     expect(s.heard()).toBe("Found basil, basil.lan.");
   });
 
-  it("doesn't show or announce a refusal under the permission question, even on return from a long one", async () => {
-    const s = await show({});
-    await act(async () => void window.dispatchEvent(new Event("blur")));
-    await s.draw({ search: "blocked" });
-    expect(s.text()).not.toContain("System Settings");
-    expect(s.heard()).toBe("");
-    await act(async () => void window.dispatchEvent(new Event("focus")));
-    expect(s.text()).not.toContain("System Settings");
-    await s.draw({ search: "done", found: [attic] });
-    expect(s.heard()).toBe("Found attic, attic.local.");
-    expect(s.rows()).toEqual(["attic"]);
-  });
-
   it("shows a confirmed refusal and hides it on Allow even while the address field holds the list still", async () => {
     const s = await show({});
-    await act(async () => void window.dispatchEvent(new Event("blur")));
-    await s.draw({ search: "blocked" });
-    await act(async () => void window.dispatchEvent(new Event("focus")));
     await s.draw({ search: "blocked" });
     expect(s.heard()).toContain("System Settings");
     await act(async () => s.field("Enter an address").focus());
@@ -207,7 +191,7 @@ describe("choosing a server", () => {
   });
 
   it("says that macOS doesn't allow it to look, and where to allow it, with a server on the list and without", async () => {
-    const words = "macOS blocks NotesmacOS doesn't let Notes look for servers on your network.To fix itTurn on Local Network for Notes in System Settings.Without itNotes opens only servers outside your network.Open System Settings";
+    const words = "macOS blocks NotesmacOS doesn't let Notes look for servers on your network.To fix itTurn on Local Network for Notes in System Settings.Without itNotes can't reach servers on your network.Open System Settings";
     const s = await show({ search: "blocked" });
     expect(s.text()).toContain(words);
     expect(s.text()).not.toContain("Still looking");
@@ -231,7 +215,7 @@ describe("Local Network", () => {
   it("is asked for by a press before the very first search, and an address still opens without one", async () => {
     const s = await show({ search: "before", permission: network("before"), ways: [mac] });
     expect(s.text()).toBe(
-      "NOpen NotesNotes looks for its server on your network. macOS asks you about that once. Choose Allow.Without itNotes opens only servers outside your network.Find my serverEnter an addressUse this MacKeep notes on this Mac.Set up",
+      "NOpen NotesNotes looks for its server on your network. macOS asks you about that once. Choose Allow.Without itNotes can't reach servers on your network.Find my serverEnter an addressUse this MacKeep notes on this Mac.Set up",
     );
     expect(s.heard()).toBe("");
     await s.press("Find my server");
@@ -244,17 +228,16 @@ describe("Local Network", () => {
   it("blocked for a saved server is said in place of no answer, with the way to System Settings", async () => {
     const s = await show({ at: "away", server: attic, problem: "blocked", permission: network("denied") });
     expect(s.text()).toBe(
-      "NmacOS blocks NotesYour server may be fine. macOS doesn't let Notes use your network, so it can't reach attic.To fix itTurn on Local Network for Notes in System Settings.Without itNotes opens only servers outside your network.Open System SettingsChoose another",
+      "NmacOS blocks NotesYour server may be fine. macOS doesn't let Notes use your network, so it can't reach attic.To fix itTurn on Local Network for Notes in System Settings.Without itNotes can't reach servers on your network.Open System SettingsChoose another",
     );
     await s.press("Open System Settings");
     await s.draw({ permission: network("waiting", { waitsFor: "settings", add: "plus" }) });
     expect(s.text()).toBe(
-      "NTurn on Local NetworkSystem Settings is open at Privacy & Security.Scroll down and click Local Network.Turn on Notes.Not in the list? Click + and choose Notes.Notes connects by itself once it's on.Open System Settings againShow in FinderChoose another",
+      "NTurn on Local NetworkSystem Settings is open at Privacy & Security.Scroll down and click Local Network.Turn on Notes.Not in the list? Click + and choose Notes.Notes connects by itself once it's on.Open System Settings againChoose another",
     );
     await s.press("Open System Settings again");
-    await s.press("Show in Finder");
     await s.press("Choose another");
-    expect(s.actions).toEqual([{ do: "open-settings" }, { do: "open-settings" }, { do: "show-in-finder" }, { do: "choose" }]);
+    expect(s.actions).toEqual([{ do: "open-settings" }, { do: "open-settings" }, { do: "choose" }]);
   });
 
   it("has a card also from a connection that says nothing about the permission", async () => {
@@ -263,24 +246,49 @@ describe("Local Network", () => {
     s.button("Open System Settings");
   });
 
-  it("asks to look again when the window gets the focus, while that can change something and no longer", async () => {
-    const s = await show({ at: "away", server: attic, problem: "blocked", permission: network("denied") });
-    await focus("focus");
-    expect(s.actions).toEqual([{ do: "look" }]);
-    await s.draw({ problem: "no-answer", permission: undefined });
-    await focus("focus");
-    expect(s.actions).toHaveLength(1);
-  });
-
-  it("goes on saying that it opens while macOS's question may still have the focus", async () => {
+  it("H4: tells when the window gets the focus and when it loses it, also to a question that was there first", async () => {
     const s = await show({ at: "opening", server: attic, trying: true });
     await focus("blur");
-    await s.draw({ at: "away", trying: false, problem: "blocked", permission: network("denied") });
-    expect(s.text()).toBe("NOpen NotesOpening attic…Choose another");
     await focus("focus");
-    expect(s.text()).not.toContain("macOS");
-    await s.draw({});
+    expect(s.actions).toEqual([{ do: "look-away" }, { do: "look" }]);
+    clean();
+    await focus("focus");
+    expect(s.actions).toHaveLength(2);
+    const { hasFocus } = document;
+    document.hasFocus = () => false;
+    try {
+      expect((await show({ at: "opening", server: attic, trying: true })).actions).toEqual([{ do: "look-away" }]);
+    } finally {
+      document.hasFocus = hasFocus;
+    }
+  });
+
+  it("H4: says what the connection says at once, with the focus just back", async () => {
+    const s = await show({ at: "opening", server: attic, trying: true });
+    await focus("blur");
+    await focus("focus");
+    await s.draw({ at: "away", trying: false, problem: "blocked", permission: network("denied") });
     expect(s.text()).toContain("macOS blocks Notes");
+  });
+
+  it("M2: once it is on, nothing beside an address says any more that macOS blocks it", async () => {
+    const s = await show({ search: "blocked", server: office, problem: "blocked", permission: network("denied") });
+    const alert = () => s.holder.querySelector("[role=alert]")!;
+    expect(alert().textContent).toContain("macOS blocks Notes, so it can't tell whether this answers.");
+    expect(alert().hasAttribute("data-past")).toBe(false);
+    await s.draw({ search: "looking", problem: null, permission: network("granted") });
+    expect(s.text()).toContain("Local Network is on.");
+    expect(alert().hasAttribute("data-past")).toBe(true); // Out of sight, and its room stays.
+    expect(s.field("Enter an address").getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("H5.4: a server on this Mac is there above the first search", async () => {
+    const here = { id: "http://localhost:4400", name: "localhost", address: "localhost" };
+    const s = await show({ search: "before", permission: network("before"), found: [here] });
+    expect(s.text()).toContain("NOpen NotesFound alreadylocalhostlocalhostConnectNotes looks for its server");
+    expect([...s.holder.querySelectorAll(".ck-btn--primary")].map((b) => b.textContent)).toEqual(["Find my server"]);
+    await s.press("Connect to localhost, localhost");
+    expect(s.actions).toEqual([{ do: "connect", server: here.id }]);
   });
 
   it("says that it is on, above what was found", async () => {
