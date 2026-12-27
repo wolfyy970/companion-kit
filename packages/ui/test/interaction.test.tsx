@@ -1,5 +1,5 @@
-import { afterAll, afterEach, describe, expect, it } from "bun:test";
-import { Window } from "happy-dom";
+import { afterEach, describe, expect, it } from "bun:test";
+import { installDOM } from "./dom.js";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { AgentsData } from "../src/access/index.js";
@@ -11,64 +11,7 @@ import type { OpenAction, OpenView } from "../src/open/types.js";
  * typing guard, InlineConfirm two-tap timer, and ConversationBoard adapter flow.
  */
 
-const win = new Window({ url: "http://localhost/" });
-const g = globalThis as unknown as Record<string, unknown>;
-
-/**
- * Every global this file writes, so it can put the environment back exactly as it
- * found it. Two details matter:
- *
- *  - Keys this environment never had are DELETED on restore, never set to
- *    undefined. A key left present counts as defined for `typeof x !== "undefined"`
- *    in other test files' module scope.
- *  - `window` and `document` go up LAST and come down FIRST.
- *
- * `@ui-sdk/core` caches `isBrowser = typeof window !== "undefined" && typeof
- * document !== "undefined"` when it is first imported. `bun test` evaluates every
- * test module in one process, so a half-installed DOM (window + document present,
- * `HTMLElement` not yet attached) makes `isBrowser` true for every later file and
- * leaves `platform.js` reading `HTMLElement.prototype` with no `HTMLElement`.
- * Installing the whole DOM before exposing it, and removing the window first,
- * keeps any window where `isBrowser` is true one where `HTMLElement` exists.
- */
-const DOM_KEYS = [
-  "navigator", "matchMedia", "HTMLElement", "Element", "Node", "Event", "KeyboardEvent",
-  "MouseEvent", "requestAnimationFrame", "cancelAnimationFrame", "getComputedStyle",
-  "MutationObserver", "customElements",
-] as const;
-const EXTRA_DOM_KEYS = [
-  "ShadowRoot", "DocumentFragment", "Text", "Comment", "HTMLSlotElement",
-  "HTMLInputElement", "HTMLTextAreaElement", "HTMLButtonElement", "HTMLAnchorElement",
-  "SVGElement", "CSSStyleSheet", "DOMRect", "Range", "Selection", "FocusEvent", "InputEvent",
-  "MessageChannel", "queueMicrotask", "IntersectionObserver", "ResizeObserver",
-] as const;
-
-const saved: Record<string, unknown> = {};
-const added: string[] = [];
-const saveKey = (key: string): void => {
-  if (Object.prototype.hasOwnProperty.call(saved, key)) return;
-  saved[key] = g[key];
-  if (!Object.prototype.hasOwnProperty.call(g, key)) added.push(key);
-};
-
-for (const key of DOM_KEYS) saveKey(key);
-for (const key of DOM_KEYS) {
-  if (key === "navigator") g[key] = win.navigator;
-  else if (key === "matchMedia") g[key] = (win as unknown as { matchMedia: (q: string) => unknown }).matchMedia.bind(win);
-  else g[key] = (win as unknown as Record<string, unknown>)[key];
-}
-for (const name of EXTRA_DOM_KEYS) {
-  if ((win as unknown as Record<string, unknown>)[name] === undefined) continue;
-  saveKey(name);
-  g[name] = (win as unknown as Record<string, unknown>)[name];
-}
-// The complete DOM is attached before `window` exists in the global scope.
-saveKey("window");
-saveKey("document");
-g.document = win.document;
-g.window = win;
-saveKey("IS_REACT_ACT_ENVIRONMENT");
-g.IS_REACT_ACT_ENVIRONMENT = true;
+const win = installDOM();
 
 // React needs these before it is imported by the components under test.
 const React = await import("react");
@@ -100,6 +43,8 @@ function cleanup() {
     act(() => root.unmount());
   }
   win.document.body.innerHTML = "";
+  // Nested dialogs can leave a scroll lock behind when the entire test tree unmounts.
+  win.document.body.removeAttribute("style");
 }
 
 function render(node: React.ReactNode): { root: Root; container: HTMLElement } {
@@ -1003,7 +948,7 @@ describe("the page Agents in the DOM", () => {
   const now = new Date("2026-03-04T14:45:00");
   const at = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
   const agent = (o: Partial<Props["agents"][number]>): Props["agents"][number] => ({
-    id: "agent_1", name: "shop-builder", runs_in: "Flow, the shop", apps: ["shop"], access: "read", key: "key_ro", key_since: at(5000), registered_at: at(5000), last_used_at: at(3), ...o,
+    id: "agent_1", name: "shop-builder", runs_in: "Terminal, the shop", apps: ["shop"], access: "read", key: "key_ro", key_since: at(5000), registered_at: at(5000), last_used_at: at(3), ...o,
   });
   const shared: Props["keys"][number][] = [
     { id: "key_ro", access: "read", shared: true, holder: "All agents", made_at: at(90_000) },
@@ -1231,8 +1176,8 @@ describe("the page Agents in the DOM", () => {
     // On the day of the change it stands in place of the agent's name, as in the drawing.
     expect(rows[0]).toBe("Shop Has the new key since 2:41 PMRead3 min ago");
     expect(rows[1]).toBe("Shop Still on the old key, which works until 1:45 PM tomorrowRead3 min ago");
-    expect(rows[2]).toContain("stuck, in Flow, the shopTried the old key 3 times, last at 2:44 PM");
-    expect(rows[3]).toBe("Shop came-later, in Flow, the shopRead3 min ago");
+    expect(rows[2]).toContain("stuck, in Terminal, the shopTried the old key 3 times, last at 2:44 PM");
+    expect(rows[3]).toBe("Shop came-later, in Terminal, the shopRead3 min ago");
     act(() => root.unmount());
 
     // Later the names are back, and only whoever was left behind is said to be.
@@ -1241,19 +1186,9 @@ describe("the page Agents in the DOM", () => {
       agents: [agent({ key: "key_ro2", key_since: at(1400) }), agent({ id: "agent_2", name: "slow", last_used_at: at(1450) })],
     });
     const after = [...win.document.querySelectorAll(".ck-agents__row")].map((r) => r.textContent);
-    expect(after[0]).toBe("Shop shop-builder, in Flow, the shopRead3 min ago");
-    expect(after[1]).toContain("slow, in Flow, the shopHas only the old key, which has stopped");
+    expect(after[0]).toBe("Shop shop-builder, in Terminal, the shopRead3 min ago");
+    expect(after[1]).toContain("slow, in Terminal, the shopHas only the old key, which has stopped");
     expect(button("Take slow off the list")).toBeDefined();
     act(() => later.root.unmount());
   });
-});
-
-afterAll(() => {
-  // The window goes first so no later module scope sees a DOM without the
-  // constructors that belong to it.
-  const order = ["window", "document", ...Object.keys(saved).filter((key) => key !== "window" && key !== "document")];
-  for (const key of order) {
-    if (added.includes(key)) delete g[key];
-    else g[key] = saved[key];
-  }
 });

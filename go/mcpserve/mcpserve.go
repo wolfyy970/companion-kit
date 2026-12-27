@@ -143,10 +143,9 @@ func (s *Server[C]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
 	if k.Shared {
-		server.AddTool(&mcp.Tool{
-			Name: register, InputSchema: registration, Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
-			Description: "Says who you are and which apps you work on. Do this before anything else, and again when your apps change. GET /v1/me has the apps that are here, and so has the answer when you leave everything out.",
-		}, s.register(k, session))
+		server.AddTool(RegisterTool(), func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return CallRegister(s.Access, k, session, req.Params.Arguments)
+		})
 	}
 	for _, t := range tools {
 		if s.May(caller, t) {
@@ -184,41 +183,55 @@ const (
 	sessionHeader = "Mcp-Session-Id"
 )
 
-var registration = json.RawMessage(`{"type":"object","properties":{
+const registration = `{"type":"object","properties":{
 	"apps":{"type":"array","minItems":1,"maxItems":20,"description":"What you work on: the id of an app that is here, or the name of a new one, and its repo if it has one. Adding one takes write access",
-		"items":{"anyOf":[{"type":"string"},{"type":"object","properties":{"name":{"type":"string"},"repo":{"type":"string","description":"Such as wolfyy970/org-chart-app"}},"required":["name"]}]}},
+		"items":{"anyOf":[{"type":"string"},{"type":"object","properties":{"name":{"type":"string"},"repo":{"type":"string","description":"Such as example/shop"}},"required":["name"]}]}},
 	"agent":{"type":"string","description":"Your own name, as the owner knows it"},
-	"runs_in":{"type":"string","description":"The program, and the room or machine, such as Flow, JMS Main"},
-	"purpose":{"type":"string","description":"One sentence: what you need the access for. May be left out"}}}`)
+	"runs_in":{"type":"string","description":"The program, and the room or machine, such as a terminal on the office laptop"},
+	"purpose":{"type":"string","description":"One sentence: what you need the access for. May be left out"}}}`
 
-// register is the tool that does what PUT /v1/me does. session is the connection
-// it is called in: what comes in that later is this agent's too.
-func (s *Server[C]) register(k access.Key, session string) mcp.ToolHandler {
-	return func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var r access.Registration
-		var input *access.InputError
-		me, err := s.Access.Me(k)
-		if args := bytes.TrimSpace(req.Params.Arguments); err == nil && len(args) > 0 && string(args) != "null" && string(args) != "{}" {
-			me = nil
-			if err = json.Unmarshal(args, &r); err == nil {
-				if k, err = s.Access.Register(k, session, r); err == nil {
-					me, err = s.Access.Me(k)
-				}
-			} else if !errors.As(err, &input) {
-				err = &access.InputError{Text: "send text where text is expected"}
-			}
-		}
-		if err != nil {
-			text := "something went wrong in the server. Its log says what"
-			if errors.As(err, &input) || errors.Is(err, access.ErrRemoving) || errors.Is(err, access.ErrNoKey) || errors.Is(err, access.ErrNotAllowed) {
-				text = err.Error()
-			} else {
-				log.Printf("mcp: register: %v", err)
-			}
-			return result(map[string]string{"error": text}, true)
-		}
-		return result(me, false)
+// RegisterTool returns the register definition for tools/list. Offer it only
+// for shared keys, and as the only tool while the caller is unregistered.
+func RegisterTool() *mcp.Tool {
+	return &mcp.Tool{
+		Name: register, InputSchema: json.RawMessage(registration), Annotations: &mcp.ToolAnnotations{IdempotentHint: true},
+		Description: "Says who you are and which apps you work on. Do this before anything else, and again when your apps change. GET /v1/me has the apps that are here, and so has the answer when you leave everything out.",
 	}
+}
+
+// CallRegister runs register for a transport that handles its own JSON-RPC.
+// Authenticate each request with store.Caller first. Pass the resulting key,
+// the MCP session id (or "") and params.arguments. Tool failures are returned
+// in the result's IsError, just as they are by Server.
+func CallRegister(store *access.Store, k access.Key, session string, args json.RawMessage) (*mcp.CallToolResult, error) {
+	if !k.Shared {
+		return result(map[string]string{"error": "only a shared agent key can register"}, true)
+	}
+	var err error
+	var input *access.InputError
+	args = bytes.TrimSpace(args)
+	if len(args) > 0 && string(args) != "null" && string(args) != "{}" {
+		var r access.Registration
+		if err = json.Unmarshal(args, &r); err == nil {
+			k, err = store.Register(k, session, r)
+		} else if !errors.As(err, &input) {
+			err = &access.InputError{Text: "send text where text is expected"}
+		}
+	}
+	var me map[string]any
+	if err == nil {
+		me, err = store.Me(k)
+	}
+	if err != nil {
+		text := "something went wrong in the server. Its log says what"
+		if errors.As(err, &input) || errors.Is(err, access.ErrRemoving) || errors.Is(err, access.ErrNoKey) || errors.Is(err, access.ErrNotAllowed) {
+			text = err.Error()
+		} else {
+			log.Printf("mcp: register: %v", err)
+		}
+		return result(map[string]string{"error": text}, true)
+	}
+	return result(me, false)
 }
 
 // named gives a connection its name with the answer, as the last to do so: the

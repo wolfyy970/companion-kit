@@ -20,6 +20,7 @@ export type AccessLevel = "read" | "write" | "owner" | "report";
 export interface AccessProject {
   id: string;
   name: string;
+  removing?: boolean;
 }
 
 /** GET /v1/agents: one that has registered. All it says of itself is its own word. */
@@ -31,7 +32,7 @@ export interface AccessAgent {
   /** The ids of the projects it works on. */
   apps: readonly string[];
   access: AgentAccess;
-  /** The id of the key it used last, and since when it has that one. */
+  /** The id of the key it last used successfully, never the secret. */
   key: string;
   key_since: string;
   registered_at: string;
@@ -85,6 +86,10 @@ export interface AgentsProps {
    * /v1/agents is 404: that server's program is from before it. An Error when it couldn't be read: its message is shown.
    */
   data: AgentsData | "older-server" | Error | null;
+  /** Short captions beside the Read/Write switch. The prompt still uses connect.can. */
+  captions?: Partial<AccessCan>;
+  /** Owner only. POST /v1/projects with {id, name} and return the response's project. */
+  onCreateProject?: (project: AccessProject) => Promise<AccessProject>;
   /** POST /v1/keys with the access. Gives back the answer's key, and keeps it nowhere. */
   onFetchKey: (access: AgentAccess) => Promise<string>;
   /** POST /v1/keys/{id}/replace, with change_over. */
@@ -133,9 +138,9 @@ export function Agents({ data, ...props }: AgentsProps) {
   );
 }
 
-type Asking = { kind: "stop"; key: AccessKey } | { kind: "new"; keyId: string };
+type Asking = { kind: "stop"; key: AccessKey } | { kind: "new"; access: AgentAccess; keyId: string };
 
-function Page({ app, connection, data, onFetchKey, onNewKey, onStopKey, onSeen, onForget, standsStill, onCopy, now }: AgentsProps & { data: AgentsData }) {
+function Page({ app, connection, data, captions, onCreateProject, onFetchKey, onNewKey, onStopKey, onSeen, onForget, standsStill, onCopy, now }: AgentsProps & { data: AgentsData }) {
   const { connect, projects, agents, keys, ownKeyId } = data;
   const [access, setAccess] = useState<AgentAccess>("read");
   const [asking, setAsking] = useState<Asking | null>(null);
@@ -207,13 +212,17 @@ function Page({ app, connection, data, onFetchKey, onNewKey, onStopKey, onSeen, 
           Connect an agent
         </h3>
         <ConnectAgent
+          key={onCreateProject ? connect.address : undefined}
           app={app}
           address={connect.address}
           can={{ ...CONTRACT_CAN, ...connect.can }}
+          captions={captions}
+          projects={projects}
+          onCreateProject={onCreateProject}
           access={access}
           onAccess={setAccess}
           onFetchKey={onFetchKey}
-          onNewKey={chosen ? () => ask({ kind: "new", keyId: chosen.id }) : null}
+          onNewKey={chosen ? () => ask({ kind: "new", access, keyId: chosen.id }) : null}
           {...(onCopy ? { onCopy } : {})}
           disabled={!live}
         />
@@ -228,7 +237,7 @@ function Page({ app, connection, data, onFetchKey, onNewKey, onStopKey, onSeen, 
           {agents.length === 0 ? <li className="ck-agents__note">No agent has registered yet.</li> : null}
           {sorted.map((a) => {
             const change = changed(a, current(a.access), keys, nowMs);
-            const gone = !recent(a) || !keys.some((k) => k.id === a.key);
+            const gone = !recent(a) || (Boolean(a.key) && !keys.some((k) => k.id === a.key));
             const name = `${a.name}, in ${a.runs_in}`;
             return (
               <Row
@@ -285,8 +294,11 @@ function Page({ app, connection, data, onFetchKey, onNewKey, onStopKey, onSeen, 
       {asking?.kind === "new" ? (
         <NewKey
           app={app}
-          access={access}
-          agents={sorted.filter((a) => a.access === access && recent(a)).map((a) => ({ ...a, appNames: appNames(a) }))}
+          access={asking.access}
+          agents={sorted
+            // Only an older server that leaves out the key id needs the access-only fallback.
+            .filter((a) => a.access === asking.access && (!a.key || a.key === asking.keyId) && recent(a))
+            .map((a) => ({ ...a, appNames: appNames(a) }))}
           standsStill={standsStill}
           now={now}
           pending={busy}
@@ -360,7 +372,7 @@ function about(k: AccessKey): string {
  */
 function changed(a: AccessAgent, key: AccessKey | undefined, keys: readonly AccessKey[], nowMs: number): { tone: "ok" | "warn" | "danger"; says: string; when?: string; instead: boolean } | null {
   if (a.tried && a.tried_at) return { tone: "danger", says: `Tried the old key ${a.tried === 1 ? "once" : `${a.tried} times`}, last at`, when: a.tried_at, instead: false };
-  if (!key) return null;
+  if (!key || !a.key) return null;
   if (a.key !== key.id) {
     const stops = keys.find((k) => k.id === a.key)?.stops_at;
     if (stops) return { tone: "warn", says: "Still on the old key, which works until", when: stops, instead: true };

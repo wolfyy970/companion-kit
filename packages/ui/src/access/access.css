@@ -49,6 +49,24 @@
   gap: var(--space-xs);
 }
 
+.ck-agents__access .ck-filter,
+.ck-agents__access .ck-select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ck-agents__project {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: var(--space-sm) var(--space-md);
+}
+
+.ck-agents__project .ck-field__error,
+.ck-agents__project .ck-agents__access {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+
 .ck-agents__line {
   display: flex;
   align-items: baseline;

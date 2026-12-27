@@ -113,6 +113,7 @@ One shell for every app, from the first launch on. An app hands over facts and t
 ## The page Agents
 
 - `Agents` draws all of it, under `panes.agents` in Settings. An app hands over what its server says, and has no words of its own on it but what read and write let an agent do.
+- A short caption beside the switch describes the chosen access. With project creation enabled, Read shows a project choice and a quiet “New project” button. The name and editable ID appear inline, above the prompt, and errors stay with the fields. On creation the new project is selected.
 - What is copied stands in a `CopyBox`: the whole box copies, its button says so with a tick for two seconds, and nothing moves. A key is only ever dots. It is shown when the clipboard doesn't take it, and at no other time.
 - A row says what an agent works on, then who it is, then its access and when it was last there. Read stands before write. How far a change of keys has come is a sentence with a dot before it, green or amber, and never colored words or a colored row.
 - What can be done to a row is a quiet button at its end, and only there when it is of use: an agent that has the key has none, because it would be back.

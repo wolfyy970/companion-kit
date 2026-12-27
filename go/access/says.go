@@ -27,7 +27,7 @@ func (c Can) filled() (Can, error) {
 }
 
 // registerExample is what a registration looks like, to copy.
-const registerExample = `{"apps": ["shop"], "agent": "jms-reliability", "runs_in": "Flow, JMS Main"}`
+const registerExample = `{"apps": ["shop"], "agent": "shop-helper", "runs_in": "Terminal, shop"}`
 
 // Says tells whoever holds a key what they have, in one line: which access, as
 // whom and for what, what they may do with it and whom to ask for more. An agent

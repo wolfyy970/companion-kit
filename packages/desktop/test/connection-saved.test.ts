@@ -16,7 +16,7 @@ import { madeUpTime, memoryKeys, network, server, settle } from "./made-up-netwo
 
 const A = "http://attic.local:4400";
 const B = "http://basil.lan:4400";
-const C = "http://percy.lan:4400";
+const C = "http://office.lan:4400";
 const HERE = "http://127.0.0.1:4777";
 
 /** A store that keeps `last` and the saved list, as `settingsStore` does. */

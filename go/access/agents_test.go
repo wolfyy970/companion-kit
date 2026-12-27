@@ -18,7 +18,7 @@ import (
 
 func (w *world) register(k Key, apps string) (Key, error) {
 	w.Helper()
-	r := Registration{Agent: "jms-reliability", RunsIn: "Flow, JMS Main"}
+	r := Registration{Agent: "shop-helper", RunsIn: "Terminal, shop"}
 	w.must(json.Unmarshal([]byte(apps), &r.Apps))
 	return w.Register(k, "", r)
 }
@@ -106,16 +106,16 @@ func TestAnAgentRegistersBeforeAnythingElse(t *testing.T) {
 	shared, err := w.Who(raw)
 	w.must(err)
 	var apps AppList
-	w.must(json.Unmarshal([]byte(`["shop", {"name":"Org Chart App","repo":"https://github.com/Wolfyy970/org-chart-app.git"}, "shop"]`), &apps))
-	first, err := w.Register(shared, "a session", Registration{Apps: apps, Agent: " jms-reliability ", RunsIn: "Flow, JMS Main", Purpose: "Watches why tests fail"})
+	w.must(json.Unmarshal([]byte(`["shop", {"name":"Recipe Book","repo":"https://github.com/Example/recipe-book.git"}, "shop"]`), &apps))
+	first, err := w.Register(shared, "a session", Registration{Apps: apps, Agent: " shop-helper ", RunsIn: "Terminal, shop", Purpose: "Watches why tests fail"})
 	w.must(err)
 	for _, headers := range [][]string{{AgentHeader, first.Agent}, {"Mcp-Session-Id", "a session"}} {
 		k, err := w.calls(raw, headers...)
 		w.must(err)
-		if k.Unregistered() || !k.Sees() || k.Agent != first.Agent || k.Holder != "jms-reliability" || k.RunsIn != "Flow, JMS Main" || !slices.Equal(k.Apps, []string{"shop", "org-chart-app"}) {
+		if k.Unregistered() || !k.Sees() || k.Agent != first.Agent || k.Holder != "shop-helper" || k.RunsIn != "Terminal, shop" || !slices.Equal(k.Apps, []string{"shop", "recipe-book"}) {
 			t.Errorf("by %s it is %+v", headers[0], k)
 		}
-		for project, want := range map[string]bool{"shop": true, "org-chart-app": true, "mail": false, "": false} {
+		for project, want := range map[string]bool{"shop": true, "recipe-book": true, "mail": false, "": false} {
 			if k.MayChange(project) != want {
 				t.Errorf("may change what is %q's: %v", project, !want)
 			}
@@ -132,7 +132,7 @@ func TestAnAgentRegistersBeforeAnythingElse(t *testing.T) {
 	if all := w.agents(); again.Agent != first.Agent || len(all) != 1 || all[0].New || all[0].Purpose != "" || !slices.Equal(all[0].Apps, []string{"shop"}) || all[0].Access != Write {
 		t.Errorf("registered again: %+v", all)
 	}
-	other, err := w.Register(shared, "", Registration{Apps: AppList{{ID: "shop"}}, Agent: "jms-reliability", RunsIn: "Claude Code, KC's Mac"})
+	other, err := w.Register(shared, "", Registration{Apps: AppList{{ID: "shop"}}, Agent: "shop-helper", RunsIn: "Claude Code, the laptop"})
 	w.must(err)
 	if all := w.agents(); other.Agent == first.Agent || len(all) != 2 || !all[0].New && !all[1].New {
 		t.Errorf("elsewhere: %+v", all)
@@ -171,7 +171,7 @@ func TestAReadKeyRegistersAndChangesNothing(t *testing.T) {
 	reads, raw, err := w.AgentKey(Read, "Owner")
 	w.must(err)
 	put := func(apps string) (int, string) {
-		r := httptest.NewRequest("PUT", "/v1/me", strings.NewReader(`{"agent":"looker","runs_in":"Flow","apps":`+apps+`}`))
+		r := httptest.NewRequest("PUT", "/v1/me", strings.NewReader(`{"agent":"looker","runs_in":"Terminal","apps":`+apps+`}`))
 		r.Header.Set("Authorization", "Bearer "+raw)
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, r)
@@ -221,7 +221,7 @@ func TestAReadKeyCantTakeOverAnAgentThatWrites(t *testing.T) {
 	w.must(err)
 	reads, readKey, err := w.AgentKey(Read, "Owner")
 	w.must(err)
-	writer, err := w.Register(writes, "its session", Registration{Apps: AppList{{ID: "shop"}}, Agent: "jms-reliability", RunsIn: "Flow, JMS Main", Purpose: "Repairs"})
+	writer, err := w.Register(writes, "its session", Registration{Apps: AppList{{ID: "shop"}}, Agent: "shop-helper", RunsIn: "Terminal, shop", Purpose: "Repairs"})
 	w.must(err)
 	w.must(w.SeenAgent(writer.Agent))
 	before := w.agents()[0]
@@ -280,7 +280,7 @@ func TestAnAgentWithTheIDOfAnotherKeyIsKnownByItsSession(t *testing.T) {
 	w.must(err)
 	in := func(k Key, session, name, app string) Key {
 		w.Helper()
-		k, err := w.Register(k, session, Registration{Apps: AppList{{ID: app}}, Agent: name, RunsIn: "Flow"})
+		k, err := w.Register(k, session, Registration{Apps: AppList{{ID: app}}, Agent: name, RunsIn: "Terminal"})
 		w.must(err)
 		return k
 	}
@@ -431,6 +431,51 @@ func TestANewKeyForAllAgents(t *testing.T) {
 	}
 }
 
+func TestAgentKeyIDsAfterTwoImmediateReplacements(t *testing.T) {
+	w := open(t, nil)
+	w.must(add(w, "shop", "Shop"))
+	_, owner, err := w.MakeOwnerKey("Desktop", "Owner")
+	w.must(err)
+	first, raw, err := w.AgentKey(Read, "Owner")
+	w.must(err)
+	register := func(name string) string {
+		k, err := w.Register(first, "", Registration{Apps: AppList{{ID: "shop"}}, Agent: name, RunsIn: "terminal"})
+		w.must(err)
+		return k.Agent
+	}
+	left, moved := register("left"), register("moved")
+	w.now = w.now.Add(time.Hour)
+	second, next, err := w.NewAgentKey(Read, true, "Owner")
+	w.must(err)
+	_, err = w.calls(next, AgentHeader, moved)
+	w.must(err)
+
+	mux := http.NewServeMux()
+	w.Handle(mux)
+	check := func(tries int) {
+		t.Helper()
+		w.now = w.now.Add(time.Minute)
+		_, err := w.calls(raw, AgentHeader, left)
+		w.is(err, ErrNoKey)
+		r := httptest.NewRequest("GET", "/v1/agents", nil)
+		r.Header.Set("Authorization", "Bearer "+owner)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		var rows []struct {
+			ID, Key string
+			Tried   int
+		}
+		w.must(json.Unmarshal(rec.Body.Bytes(), &rows))
+		if len(rows) != 2 || rows[0].ID != moved || rows[0].Key != second.ID || rows[1].ID != left || rows[1].Key != first.ID || rows[1].Tried != tries {
+			t.Fatalf("unexpected key assignments: %+v", rows)
+		}
+	}
+	check(1)
+	_, _, err = w.NewAgentKey(Read, true, "Owner")
+	w.must(err)
+	check(2)
+}
+
 // Without the file there is nothing to copy. Whoever has the key goes on for a day.
 func TestTheFileWithTheKeysMayBeLost(t *testing.T) {
 	for what, spoil := range map[string]func(string) error{
@@ -496,9 +541,9 @@ func TestTheSameAppIsNotAddedTwice(t *testing.T) {
 		{`[{"name":"HBS"}]`, "hbs"},
 		{`[{"name":"Harbour Book Shop","repo":"mira/harbour-book-shop"}]`, "hbs"}, // now it is known
 		{`[{"name":"The shelf","repo":"git@github.com:mira/Harbour-Book-Shop.git"}]`, "hbs"},
-		{`[{"name":"Org Chart App","repo":"wolfyy970/org-chart-app"}]`, "org-chart-app"},
-		{`[{"name":"Org chart","repo":"https://www.github.com/wolfyy970/org-chart-app/"}]`, "org-chart-app"},
-		{`[{"name":"org chart app"}]`, "org-chart-app"},
+		{`[{"name":"Recipe Book","repo":"example/recipe-book"}]`, "recipe-book"},
+		{`[{"name":"Recipes","repo":"https://www.github.com/example/recipe-book/"}]`, "recipe-book"},
+		{`[{"name":"recipe book"}]`, "recipe-book"},
 		{`[{"name":"HBS","repo":"somebody/hbs"}]`, "hbs-2"},
 		{`[{"name":"Café Zürich!","repo":"https://git.example.com/a/b/c"}]`, "cafe-zurich"},
 		{`[{"name":"Магазин"}]`, "app-"},

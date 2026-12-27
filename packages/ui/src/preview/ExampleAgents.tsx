@@ -20,10 +20,10 @@ export function exampleAgents(now: number): AgentsData {
       { id: "garden", name: "Garden" },
     ],
     agents: [
-      agent("agent_1", "shop-builder", "Flow, the shop", ["shop", "mail"], "read", 0, { registered_at: ago(MINUTE), key_since: ago(MINUTE), new: true }),
+      agent("agent_1", "shop-builder", "Terminal, the shop", ["shop", "mail"], "read", 0, { registered_at: ago(MINUTE), key_since: ago(MINUTE), new: true }),
       agent("agent_2", "books-lead", "Claude Code", ["books"], "read", 5 * MINUTE),
       agent("agent_3", "garden-helper", "Codex, the laptop", ["garden"], "read", 60 * MINUTE),
-      agent("agent_4", "upkeep", "Flow, upkeep", ["books", "shop"], "write", 2 * MINUTE),
+      agent("agent_4", "upkeep", "Terminal, upkeep", ["books", "shop"], "write", 2 * MINUTE),
       agent("agent_5", "mail-writer", "Antigravity", ["mail"], "write", 26 * 60 * MINUTE),
     ],
     keys: [
