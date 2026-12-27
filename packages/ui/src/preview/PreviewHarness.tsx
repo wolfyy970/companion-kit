@@ -18,6 +18,7 @@ import {
 import { FirstScreen } from "../open/FirstScreen.js";
 import { shellConnection } from "../open/shell-connection.js";
 import type { OpenAction, OpenView, ServerView } from "../open/types.js";
+import { projectSwitcher, type ShellProject } from "../shell/AppSwitcher.js";
 import { AppShell } from "../shell/AppShell.js";
 import type { ConnectionState, ShellBrand, ShellConnection, ShellPlace } from "../shell/types.js";
 import { SettingsShell, SettingsRow, type SettingsShellProps } from "../shell/SettingsShell.js";
@@ -235,6 +236,12 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
   const [innerViewport, setViewport] = useState<PreviewViewport>("desktop");
   const [innerTheme, setInnerTheme] = useState<ColorSchemePreference>(theme);
   const [now, setNow] = useState(NOW);
+  const [projects, setProjects] = useState<ShellProject[]>([
+    { id: "store", name: "Storefront", badge: "3" },
+    { id: "billing", name: "Billing" },
+    { id: "warehouse", name: "Warehouse" },
+  ]);
+  const [projectId, setProjectId] = useState("store");
   const [place, setPlace] = useState<string | null>(null);
   /** The server that was pressed, if it wasn't the app's own. */
   const [picked, setPicked] = useState<string | null>(null);
@@ -317,6 +324,19 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
     ? { ...shellConnection(opening), readOnly: active === "readonly", latencyMs: active === "offline" ? undefined : 12 }
     : { state, serverLabel: server.name, readOnly: active === "readonly", lastReadAt: nothingRead ? undefined : readAt, onReconnect: () => setScenario("populated") };
 
+  const switcher = app || nothingRead ? undefined : projectSwitcher({
+    projects,
+    activeId: projectId,
+    onSelect: setProjectId,
+    connection,
+    onAddProject: () => {
+      const number = projects.length + 1;
+      const project = { id: `project-${number}`, name: `Project ${number}` };
+      setProjects([...projects, project]);
+      setProjectId(project.id);
+    },
+  });
+
   const commands: CommandItem[] = [
     { id: "theme", group: "Appearance", label: activeTheme === "dark" ? "Light" : "Dark", onSelect: () => setTheme(activeTheme === "dark" ? "light" : "dark") },
   ];
@@ -396,6 +416,7 @@ export function PreviewHarness({ scenario, app, renderScenario, theme = "dark", 
         if (active === "settings") setScenario("populated");
       }}
       connection={connection}
+      switcher={switcher}
       commands={commands}
       desktopChrome={macWindow}
       onRefresh={() => setNow(new Date())}

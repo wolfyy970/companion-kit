@@ -45,6 +45,16 @@ function shell(overrides: Partial<AppShellProps<string>> = {}) {
 }
 
 describe("AppShell", () => {
+  it("places the active scope below the brand without repeating it", () => {
+    const switcher = { activeId: "store", items: [{ id: "store", name: "Storefront", badge: "3" }], onSelect: noop };
+    const show = (open: string) => renderToStaticMarkup(shell({ brand: { name: "Kit", mark: null, open }, switcher }));
+    const html = show("Storefront");
+    expect(html).not.toContain("ck-rail__brand-open");
+    expect(html).toMatch(/ck-rail__brand-name.*ck-rail__switcher.*ck-switcher__button.*>Storefront<.*>3<.*ck-rail__status/);
+    expect(show("Warehouse")).toContain('ck-rail__brand-open">Warehouse<');
+    expect(show("Warehouse")).toContain('ck-switcher__current">Storefront<');
+  });
+
   it("has one Settings, even for an app that hands over its own", () => {
     const html = renderToStaticMarkup(shell({ places: [...PLACES, { id: "settings", label: "Settings", icon: Settings01Icon }] }));
     expect(html.match(/>Settings</g)).toHaveLength(1);

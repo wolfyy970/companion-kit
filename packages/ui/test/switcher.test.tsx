@@ -16,9 +16,10 @@ const win = installDOM();
 const React = await import("react");
 const { createRoot: mount } = await import("react-dom/client");
 const { AppShell } = await import("../src/shell/AppShell.js");
+const { projectSwitcher } = await import("../src/index.js");
 const { switcherIcon } = await import("../src/shell/AppSwitcher.js");
 const { Icon } = await import("../src/primitives/Icon.js");
-const { CheckmarkCircle02Icon, DashboardSquare01Icon, Layers01Icon, Settings01Icon, Tick01Icon } = await import("@hugeicons/core-free-icons");
+const { Add01Icon, ServerStack01Icon, CheckmarkCircle02Icon, DashboardSquare01Icon, Layers01Icon, Settings01Icon, Tick01Icon } = await import("@hugeicons/core-free-icons");
 
 function iconMarkup(icon: Parameters<typeof Icon>[0]["icon"]): string {
   const div = win.document.createElement("div");
@@ -78,6 +79,104 @@ function press(target: EventTarget, k: string, init: Record<string, unknown> = {
     target.dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init }) as unknown as Event);
   });
 }
+
+describe("projectSwitcher", () => {
+  const store = { id: "store", name: "Storefront", detail: "Orders", icon: Settings01Icon, badge: "3" };
+  const billing = { id: "billing", name: "Billing" };
+  const onSelect = () => undefined;
+
+  it("keeps empty and single-project menus useful, with or without All", () => {
+    const empty = { projects: [], onSelect };
+    expect(projectSwitcher(empty)).toBeUndefined();
+    const onAddProject = () => undefined;
+    const menu = projectSwitcher({ ...empty, onAddProject })!;
+    expect(menu.items[0]).toMatchObject({ id: "all", name: "All projects", kind: "all", canRename: false, canForget: false });
+    expect(menu.onAdd).toBe(onAddProject);
+    expect(menu.addLabel).toBe("Add a project…");
+    const { all, close } = open({ switcher: projectSwitcher({ ...empty, allLabel: null, onAddProject }) });
+    const trigger = all(".ck-rail__switcher .ck-switcher__button")[0]!;
+    expect(trigger.textContent).toBe("Switch project");
+    act(() => trigger.click());
+    expect(all('[role="menuitemradio"]')).toHaveLength(0);
+    expect(all('[role="menuitem"]')[0]!.textContent).toBe("Add a project…");
+    close();
+
+    const single = projectSwitcher({ projects: [store], onSelect, allLabel: null })!;
+    expect(single.activeId).toBe("store");
+    expect(single.items).toEqual([{ ...store, kind: "item", canRename: false, canForget: false }]);
+    const change = projectSwitcher({ ...empty, connection: { state: "live", onChangeServer: onSelect } })!;
+    expect(change.onAdd).toBe(onSelect);
+    expect(change.addLabel).toBe("Open another server…");
+    expect(change.extraActions).toBeUndefined();
+  });
+
+  it("separates projects from other saved servers and only edits known servers", () => {
+    const did: string[] = [];
+    const menu = projectSwitcher({
+      projects: [store, billing], activeId: store.id, allId: "any", allLabel: "Everything", allBadge: "2",
+      onSelect: (id) => did.push(id),
+      connection: {
+        state: "live", serverId: "a", saved: [{ id: "a", name: "Current" }, { id: "b", name: "Warehouse" }],
+        onSwitch: (id) => did.push(`switch:${id}`),
+        onRename: (id, name) => did.push(`rename:${id}:${name}`),
+        onForget: (id) => did.push(`forget:${id}`),
+      },
+    })!;
+    expect(menu.items.map((row) => row.id)).toEqual(["any", "store", "billing", "server:b"]);
+    expect(menu.items[0]).toMatchObject({ name: "Everything", badge: "2" });
+    expect(menu.items[2]!.dividerAfter).toBe(true);
+    const { all, close } = open({ switcher: menu });
+    const trigger = all(".ck-rail__brand + .ck-rail__switcher .ck-switcher__button")[0]!;
+    expect(trigger.querySelector(".ck-switcher__current")!.textContent).toBe("Storefront");
+    expect(trigger.querySelector("svg")!.innerHTML).toBe(iconMarkup(Settings01Icon));
+    act(() => trigger.click());
+    expect(all(".ck-switcher__acts")).toHaveLength(1);
+    expect(all('[aria-label="Rename Warehouse"]')).toHaveLength(1);
+    for (const id of ["any", "billing", "server:a", "server:b"]) {
+      menu.onRename!(id, "New");
+      menu.onForget!(id);
+    }
+    menu.onSelect("any");
+    menu.onSelect("billing");
+    key(all('[data-id="server:b"]')[0]!, " ");
+    expect(did).toEqual(["rename:b:New", "forget:b", "any", "billing", "switch:b"]);
+    expect(all('[role="menu"]')).toHaveLength(0);
+    close();
+  });
+
+  it("offers the same ordered footer actions by keyboard and in Cmd+K", async () => {
+    const did: string[] = [];
+    const switcher = projectSwitcher({
+      projects: [store], activeId: store.id, onSelect,
+      onAddProject: () => did.push("project"), addProjectDetail: "Start empty",
+      connection: {
+        state: "live", serverId: "a", saved: [{ id: "a", name: "Current" }, { id: "b", name: "Warehouse" }],
+        onSwitch: (id) => did.push(id), onChangeServer: () => did.push("server"),
+      },
+    })!;
+    expect(switcher.extraActions?.[0]?.id).toBe("open-server");
+    const { all, close } = open({ switcher });
+    const trigger = all(".ck-switcher__button")[0]!;
+    act(() => trigger.click());
+    const actions = all('[role="menuitem"]');
+    expect(actions.map((a) => a.textContent)).toEqual(["Add a project…Start empty", "Open another server…"]);
+    expect(actions[0]!.querySelector("svg")!.innerHTML).toBe(iconMarkup(Add01Icon));
+    expect(actions[1]!.querySelector("svg")!.innerHTML).toBe(iconMarkup(ServerStack01Icon));
+    key(trigger, "End");
+    expect(win.document.activeElement as unknown as HTMLElement).toBe(actions[1]!);
+    key(actions[1]!, "ArrowUp");
+    expect(win.document.activeElement as unknown as HTMLElement).toBe(actions[0]!);
+    act(() => actions[0]!.click());
+    expect(all('[role="menu"]')).toHaveLength(0);
+    for (const label of ["Add a project…", "Open another server…"]) {
+      press(win, "k", { metaKey: true });
+      const option = all('[role="group"][aria-label="Switch"] [role="option"]').find((o) => o.textContent?.startsWith(label))!;
+      await act(async () => option.click());
+    }
+    expect(did).toEqual(["project", "project", "server"]);
+    close();
+  });
+});
 
 describe("AppShell with a switcher of its own", () => {
   // One server, many projects. Nothing to add, rename or forget: the shell only draws the list.
@@ -420,20 +519,30 @@ describe("AppShell with a switcher of its own", () => {
     const all = (selector: string) => [...win.document.querySelectorAll(selector)] as unknown as HTMLElement[];
     const named = (name: string) => all("a,button").find((e) => (e.getAttribute("aria-label") ?? e.textContent) === name)!;
 
-    // 1. Shows brand.name and brand.open ("Postcards") stacked inside .ck-topbar__brand-text.
+    // The current project belongs in the button, not a duplicate line under the brand.
     expect(all(".ck-topbar")).toHaveLength(1);
     expect(all(".ck-topbar .ck-topbar__brand-text .ck-rail__brand-name")[0]?.textContent).toBe("Kit");
-    expect(all(".ck-topbar .ck-topbar__brand-text .ck-rail__brand-open")[0]?.textContent).toBe("Postcards");
-    expect(named("Switch project, Postcards is open")).toBeTruthy();
+    expect(all(".ck-topbar .ck-switcher__current")[0]?.textContent).toBe("Postcards");
+    expect(all(".ck-topbar .ck-rail__brand-open")).toHaveLength(0);
+    act(() => named("Switch project, Postcards is open").click());
+    const menu = all(".ck-topbar .ck-switcher__menu")[0]!;
+    key(menu, "Escape");
+    expect(all(".ck-switcher__menu")).toHaveLength(0);
+    act(() => named("Open navigation").click());
+    const drawerTrigger = all(".ck-drawer .ck-rail__switcher .ck-switcher__button")[0]!;
+    expect(drawerTrigger.textContent).toBe("Postcards");
+    act(() => drawerTrigger.click());
+    expect(all(".ck-drawer .ck-switcher__menu")).toHaveLength(1);
+    act(() => named("Close navigation").click());
 
     // 2. Also shows "Everything" when Everything is open (both via brand.open and via active switcher item fallback).
     act(() => root.render(renderNarrow("all", "Everything")));
-    expect(all(".ck-topbar .ck-topbar__brand-text .ck-rail__brand-open")[0]?.textContent).toBe("Everything");
+    expect(all(".ck-topbar .ck-switcher__current")[0]?.textContent).toBe("Everything");
     expect(named("Switch project, Everything is open")).toBeTruthy();
 
     // 3. Falls back to the active switcher item's name when brand.open is omitted.
     act(() => root.render(renderNarrow("p-long", undefined)));
-    expect(all(".ck-topbar .ck-topbar__brand-text .ck-rail__brand-open")[0]?.textContent).toBe(
+    expect(all(".ck-topbar .ck-switcher__current")[0]?.textContent).toBe(
       "An exceptionally long project name that must truncate cleanly on phones",
     );
     expect(named("Switch project, An exceptionally long project name that must truncate cleanly on phones is open")).toBeTruthy();
@@ -468,7 +577,7 @@ function findChromiumBinary(): string | null {
 
 const CHROMIUM_BIN = findChromiumBinary();
 
-describe("AppSwitcher real Chromium hit-test (desktop 1280x800 and phone 390x844)", () => {
+describe("AppSwitcher real Chromium hit-test (desktop and narrow phones)", () => {
   it.skipIf(!CHROMIUM_BIN)(
     "paints and receives real pointer clicks above z-index page overlays, keeps Dialog above menu, and renders narrow topbar open label without overflow",
     async () => {
@@ -580,7 +689,11 @@ createRoot(document.getElementById("root")!).render(<Harness />);
 
         proc = spawn(
           CHROMIUM_BIN!,
-          ["--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--remote-debugging-port=0", "about:blank"],
+          [
+            "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage",
+            // Chrome requires an isolated profile for debugging. Never attach to an existing browser.
+            `--user-data-dir=${join(tmpDir, "profile")}`, "--no-first-run", "--remote-debugging-port=0", "about:blank",
+          ],
           { stdio: ["ignore", "pipe", "pipe"] },
         );
 
@@ -643,6 +756,15 @@ createRoot(document.getElementById("root")!).render(<Harness />);
             if (res.exceptionDetails) throw new Error(JSON.stringify(res.exceptionDetails));
             return res.result.value;
           };
+          // Wait for the actual render, not a fixed delay that can expire during a cold load.
+          const waitFor = async (selector: string) => {
+            const until = Date.now() + 5000;
+            while (Date.now() < until) {
+              if (await evalJs<boolean>(`Boolean(document.querySelector(${JSON.stringify(selector)}))`)) return;
+              await wait(25);
+            }
+            throw new Error(`Timed out waiting for ${selector} at ${width}x${height}`);
+          };
           const clickAt = async (x: number, y: number) => {
             await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
             await page.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
@@ -652,13 +774,13 @@ createRoot(document.getElementById("root")!).render(<Harness />);
           await page.send("Page.enable");
           await page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 500 });
           await page.send("Page.navigate", { url: pageUrl });
-          await wait(350);
+          await waitFor(width < 500 ? ".ck-topbar .ck-switcher__button" : ".ck-rail__switcher .ck-switcher__button");
 
           const init = await evalJs<{
             ariaLabel: string | null;
             narrow: boolean;
             brandName: string | null;
-            brandOpen: string | null;
+            triggerName: string | null;
             scrollWidth: number;
             maxBtnRight: number;
             brandTextFitsVertically: boolean;
@@ -675,7 +797,7 @@ createRoot(document.getElementById("root")!).render(<Harness />);
               ariaLabel: trigger.getAttribute("aria-label"),
               narrow: Boolean(topbar),
               brandName: document.querySelector(".ck-topbar .ck-rail__brand-name")?.textContent ?? null,
-              brandOpen: document.querySelector(".ck-topbar .ck-rail__brand-open")?.textContent ?? null,
+              triggerName: trigger.querySelector(".ck-switcher__current")?.textContent ?? null,
               scrollWidth: document.documentElement.scrollWidth,
               maxBtnRight: btns.length ? Math.max(...btns) : 0,
               brandTextFitsVertically: Boolean(topbarRect && brandTextRect && brandTextRect.top >= topbarRect.top && brandTextRect.bottom <= topbarRect.bottom),
@@ -688,14 +810,14 @@ createRoot(document.getElementById("root")!).render(<Harness />);
           if (width < 500) {
             expect(init.narrow).toBe(true);
             expect(init.brandName).toBe("Kit");
-            expect(init.brandOpen).toBe("Postcards");
+            expect(init.triggerName).toBe("Postcards");
             expect(init.scrollWidth).toBeLessThanOrEqual(width);
             expect(init.maxBtnRight).toBeLessThanOrEqual(width);
             expect(init.brandTextFitsVertically).toBe(true);
           }
 
           await clickAt(init.triggerX, init.triggerY);
-          await wait(120);
+          await waitFor('.ck-switcher__menu [data-id="p-2"]');
 
           const hit = await evalJs<{
             hasOverlap: boolean;
@@ -738,7 +860,7 @@ createRoot(document.getElementById("root")!).render(<Harness />);
 
           // Real pointer click at the overlapping coordinates invokes onSelect and never hits the page blocker.
           await clickAt(hit.cx, hit.cy);
-          await wait(120);
+          await waitFor('#status-readout[data-active="p-2"]');
 
           const after = await evalJs<{ active: string | null; selected: string | null; pageHits: number; menuOpen: boolean; ariaLabel: string | null }>(`(() => {
             const readout = document.getElementById("status-readout");
@@ -760,7 +882,7 @@ createRoot(document.getElementById("root")!).render(<Harness />);
 
           // Verify Dialog stays strictly above the switcher layer.
           await evalJs(`document.getElementById("toggle-dialog").click()`);
-          await wait(100);
+          await waitFor(".ck-dialog");
           const dialog = await evalJs<{ hitDialog: boolean; zLayer: number; zDialog: number }>(`(() => {
             const d = document.querySelector(".ck-dialog");
             const r = d.getBoundingClientRect();
@@ -782,8 +904,13 @@ createRoot(document.getElementById("root")!).render(<Harness />);
 
         await verifyViewport(1280, 800);
         await verifyViewport(390, 844);
+        await verifyViewport(320, 568);
       } finally {
-        proc?.kill();
+        if (proc?.pid && proc.exitCode === null && proc.signalCode === null) {
+          const exited = new Promise<void>((resolveExit) => proc!.once("exit", () => resolveExit()));
+          proc.kill();
+          await exited;
+        }
         server?.close();
         rmSync(tmpDir, { recursive: true, force: true });
       }

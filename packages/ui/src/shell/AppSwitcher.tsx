@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowDown01Icon, ArrowUpDownIcon, ComputerIcon, Delete02Icon, Folder01Icon, Layers01Icon, PencilEdit01Icon, ServerStack01Icon, Tick01Icon } from "@hugeicons/core-free-icons";
-import type { ShellConnection, ShellSwitcher, ShellSwitcherItem } from "./types.js";
+import { Add01Icon, ArrowUpDownIcon, ComputerIcon, Delete02Icon, Folder01Icon, Layers01Icon, PencilEdit01Icon, ServerStack01Icon, Tick01Icon } from "@hugeicons/core-free-icons";
+import type { ShellConnection, ShellSwitcher, ShellSwitcherAction, ShellSwitcherItem } from "./types.js";
 import { Button } from "../primitives/Button.js";
 import { Icon, type IconSvgElement } from "../primitives/Icon.js";
 import { useOutOfSight } from "../primitives/out-of-sight.js";
@@ -24,7 +24,7 @@ export const switcherIcon = (kind: ShellSwitcherItem["kind"]): IconSvgElement =>
 
 /**
  * The switcher the connection's saved connections make, when the app passed none of its own. It is there when there
- * are saved connections and a way to open one: then the app's name is a switcher.
+ * are saved connections and a way to open one.
  */
 export function switcherOf(connection: Pick<ShellConnection, "saved" | "onSwitch" | "serverId" | "onChangeServer" | "onRename" | "onForget">): ShellSwitcher | undefined {
   const saved = connection.saved;
@@ -47,14 +47,95 @@ export function switcherOf(connection: Pick<ShellConnection, "saved" | "onSwitch
   };
 }
 
+export type ShellProject = Pick<ShellSwitcherItem, "id" | "name" | "detail" | "badge" | "icon">;
+
+export interface ProjectSwitcherOptions {
+  projects: ReadonlyArray<ShellProject>;
+  /** Defaults to the All row, or the first project when All is disabled. */
+  activeId?: string | null;
+  onSelect: (id: string) => void;
+  label?: string;
+  allLabel?: string | null;
+  allId?: string;
+  allBadge?: string;
+  onAddProject?: () => void;
+  addProjectLabel?: string;
+  addProjectDetail?: string;
+  connection?: ShellConnection;
+  changeServerLabel?: string;
+}
+
+/** Project ids must be distinct from allId and the reserved server:<id> rows. */
+export function projectSwitcher({
+  projects, activeId, onSelect, label = "Switch project", allLabel = "All projects", allId = "all", allBadge,
+  onAddProject, addProjectLabel = "Add a project…", addProjectDetail, connection, changeServerLabel = "Open another server…",
+}: ProjectSwitcherOptions): ShellSwitcher | undefined {
+  const saved = connection && switcherOf(connection);
+  const others = saved?.items.filter((item) => item.id !== connection?.serverId) ?? [];
+  const changeServer = connection?.onChangeServer;
+  if (!projects.length && !onAddProject && !others.length && !changeServer) return undefined;
+
+  const fixed = { canRename: false, canForget: false };
+  const items: ShellSwitcherItem[] = [];
+  if (allLabel !== null) items.push({ id: allId, name: allLabel, badge: allBadge, kind: "all", ...fixed });
+  for (const project of projects) items.push({ ...project, kind: "item", ...fixed });
+  const current = activeId ?? items[0]?.id;
+  const servers = new Map<string, string>();
+  const last = items.at(-1);
+  if (others.length && last) last.dividerAfter = true;
+  for (const server of others) {
+    const id = `server:${server.id}`;
+    servers.set(id, server.id);
+    items.push({ ...server, id });
+  }
+  return {
+    label,
+    items,
+    activeId: current,
+    onSelect(id) {
+      const server = servers.get(id);
+      if (server !== undefined) saved?.onSelect(server);
+      else onSelect(id);
+    },
+    onRename: servers.size && saved?.onRename ? (id, name) => {
+      const server = servers.get(id);
+      if (server !== undefined) saved.onRename?.(server, name);
+    } : undefined,
+    onForget: servers.size && saved?.onForget ? (id) => {
+      const server = servers.get(id);
+      if (server !== undefined) saved.onForget?.(server);
+    } : undefined,
+    onAdd: onAddProject ?? changeServer,
+    addLabel: onAddProject ? addProjectLabel : changeServer ? changeServerLabel : undefined,
+    addDetail: onAddProject ? addProjectDetail : undefined,
+    extraActions: onAddProject && changeServer
+      ? [{ id: "open-server", label: changeServerLabel, icon: ServerStack01Icon, onSelect: changeServer }]
+      : undefined,
+  };
+}
+
+/** Keep menu and palette action order, wording and icons identical. */
+export function switcherActions(menu: ShellSwitcher): ShellSwitcherAction[] {
+  const actions: ShellSwitcherAction[] = [];
+  if (menu.onAdd) actions.push({ id: "add", label: menu.addLabel ?? "Add another…", detail: menu.addDetail, icon: Add01Icon, onSelect: menu.onAdd });
+  for (const action of menu.extraActions ?? []) actions.push({ ...action, id: `extra:${action.id}` });
+  return actions;
+}
+
+/** Id takes precedence because different rows can have the same name. */
+export function activeSwitcherItem(menu: ShellSwitcher, current?: string) {
+  return menu.items.find((item) => menu.activeId !== undefined ? item.id === menu.activeId : item.name === current);
+}
+
 export interface AppSwitcherProps {
-  /** The app's own name: the switcher says so, and it is the app that is switched, not what is open in it. */
+  /** The app name for the menu and accessible button label. */
   app: string;
   /** What the switcher switches between. */
   switcher: ShellSwitcher;
-  /** The name of what is open now, as the shell shows it: beside the app's name, and on hover. */
+  /** Fallback name when no active id matches. */
   current?: string | undefined;
-  /** Where the button is: beside the brand in the sidebar, or the top bar in a narrow window. */
+  /** Icon only, for a collapsed sidebar. */
+  compact?: boolean;
   className?: string;
 }
 
@@ -63,7 +144,7 @@ export interface AppSwitcherProps {
  * open is checked. It is a menu, so the keyboard goes to it when it opens, moves with the arrows, and Escape or a press
  * outside closes it. Nothing switches by itself: only a press switches.
  */
-export function AppSwitcher({ app, switcher, current, className }: AppSwitcherProps) {
+export function AppSwitcher({ app, switcher, current, compact, className }: AppSwitcherProps) {
   const outOfSight = useOutOfSight();
   const [open, setOpen] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -76,10 +157,8 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
   const cancelConfirm = useRef<HTMLButtonElement>(null);
   const listId = useId();
 
-  const { items, activeId, onSelect, onAdd, onRename, onForget } = switcher;
+  const { items, onSelect, onRename, onForget } = switcher;
   const forgetWords = switcher.forgetLabel ?? savedForgetLabel;
-  // By id when the app says which is open; by name only when it doesn't.
-  const isHere = (item: ShellSwitcherItem) => (activeId !== undefined ? item.id === activeId : current !== undefined && item.name === current);
   const rowCanRename = (item: ShellSwitcherItem) => Boolean(onRename) && item.canRename !== false;
   const rowCanForget = (item: ShellSwitcherItem) => Boolean(onForget) && item.canForget !== false;
   const activeRename = renaming && items.some((item) => item.id === renaming && rowCanRename(item)) ? renaming : null;
@@ -190,7 +269,9 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
     focusRow(item.id);
   };
 
-  const openLabel = current ?? (activeId !== undefined ? items.find((item) => item.id === activeId)?.name : undefined);
+  const activeItem = activeSwitcherItem(switcher, current);
+  const openLabel = activeItem?.name ?? current;
+  const actions = switcherActions(switcher);
   const triggerLabel = switcher.label
     ? openLabel
       ? `${switcher.label}, ${openLabel} is open`
@@ -203,6 +284,7 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
         ref={button}
         type="button"
         className="ck-switcher__button"
+        data-compact={compact || undefined}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
@@ -210,7 +292,14 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
         title={openLabel ? `${app} · ${openLabel}` : app}
         onClick={() => (open ? close(false) : setOpen(true))}
       >
-        <Icon icon={ArrowUpDownIcon} size={14} className="ck-switcher__glyph" />
+        <Icon icon={activeItem?.icon ?? switcherIcon(activeItem?.kind)} size={16} className="ck-switcher__current-icon" />
+        {!compact && (
+          <>
+            <span className="ck-switcher__current">{openLabel ?? switcher.label ?? app}</span>
+            {activeItem?.badge ? <span className="ck-switcher__badge">{activeItem.badge}</span> : null}
+            <Icon icon={ArrowUpDownIcon} size={14} className="ck-switcher__glyph" />
+          </>
+        )}
       </button>
       {open ? (
         <div className="ck-switcher__menu" id={listId} ref={menu} role="menu" aria-label={`Switch ${app}`}>
@@ -218,7 +307,7 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
             {switcher.label ?? `Switch ${app}`}
           </div>
           {items.map((item) => {
-            const here = isHere(item);
+            const here = item === activeItem;
             const icon = item.icon ?? switcherIcon(item.kind);
             const showRename = rowCanRename(item);
             const showForget = rowCanForget(item);
@@ -343,26 +432,27 @@ export function AppSwitcher({ app, switcher, current, className }: AppSwitcherPr
               </div>
             );
           })}
-          {onAdd ? (
+          {actions.length ? (
             <div className="ck-switcher__foot">
-              <button
-                type="button"
-                role="menuitem"
-                className="ck-switcher__item ck-switcher__other"
-                data-switcher-row=""
-                onClick={() => {
-                  close(false);
-                  onAdd();
-                }}
-              >
-                <span className="ck-switcher__icon">
-                  <Icon icon={ArrowDown01Icon} size={16} />
-                </span>
-                <span className="ck-switcher__names">
-                  <span className="ck-switcher__name">{switcher.addLabel ?? "Open another…"}</span>
-                  {switcher.addDetail ? <span className="ck-switcher__address">{switcher.addDetail}</span> : null}
-                </span>
-              </button>
+              {actions.map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  role="menuitem"
+                  className="ck-switcher__item ck-switcher__other"
+                  data-switcher-row=""
+                  onClick={() => {
+                    close(false);
+                    action.onSelect();
+                  }}
+                >
+                  <span className="ck-switcher__icon">{action.icon && <Icon icon={action.icon} />}</span>
+                  <span className="ck-switcher__names">
+                    <span className="ck-switcher__name">{action.label}</span>
+                    {action.detail ? <span className="ck-switcher__address">{action.detail}</span> : null}
+                  </span>
+                </button>
+              ))}
             </div>
           ) : null}
         </div>
