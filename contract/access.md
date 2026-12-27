@@ -150,7 +150,7 @@ What the owner sees comes from these two lists, so every field counts. Leave out
 | `last_used_at` | Left out until it has been used |
 | `older`, `can` | For a key from before: `true`, and what it can do in words |
 
-Every key that works is in the list.
+Every key that works is in the list. The owner's current sign-in can have `older: true` too. That flag says where a key came from, not whether the owner still signs in with it. Its `id` must be the same here as in `GET /v1/me`. Match that id to the `owner` row for "Your sign-in" in Who has access. Never match by `holder` or by the secret.
 
 A request from another web page is refused with 403.
 

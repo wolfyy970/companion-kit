@@ -24,6 +24,8 @@ First the server, then the app: an app from before goes on with a new server, bu
 
 **The keys that were given out go on working**, with the powers they had, and need no registration. They are in the list under Who has access as older keys, each with its project if it has one, until the owner stops them there or removes their project. Agents come along when they are handed the new key: nothing has to happen on the day of the update. The two new keys are made when the owner copies them for the first time.
 
+If the app keeps its own sign-in in `Older`, leave `Older: true` and `Access: access.Owner` on that key. Give it the same id in `Who` and `List`. Since 0.5.4, `Agents` calls that row "Your sign-in" when its id matches `ownKeyId` from `GET /v1/me`. Without `ownKeyId` it can label a sole owner, but only `ownKeyId` marks "This app" and takes away Stop.
+
 Another device of the owner's gets in with an owner key of its own: `POST /v1/keys` with `{"access": "owner", "holder": "Mira's iPhone"}`, or a command on the server's machine that calls `store.MakeOwnerKey`, shows it once, and it is typed on that device's first screen. No screen of the kit makes one yet, but each stands under Who has access, where it can be stopped.
 
 The tables are brought up to date at the start. An older version can still open the database: to it a new write key is one that may change nothing. A request that was waiting is over.

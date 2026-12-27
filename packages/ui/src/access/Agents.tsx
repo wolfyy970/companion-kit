@@ -196,6 +196,10 @@ function Page({ app, connection, data, captions, onCreateProject, onFetchKey, on
     </p>
   ) : null;
 
+  // Only an owner can read this list. Without /me a sole owner is unambiguous for the label,
+  // but only the id from /me decides which key can't be stopped here.
+  const owners = keys.filter((k) => k.access === "owner");
+  const signIn = ownKeyId ?? (owners.length === 1 ? owners[0]?.id : undefined);
   const chosen = current(access);
   // Read first, and in each whoever was there last.
   const sorted = [...agents].sort((a, b) => a.access.localeCompare(b.access) || parseWhen(b.last_used_at) - parseWhen(a.last_used_at));
@@ -269,25 +273,28 @@ function Page({ app, connection, data, captions, onCreateProject, onFetchKey, on
           })}
           {keys
             .filter((k) => !k.shared)
-            .map((k) => (
-              <Row
-                key={k.id}
-                title={k.project ? called(k.project) : k.holder}
-                access={k.access ? ACCESS_WORDS[k.access] : "As before"}
-                used={k.last_used_at ? <When iso={k.last_used_at} {...clock} /> : k.older ? null : "Not used yet"}
-                action={
-                  k.id === ownKeyId ? (
-                    <Badge>This app</Badge>
-                  ) : (
-                    <Button size="sm" variant="quiet" disabled={!live || busy} aria-label={`Stop the key of ${k.holder}`} onClick={() => ask({ kind: "stop", key: k })}>
-                      Stop
-                    </Button>
-                  )
-                }
-              >
-                {about(k) ? <span>{about(k)}</span> : null}
-              </Row>
-            ))}
+            .map((k) => {
+              const detail = about(k, signIn);
+              return (
+                <Row
+                  key={k.id}
+                  title={k.project ? called(k.project) : k.holder}
+                  access={k.access ? ACCESS_WORDS[k.access] : "As before"}
+                  used={k.last_used_at ? <When iso={k.last_used_at} {...clock} /> : k.older ? null : "Not used yet"}
+                  action={
+                    k.id === ownKeyId ? (
+                      <Badge>This app</Badge>
+                    ) : (
+                      <Button size="sm" variant="quiet" disabled={!live || busy} aria-label={`Stop the key of ${k.holder}`} onClick={() => ask({ kind: "stop", key: k })}>
+                        Stop
+                      </Button>
+                    )
+                  }
+                >
+                  {detail ? <span>{detail}</span> : null}
+                </Row>
+              );
+            })}
         </ul>
       </section>
 
@@ -360,7 +367,8 @@ function Row({ title, badge, hint, access, used, action, children }: RowProps) {
 }
 
 /** Whose key it is that isn't one of the two, and what it can do if that isn't one of the four. */
-function about(k: AccessKey): string {
+function about(k: AccessKey, signIn: string | undefined): string {
+  if (k.access === "owner" && k.id === signIn) return "Your sign-in";
   if (!k.older) return k.project ? k.holder : "";
   const what = k.project ? `${k.holder}, older key` : "Older key, for anyone who still has it";
   return k.can && !k.access ? `${what}. ${k.can}` : what;

@@ -3,6 +3,7 @@ package access
 import (
 	"cmp"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -182,6 +183,48 @@ func TestTheLastOwnerKeyIsRefusedInWords(t *testing.T) {
 	mux.ServeHTTP(rec, r)
 	if rec.Code != 409 || !strings.Contains(rec.Body.String(), ErrLastOwner.Error()) {
 		t.Errorf("got %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The owner's current sign-in can be one of the keys the app keeps itself.
+// The two responses must identify the same row even with another owner present.
+func TestOwnerSignInAmongOlderKeys(t *testing.T) {
+	w := openOlder(t, filepath.Join(t.TempDir(), "app.db"), 1, nil)
+	owner := w.before("primary", Owner, "", time.Time{})
+	w.before("reader", Read, "", time.Time{})
+	w.before("writer", Write, "", time.Time{})
+	device, _, err := w.MakeOwnerKey("Tablet", "Owner")
+	w.must(err)
+	mux := http.NewServeMux()
+	w.Handle(mux)
+	get := func(path string, out any) {
+		t.Helper()
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Authorization", "Bearer "+owner)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d", path, rec.Code)
+		}
+		w.must(json.Unmarshal(rec.Body.Bytes(), out))
+	}
+	var me Key
+	get("/v1/me", &me)
+	if me.ID != "primary" || me.Access != Owner {
+		t.Fatalf("unexpected sign-in: %+v", me)
+	}
+	var keys []Key
+	get("/v1/keys", &keys)
+	want := map[string]string{me.ID: Owner, device.ID: Owner, "reader": Read, "writer": Write}
+	for _, k := range keys {
+		wantOlder := k.ID != device.ID
+		if access, ok := want[k.ID]; !ok || k.Access != access || k.Older != wantOlder || k.Shared {
+			t.Errorf("unexpected row: %+v", k)
+		}
+		delete(want, k.ID)
+	}
+	if len(want) != 0 {
+		t.Errorf("missing keys: %v", want)
 	}
 }
 

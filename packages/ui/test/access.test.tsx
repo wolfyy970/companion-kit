@@ -62,12 +62,37 @@ describe("the page Agents", () => {
       "Who has access Shop New newest, in Terminal Read just now " +
         "No app any more lost, in Codex, the laptop Read 3 min ago " +
         "Shop, Mail (mail-2), gone Infra, in Terminal Write 1 min ago " +
-        "Mira's Mac Owner 3 min ago This app " +
+        "Mira's Mac Your sign-in Owner 3 min ago This app " +
         "Shop Nightly backup Sends only Not used yet Stop " +
         "billing bot Older key, for anyone who still has it. Works on problems As before Stop " +
         "Mail (mail) Claude, older key Write Stop " +
         "Old shared read key Older key, for anyone who still has it Read Stop",
     );
+  });
+
+  it("recognizes the owner's sign-in among the app's existing keys, without renaming old agent keys", () => {
+    const keys = [
+      key({ id: "main", access: "owner", holder: "Server password", older: true }),
+      key({ id: "reader", access: "read", holder: "Reader", older: true }),
+      key({ id: "writer", access: "write", holder: "Writer", older: true }),
+    ];
+    const html = page({ keys, ownKeyId: "main" });
+    expect(words(html)).toEndWith(
+      "Server password Your sign-in Owner This app " +
+        "Reader Older key, for anyone who still has it Read Stop " +
+        "Writer Older key, for anyone who still has it Write Stop",
+    );
+    expect(html).not.toContain("Stop the key of Server password");
+    expect(words(page({ keys }))).toContain("Server password Your sign-in Owner");
+  });
+
+  it("uses the signed-in id rather than guessing between owners or matching a holder's name", () => {
+    const keys = ["one", "two"].map((id) => key({ id, access: "owner", holder: "Desktop", older: true }));
+    expect(words(page({ keys }))).not.toContain("Your sign-in");
+    expect(words(page({ keys, ownKeyId: "two" }))).toEndWith(
+      "Desktop Older key, for anyone who still has it Owner Stop Desktop Your sign-in Owner This app",
+    );
+    expect(words(page({ keys: [keys[0]!], ownKeyId: "two" }))).not.toContain("Your sign-in");
   });
 
   it("says when the address only works on the server's own machine", () => {
