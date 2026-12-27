@@ -284,7 +284,11 @@ test("injects and verifies both entries end to end with the fake plist", () => {
 });
 
 test("validation rejects bad configs before touching the plist", () => {
-  const fake = fakePlist({ CFBundleIdentifier: "io.acme.desktop" });
+  const existingUrlTypes = [{ CFBundleURLName: "existing", CFBundleURLSchemes: ["existing"] }];
+  const fake = fakePlist({
+    CFBundleIdentifier: "io.acme.desktop",
+    CFBundleURLTypes: existingUrlTypes,
+  });
   expect(() =>
     injectInfoPlist(
       "/fake/Info.plist",
@@ -299,7 +303,16 @@ test("validation rejects bad configs before touching the plist", () => {
       { platform: "darwin", runner: fake.buddy, binaryRunner: fake.binary },
     ),
   ).toThrow(/invalid Bonjour service type/);
+  expect(() =>
+    injectInfoPlist(
+      "/fake/Info.plist",
+      { urlScheme: "acme", bonjourServiceType: "not-a-service" },
+      { platform: "darwin", runner: fake.buddy, binaryRunner: fake.binary },
+    ),
+  ).toThrow(/invalid Bonjour service type/);
   expect(fake.commands).toEqual([]);
+  expect(fake.binaries).toEqual([]);
+  expect(fake.doc().CFBundleURLTypes).toEqual(existingUrlTypes);
 });
 
 test("buildPlistEntries keeps its shape and rejects bad input", () => {
