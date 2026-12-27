@@ -1,7 +1,7 @@
 import type { ShellConnection, ShellSaved } from "../shell/types.js";
 import type { Opening } from "./FirstScreen.js";
 import type { OpenView } from "./types.js";
-import { awayWords, problemWords } from "./words.js";
+import { DEFAULT_SECRET_LABEL, awayWords } from "./words.js";
 
 /**
  * What the shell says about the server, from what `createConnection` says. This is the only way from the one to the
@@ -10,7 +10,7 @@ import { awayWords, problemWords } from "./words.js";
  *
  * It never says `unauthorized`: once the key is refused there is no app to say it in, only `FirstScreen`.
  */
-export function shellConnection({ app, view, onAction }: Opening): ShellConnection {
+export function shellConnection({ app, view, onAction, secretLabel }: Opening): ShellConnection {
   const server = view?.open?.server;
   if (!view || !server) return { state: "unknown" };
   const away = view.at === "away";
@@ -18,12 +18,13 @@ export function shellConnection({ app, view, onAction }: Opening): ShellConnecti
   return {
     // A request that failed is no reason to say anything: the connection looks at the server first, and then says it.
     state: away ? "offline" : "live",
+    ...(secretLabel !== undefined ? { secretLabel } : {}),
     serverLabel: server.name,
     serverId: server.id,
     ...(server.address !== server.name ? { address: server.address } : {}),
     unencrypted: canBeReadAlong(server.id),
     ...(view.answeredAt ? { lastReadAt: view.answeredAt } : {}),
-    ...(away ? { problem: problemOf(view, app), trying: view.trying } : {}),
+    ...(away ? { problem: problemOf(view, app, secretLabel), trying: view.trying } : {}),
     ...(saved.length ? { saved, onSwitch: (id: string) => onAction({ do: "switch", id }), onRename: (id: string, name: string) => onAction({ do: "rename", id, name }), onForget: (id: string) => onAction({ do: "forget", id }) } : {}),
     onReconnect: () => onAction({ do: "again" }),
     onChangeServer: () => onAction({ do: "choose" }),
@@ -41,13 +42,13 @@ function savedOf(view: OpenView): ShellSaved[] {
 }
 
 /** Nothing for a server that only doesn't answer: the shell has the words for that. */
-function problemOf(view: OpenView, app: string): string | undefined {
+function problemOf(view: OpenView, app: string, secretLabel = DEFAULT_SECRET_LABEL): string | undefined {
   switch (view.problem) {
     case "trouble":
-      return `${awayWords(view, app).title}.`;
+      return `${awayWords(view, app, secretLabel).title}.`;
     case "keychain":
     case "way":
-      return problemWords(view.problem, app, view.server, view.said);
+      return awayWords(view, app, secretLabel).text;
     default:
       return undefined;
   }

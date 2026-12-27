@@ -1,9 +1,10 @@
 import type { OpenView, Problem, ServerView } from "./types.js";
 
-/** Every word of the first screen, the same in every app. */
+export const DEFAULT_SECRET_LABEL = "Access key";
 
 /** Why a server that was pressed, or an address that was typed, didn't open. */
-export function problemWords(problem: Problem, app: string, server: ServerView | null, said?: string): string {
+export function problemWords(problem: Problem, app: string, server: ServerView | null, secretLabel: string, said?: string): string {
+  const secret = secretLabel.toLowerCase();
   const name = server?.name ?? "it";
   switch (problem) {
     case "address":
@@ -17,15 +18,15 @@ export function problemWords(problem: Problem, app: string, server: ServerView |
     case "trouble":
       return `${app} has a problem there. Try again in a minute.`;
     case "wrong-key":
-      return "This access key doesn't work. Check it and try again.";
+      return `This ${secret} doesn't work. Check it and try again.`;
     case "too-little":
-      return "This access key works, but doesn't allow enough. Use one with more access.";
+      return `This ${secret} works, but doesn't allow enough. Use one with more access.`;
     case "taken-back":
-      return `The access key for ${name} no longer works. Paste a new one.`;
+      return `The ${secret} for ${name} no longer works. Paste a new one.`;
     case "keychain":
-      return `The Keychain didn't give the access key for ${name}. Unlock it, then try again.`;
+      return `The Keychain didn't give the ${secret} for ${name}. Unlock it, then try again.`;
     case "not-kept":
-      return "This access key works, but the Keychain didn't take it. Unlock it, then try again.";
+      return `This ${secret} works, but the Keychain didn't take it. Unlock it, then try again.`;
     case "way":
       return said || `${app} couldn't open this.`;
   }
@@ -47,14 +48,14 @@ export function blockedWords(app: string): string {
 }
 
 /** What is said in place of an app whose server doesn't open. */
-export function awayWords(view: OpenView, app: string): { title: string; text: string } {
+export function awayWords(view: OpenView, app: string, secretLabel: string): { title: string; text: string } {
   const name = view.server?.name ?? app;
   const place = `${app} on ${view.server?.address ?? "your network"}`;
   switch (view.problem) {
     case "way":
-      return { title: `Couldn't open ${app}`, text: problemWords("way", app, view.server, view.said) };
+      return { title: `Couldn't open ${app}`, text: problemWords("way", app, view.server, secretLabel, view.said) };
     case "keychain":
-      return { title: `Couldn't open ${name}`, text: problemWords("keychain", app, view.server) };
+      return { title: `Couldn't open ${name}`, text: problemWords("keychain", app, view.server, secretLabel) };
     case "trouble":
       return { title: `${name} has a problem`, text: `${place} answers that something is wrong. It opens by itself when it works again.` };
     case "not-it":

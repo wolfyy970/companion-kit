@@ -124,6 +124,8 @@ export interface ShellSwitcher {
  */
 export interface ShellConnection {
   state: ConnectionState;
+  /** What was refused, as on FirstScreen. Defaults to "Access key". */
+  secretLabel?: string;
   /** The server as a person knows it: "basil". It is on the bar when something is wrong, on hover, and in Settings. */
   serverLabel?: string;
   /** Which saved connection is the one that is open, by its id. Two saved connections can have the same name. */
@@ -167,3 +169,7 @@ export const STATE_WORDS: Record<ConnectionState, string> = {
   unauthorized: "Access key refused",
   unknown: "Connecting",
 };
+
+export function stateWords(state: ConnectionState, secretLabel?: string): string {
+  return state === "unauthorized" && secretLabel !== undefined ? `${secretLabel} refused` : STATE_WORDS[state];
+}

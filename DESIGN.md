@@ -103,10 +103,10 @@ One shell for every app, from the first launch on. An app hands over facts and t
 
 ## Opening an app
 
-- `FirstScreen` draws it and `createConnection` decides it. An app passes its name, its mark and the state, never layout or words of its own.
+- `FirstScreen` draws it and `createConnection` decides it. An app passes its name, its mark and the state, never layout of its own.
 - One card of `480px` that hangs from the top, so that what is found later moves nothing above it. Servers keep their place in the list. What would move something under the pointer or the focus waits, and says so.
 - A row is one address, with the name that address gave. It shows where a key would go: the host, the port when it isn't the usual one, and `https://` when it is.
-- The secret is always called "access key". Each thing that can go wrong has its own words, in `packages/ui/src/open/words.ts`, beside the server or the field it is about.
+- The field says "Access key" by default. Set `secretLabel` to a short name such as "Password" or "Board password". The field uses it as written and messages use lowercase in a sentence. Each thing that can go wrong has its own words, in `packages/ui/src/open/words.ts`, beside the server or the field it is about.
 - While its server is away the app stays, and its shell says so and how old it is. It goes when its key is refused, which one failed request does not decide.
 - While another server is chosen the app is out of sight and goes on, and "Back" leads to it as it was.
 
